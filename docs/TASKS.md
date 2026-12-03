@@ -83,5 +83,5 @@
 - 范围文件：`src/draw/proto/paper-guidance-r28.ts`、`paper-guidance-art-r19.ts`、`paper-r12-art.ts`，新增 `src/draw/proto/guidance-flags.ts`；`src/styles/prototype.css`（只加翻页控件的几条规则）；`test/run.mjs`，新增 `test/check-guidance-flags.mjs`
 - 禁碰文件：package.json、package-lock.json、manifest.json、versions.json、`src/draw/proto/vendor/`，CI 与发布配置，其他页面
 - 验收命令：`npm run check`；测试工具里 8 篇时两页截图、翻页与左侧库联动；5 篇时旗位与风景与改前逐字相同
-- 状态：进行中
+- 状态：待复核（npm run check 全过；测试工具里 5 篇时旗位与风景与改前逐字相同，8 篇两页、翻页、左侧库联动通过）
 - 备注：方案 A：每页 5 面（`ui.flagPage`），左侧库点哪篇翻到哪页；一页不足 5 面时沿 5 个挂点居中；超过 5 篇才显示翻页控件；吊绳从缓存里拆出来，只画当前页旗子的。

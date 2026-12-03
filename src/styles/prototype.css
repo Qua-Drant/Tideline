@@ -673,6 +673,11 @@
 .compass-root .ai .flag-button > svg{display:block;width:100%;height:auto;flex:none;overflow:visible}
 .compass-root .ai .flag-button > span{font-size:13px;line-height:1.4;letter-spacing:.12em;white-space:nowrap;margin-top:4px;color:var(--ink)}
 .compass-root .ai .flag-button::after{display:none}
+.compass-root .ai .flag-pager{position:absolute;transform:translateX(-50%);display:flex;align-items:center;gap:6px;padding:0 4px;border-radius:12px;background:var(--paper);pointer-events:auto;font-size:13px;letter-spacing:.08em;color:var(--secondary)}
+.compass-root .ai .flag-pager button{display:grid;place-items:center;width:24px;height:24px;color:var(--ink)}
+.compass-root .ai .flag-pager button:disabled{opacity:.3}
+.compass-root .ai .flag-pager svg{width:10px;height:14px;overflow:visible}
+.compass-root .ai .flag-pager-count{min-width:2.6em;text-align:center;font-variant-numeric:tabular-nums}
 .compass-root .ai .ai-window{padding:0 0 0 23px;border-left:1px solid #b6c0c555;height:100%;min-height:0;display:grid;grid-template-rows:46px 35px minmax(0,1fr) 85px auto;gap:13px;align-content:stretch}
 .compass-root #connection{display:flex;align-items:center;gap:16px;min-width:0;border-bottom:1px solid #b6c0c577;padding-bottom:10px}
 .compass-root .native-model select{appearance:none;-webkit-appearance:none;box-shadow:none;border-radius:0;font:inherit;font-size:15px;color:inherit;background:transparent;border:0;max-width:150px;padding:4px 23px 4px 0;cursor:pointer}

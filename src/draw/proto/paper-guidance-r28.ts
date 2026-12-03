@@ -6,6 +6,7 @@ import type {Point} from '../ink.ts';
 import {partNodes,parts} from '../scene.ts';
 import type {Model,ModelAI,ModelPrompt} from '../../data/types.ts';
 import type {createR12Art} from './paper-r12-art.ts';
+import {flagPageCount,flagPageOf,flagPageRange} from './guidance-flags.ts';
 // R28 guidance (copied from paper-guidance-r12.js, which stays as it was): the R26 look — category flags, the model
 // menu, the prompt library with its preview, the composer — with the R27 configuration underneath:
 // · settings › 指引 decides whether the assistant is on. Off: only the library and “复制”; the composer, model menu and
@@ -25,7 +26,7 @@ type R12Art=ReturnType<typeof createR12Art>;
 interface GuidanceSettings {enabled: boolean; provider: string; permission: string; send: string; cards: Record<string,{on?: boolean}>|null}
 /** 本页用到的 AI 状态（d.ai 上的几项） */
 interface GuidanceAIState {model: string; draft: string; thread: unknown[]; error: string; attachedNote: {title: string}|null; models: string[]; agent: string}
-interface GuidanceUI {aiView: string; modelMenuOpen: boolean; promptCopied: string|null; query: string; prompt: string|null; copy: unknown}
+interface GuidanceUI {aiView: string; modelMenuOpen: boolean; promptCopied: string|null; query: string; prompt: string|null; copy: unknown; flagPage?: number}
 type GD=Model&{settingsR27?: {ai?: GuidanceSettings}};
 interface GuidanceArgs {
  data: Model; art: R12Art;
@@ -46,8 +47,9 @@ export function createGuidance({data,art,announce,update,openSettings,currentNot
  const PERM: Record<string,string>={read:'只读',confirm:'改前确认',auto:'自动接受改动'};
  // 手画线：r12 的 L 的描述版（几何相同）建成节点
  const L=(p: Point[],w: number)=>partNodes(parts(art.LV(p,w)));
- ui.prompt=d.prompts[0]?.id||null;ui.aiView='prompt';ai.model=modelList().find(m=>m.startsWith((PROV[SA().provider]||PROV.claude)[0]))||'';ai.draft='';ai.thread=[];ai.error='';ai.attachedNote=null;ai.models=['Claude','GPT','本地模型'];ui.modelMenuOpen=false;
- function select(id: string){ui.prompt=id;ui.aiView='prompt';ui.query='';$i('#prompt-query').value='';render();update();}
+ ui.prompt=d.prompts[0]?.id||null;ui.flagPage=0;ui.aiView='prompt';ai.model=modelList().find(m=>m.startsWith((PROV[SA().provider]||PROV.claude)[0]))||'';ai.draft='';ai.thread=[];ai.error='';ai.attachedNote=null;ai.models=['Claude','GPT','本地模型'];ui.modelMenuOpen=false;
+ // issue #3：超过 5 篇时旗子分页，每页 5 面（guidance-flags.ts）。在左侧库里点一篇，桅杆翻到它所在的那一页
+ function select(id: string){ui.prompt=id;ui.flagPage=flagPageOf(d.prompts.findIndex(p=>p.id===id));ui.aiView='prompt';ui.query='';$i('#prompt-query').value='';render();update();}
  function renderHeader(){if(ui.page!=='ai')ui.modelMenuOpen=false;ai.models=modelList();if(ai.model&&!ai.models.includes(ai.model))ai.model=ai.models[0]||'';if(!SA().enabled){ui.modelMenuOpen=false;setNodes($('#connection')!,()=>[h('span',{class:'g28-off'},'AI 助手已关闭：这里只有提示词库，提示词可以复制'),h('button',{class:'g28-connect hand-pill','data-guidance':'connect','aria-label':'接入 AI 助手'},iconEl('settings',16),h('span',null,'接入 AI 助手'))]);return;}
   setNodes($('#connection')!,()=>[h('div',{class:'native-model'},
     h('button',{id:'model-trigger',class:'native-model-trigger','data-guidance':'model-toggle','aria-label':'选择模型'+(ai.model?'：'+ai.model:''),'aria-haspopup':'listbox','aria-expanded':String(!!ui.modelMenuOpen),'aria-controls':'native-model-list'},h('span',{class:'model-label'},ai.model||'选择模型'),svg('svg',{viewBox:'0 0 12 10','aria-hidden':'true'},L([[2,3],[6,7],[10,3]],1.3))),
@@ -68,7 +70,9 @@ export function createGuidance({data,art,announce,update,openSettings,currentNot
  setNodes($('#privacy')!,()=>on&&[h('button',{class:'native-context','data-guidance':'attach','aria-pressed':String(!!attached)},iconEl(attached?'check':'note',17),h('span',null,attached?attached.title:'附带当前笔记')),h('button',{class:'native-permission','data-guidance':'connect','aria-label':`默认权限：${PERM[SA().permission]}，在设置里修改`},h('small',null,'默认权限'),h('span',null,`${PERM[SA().permission]}`))]);
  const warn=on&&(SA().permission==='auto'||attached);
  setNodes($('#search-icon')!,()=>iconEl('search',17));
- setNodes($('#flags')!,()=>[d.prompts.map(p=>h('button',{class:'flag-button','data-guidance-prompt':p.id,'data-flag':p.id,'aria-pressed':String(p.id===ui.prompt),'aria-label':p.title},art.flagEl(p,p.id===ui.prompt),h('span',null,p.title.slice(0,2),h('br'),p.title.slice(2)))),
+ const n=d.prompts.length,{page,start,end}=flagPageRange(n,ui.flagPage),pages=flagPageCount(n);ui.flagPage=page;
+ setNodes($('#flags')!,()=>[d.prompts.slice(start,end).map(p=>h('button',{class:'flag-button','data-guidance-prompt':p.id,'data-flag':p.id,'aria-pressed':String(p.id===ui.prompt),'aria-label':p.title},art.flagEl(p,p.id===ui.prompt),h('span',null,p.title.slice(0,2),h('br'),p.title.slice(2)))),
+  pages>1&&h('div',{class:'flag-pager',role:'group','aria-label':'旗子翻页'},h('button',{'data-guidance':'flag-prev','aria-label':'上一页旗子',disabled:page===0},svg('svg',{viewBox:'0 0 10 14','aria-hidden':'true'},L([[7,2],[3,7],[7,12]],1.3))),h('span',{class:'flag-pager-count'},`${page+1}/${pages}`),h('button',{'data-guidance':'flag-next','aria-label':'下一页旗子',disabled:page===pages-1},svg('svg',{viewBox:'0 0 10 14','aria-hidden':'true'},L([[3,2],[7,7],[3,12]],1.3)))),
   warn&&h('button',{class:'g-warn','data-guidance':'connect','aria-label':`提醒：${SA().permission==='auto'?'默认权限是自动接受改动':'自动附带当前页已打开'}，打开设置`},svg('svg',{viewBox:'0 0 30 40','aria-hidden':'true'},L([[4,2],[4,38]],1.6),L([[4,4],[26,10],[4,18],[4,4]],1.3),L([[13,8],[13,12]],1.4),svg('circle',{cx:'13',cy:'14.6',r:'.9',fill:'#1C2A35'})))]);
  const matches=d.prompts.filter(p=>(p.title+p.subtitle+p.body).includes(ui.query||''));
  setNodes($('#prompts')!,()=>matches.length?matches.map(p=>h('button',{class:'native-prompt','data-guidance-prompt':p.id,'aria-pressed':String(p.id===ui.prompt)},art.symbolEl(p.category,24),h('span',null,h('strong',null,p.title),h('small',null,p.subtitle)))):h('button',{class:'native-empty','data-guidance':'clear','aria-label':'清除搜索'},iconEl('search')));
@@ -87,6 +91,7 @@ export function createGuidance({data,art,announce,update,openSettings,currentNot
  HOST.addEventListener('click',e=>{void (async()=>{const b=tgt(e).closest<HTMLElement>('[data-guidance],[data-guidance-prompt]');if(!b)return;e.preventDefault();e.stopImmediatePropagation();if(b.dataset.guidancePrompt){if(SA().enabled&&b.classList.contains('flag-button')){ui.prompt=b.dataset.guidancePrompt;ui.query='';$i('#prompt-query').value='';const p=d.prompts.find(p=>p.id===ui.prompt)!;ai.draft=p.body;ui.aiView='chat';ai.error='';render();update();$i('#handoff-input').focus();return;}select(b.dataset.guidancePrompt);return;}const action=b.dataset.guidance;if(action==='connect'){openSettings?.('guidance');return;}if(modelAction(action,b))return;
  if(action==='copy'){await copy(b);return;}
  if(action==='copy-draft'){try{await navigator.clipboard.writeText(ai.draft.trim()?ai.draft:d.prompts.find(p=>p.id===ui.prompt)!.body);announce(ai.draft.trim()?'草稿已复制。':'提示词已复制。');}catch{announce('浏览器未允许复制，请选中文本后复制。');}return;}
+ if(action==='flag-prev'||action==='flag-next')ui.flagPage=(ui.flagPage||0)+(action==='flag-next'?1:-1);
  if(action==='back')ui.aiView='prompt';
  if(action==='attach'){if(ai.attachedNote)ai.attachedNote=null;else {const note=currentNote?.();if(!note){announce('当前没有打开的 Markdown 笔记');return;}ai.attachedNote=note;}}
  if(action==='view')ui.aiView=ui.aiView==='chat'?'prompt':'chat';
@@ -94,6 +99,7 @@ export function createGuidance({data,art,announce,update,openSettings,currentNot
  if(action==='clear'){ui.query='';$i('#prompt-query').value='';}
  if(action==='new'){const old={draft:ai.draft,thread:[...ai.thread]};ai.draft='';ai.thread=[];ai.error='';ui.aiView='chat';announce('已开启一页对话。',()=>{ai.draft=old.draft;ai.thread=old.thread;render();update();});}
  render();update();if(action==='use'||action==='new')$i('#handoff-input').focus();
+ if(action==='flag-prev'||action==='flag-next'){const pager=[...HOST.querySelectorAll('.flag-pager button')] as HTMLButtonElement[];(pager.find(x=>x.dataset.guidance===action&&!x.disabled)||pager.find(x=>!x.disabled))?.focus({preventScroll:true});}
  })();},true);
  HOST.addEventListener('input',e=>{const t=tgt(e) as HTMLTextAreaElement;if(t.id==='handoff-input'){ai.draft=t.value;if(ai.error){ai.error=ai.draft.trim()?'尚未接入模型服务，草稿已保留。':'尚未接入模型服务。';renderError();}}});
  HOST.addEventListener('keydown',e=>{const ke=e as KeyboardEvent;if(tgt(e).id==='handoff-input'&&ke.key==='Enter'&&!ke.shiftKey&&!ke.isComposing){if(SA().send==='mod'&&!(ke.ctrlKey||ke.metaKey))return;e.preventDefault();send();}});

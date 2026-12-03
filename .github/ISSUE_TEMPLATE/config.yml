@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: 使用提问
+    url: https://github.com/Qua-Drant/Tideline/discussions/categories/q-a
+    about: 怎么用、怎么设置，到 Discussions 的 Q&A 里问。
+  - name: 安全问题
+    url: https://github.com/Qua-Drant/Tideline/security/advisories/new
+    about: 安全漏洞请私下报告，不要开公开 Issue。

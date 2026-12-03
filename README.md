@@ -125,6 +125,12 @@ node tools/build.mjs --deploy sandbox-vault
 - 本仓库由Claude by Anthropic与Codex by OpenAI辅助开发。
 - 代码以 [MIT 许可](LICENSE) 发布。
 
+## 💬 反馈与参与
+
+- 遇到问题或有想法：[提 Issue](../../issues/new/choose)；怎么用的问题到 [Discussions](../../discussions)。
+- 想改代码或文档：先读 [CONTRIBUTING.md](CONTRIBUTING.md)。
+- 安全问题请私下报告，见 [SECURITY.md](SECURITY.md)。
+
 <div align="center">
 <sub>潮线 · Tideline —— 让今天的推进，接上长远的方向。</sub>
 </div>

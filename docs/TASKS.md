@@ -75,3 +75,13 @@
 - 验收命令：没有 `dev/`、没有 `node_modules/` 的干净副本里 `npm ci && npm run check` 全过；`dist/main.js`、`styles.css` 与改前逐字节相同
 - 状态：已完成（2026-11-24，待用户提交）
 - 备注：8 项检查（escapes、frontmatter、persist、complete、model、ical、ai-policy、ai-markdown）与 `mem-vault.mjs` 移到 `test/`，入口 `test/run.mjs`；`tools/test.mjs` 不再“没有 dev/ 就跳过”。`test.ics` 夹具放 `test/fixtures/`（虚构课程日历）。`check-escapes` 现在扫 `src/`、`tools/`、`test/`（原来只扫 `src/`）。`check-ai-policy` 的路径样例换成虚构盘符 `X:`/`Y:`，判定不变。`check-ical` 期望值按 Asia/Shanghai，脚本在 TZ 未设时自己设（CI 的 UTC 机器上同样通过）。`yaml@2.6.1` 进根 devDependencies。新增 CI（`ci.yml`）与草稿发布（`release.yml` + `tools/check-release-tag.mjs`）。
+
+### T-004 指引页超过 5 篇时旗子重叠（issue #3）
+- 负责 Agent：Claude Code
+- 分支：agent/claude/T-004
+- worktree：Orca 分配的独立 worktree
+- 范围文件：`src/draw/proto/paper-guidance-r28.ts`、`paper-guidance-art-r19.ts`、`paper-r12-art.ts`，新增 `src/draw/proto/guidance-flags.ts`；`src/styles/prototype.css`（只加翻页控件的几条规则）；`test/run.mjs`，新增 `test/check-guidance-flags.mjs`
+- 禁碰文件：package.json、package-lock.json、manifest.json、versions.json、`src/draw/proto/vendor/`，CI 与发布配置，其他页面
+- 验收命令：`npm run check`；测试工具里 8 篇时两页截图、翻页与左侧库联动；5 篇时旗位与风景与改前逐字相同
+- 状态：进行中
+- 备注：方案 A：每页 5 面（`ui.flagPage`），左侧库点哪篇翻到哪页；一页不足 5 面时沿 5 个挂点居中；超过 5 篇才显示翻页控件；吊绳从缓存里拆出来，只画当前页旗子的。

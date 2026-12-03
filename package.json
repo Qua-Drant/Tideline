@@ -23,10 +23,15 @@
     "obsidian": "1.14.4",
     "perfect-freehand": "1.2.2",
     "typescript": "5.9.3",
-    "typescript-eslint": "8.72.2",
+    "typescript-eslint": "8.74.0",
     "yaml": "2.6.1"
   },
   "allowScripts": {
     "esbuild@0.28.1": true
+  },
+  "overrides": {
+    "eslint-plugin-n": {
+      "minimatch": "^11.0.8"
+    }
   }
 }

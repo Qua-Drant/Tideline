@@ -7,7 +7,8 @@ import {sh, parts, partNodes} from '../scene.ts';
 import type {Shape, Part, Parts} from '../scene.ts';
 import {maritimeArt} from './paper-maritime-r14.ts';
 import type {Pen} from './paper-maritime-r14.ts';
-import {createGuidanceArt,GUIDANCE_H,GUIDANCE_HORIZON,GUIDANCE_FLAGS,GUIDANCE_CENTER,GUIDANCE_SPAN} from './paper-guidance-art-r19.ts';
+import {createGuidanceArt,GUIDANCE_H,GUIDANCE_HORIZON,GUIDANCE_CENTER,GUIDANCE_SPAN} from './paper-guidance-art-r19.ts';
+import {flagPageRange,flagStations,FLAG_PAGER} from './guidance-flags.ts';
 // 第 3b 期转成 TypeScript：风景（远岸、小船、水面、思索页的海岸与灯塔、指引页的桅杆）改为描述版（…V，见 scene.ts），字符串版删去；
 // 页面模板还在用的 L、C、symbol、flag 保留字符串版，输出与原来逐字相同。
 // 第 4a 期：指引页改成节点构建，symbol / flag 的字符串版没有调用方，删去（旗子的节点版 flagEl）；L、C 只剩 pages/lower.ts 传给 maritimeArt。
@@ -17,7 +18,7 @@ interface SkyCache { key: string; canvas: HTMLCanvasElement; width: number; heig
 /** 原型数据里这个模块读写的部分（lower.ts 传进模型 d；视图传一份只有时刻的小对象） */
 export interface R12Data {
  clock: {time: string};
- ui: {lamp?: boolean};
+ ui: {lamp?: boolean; flagPage?: number};
  /** 指引页的提示词（只取个数） */
  prompts?: readonly unknown[];
  cache: {r12Sky?: SkyCache; skyFrame?: {left: number; top: number; width: number; height: number}; aiGeometry?: unknown; towerContrast?: unknown};
@@ -56,11 +57,14 @@ export function createR12Art(a: R12Args){
    svg('g',{transform:'translate(23 48) scale(1.3)'},P?P.map(([k,q,w])=>inkEl(k==='L'?dense(q):q,w,INK)):[...iconEl(p.category,24).childNodes]),
    selected&&circleEl(6,20,4,2.8,NOW));}
  // R19: the plane fills the box height and is centred on the box; the 600-unit core (mast to last flag) always fits.
- function geometry(){const el=HOST.querySelector('.mast-scene')!,b=el.getBoundingClientRect(),w=b.width||570,h=b.height||750,scale=Math.min(h/GUIDANCE_H,w/GUIDANCE_SPAN),tx=w/2-GUIDANCE_CENTER*scale,ty=h-GUIDANCE_H*scale;return{w,h,scale,tx,ty,anchors:d.prompts!.map((_p,i)=>{const f=GUIDANCE_FLAGS[i]||GUIDANCE_FLAGS.at(-1)!,k=f.k,x=f.x-5*k,y=f.y-14*k;return{x,y,k,width:80*k,height:124*k,left:tx+x*scale,top:ty+y*scale,screenWidth:80*k*scale,screenHeight:124*k*scale};})};}
+ function geometry(){const el=HOST.querySelector('.mast-scene')!,b=el.getBoundingClientRect(),w=b.width||570,h=b.height||750,scale=Math.min(h/GUIDANCE_H,w/GUIDANCE_SPAN),tx=w/2-GUIDANCE_CENTER*scale,ty=h-GUIDANCE_H*scale,{start,end}=flagPageRange(d.prompts?.length||0,d.ui.flagPage),stations=flagStations(end-start);return{w,h,scale,tx,ty,stations,anchors:stations.map(f=>{const k=f.k,x=f.x-5*k,y=f.y-14*k;return{x,y,k,width:80*k,height:124*k,left:tx+x*scale,top:ty+y*scale,screenWidth:80*k*scale,screenHeight:124*k*scale};})};}
  const fineGuidance=createGuidanceArt({LV,CV,circleV});
  /** 指引页的桅杆风景（描述）；桅杆区还没有尺寸时没有内容。顺带把旗子按钮摆到画上的位置，记下几何（d.cache.aiGeometry） */
- function guidanceV(box: {left: number; top: number}): Part[]{const b=HOST.querySelector('.mast-scene')!.getBoundingClientRect();if(!b.width||!b.height)return [];const g=geometry();for(const[ i,button]of ([...HOST.querySelectorAll('.flag-button')] as HTMLElement[]).entries()){const f=g.anchors[i];if(f)Object.assign(button.style,{left:f.left+'px',top:f.top+'px',width:f.screenWidth+'px',height:(f.screenHeight+38)+'px'});}d.cache.aiGeometry={...g,yard:undefined,horizonY:g.ty+GUIDANCE_HORIZON*g.scale,native:true,source:'paper-guidance-art-r19.js',viewpoint:'deck-upward',anchors:g.anchors};
-  return parts(sh('g',{'data-guidance-scene':true,'data-native-svg':true,transform:`translate(${b.left-box.left} ${b.top-box.top})`},sh('defs',null,sh('clipPath',{id:'r17-guidance-clip'},sh('rect',{width:b.width,height:b.height}))),sh('g',{'clip-path':'url(#r17-guidance-clip)'},sh('g',{transform:`translate(${g.tx} ${g.ty}) scale(${g.scale})`},fineGuidance.bodyV()))));}
+ function guidanceV(box: {left: number; top: number}): Part[]{const b=HOST.querySelector('.mast-scene')!.getBoundingClientRect();if(!b.width||!b.height)return [];const g=geometry();for(const[ i,button]of ([...HOST.querySelectorAll('.flag-button')] as HTMLElement[]).entries()){const f=g.anchors[i];if(f)Object.assign(button.style,{left:f.left+'px',top:f.top+'px',width:f.screenWidth+'px',height:(f.screenHeight+38)+'px'});}
+  // 翻页（超过 5 篇才有）：放在整排 5 个挂点的正中、最低一面旗下面（再让出 38px 标签与 8px 间隙），换页时不跟着动
+  const pager=HOST.querySelector('.flag-pager') as HTMLElement|null;if(pager)Object.assign(pager.style,{left:g.tx+FLAG_PAGER.x*g.scale+'px',top:g.ty+FLAG_PAGER.y*g.scale+46+'px'});
+  d.cache.aiGeometry={...g,yard:undefined,horizonY:g.ty+GUIDANCE_HORIZON*g.scale,native:true,source:'paper-guidance-art-r19.js',viewpoint:'deck-upward',anchors:g.anchors};
+  return parts(sh('g',{'data-guidance-scene':true,'data-native-svg':true,transform:`translate(${b.left-box.left} ${b.top-box.top})`},sh('defs',null,sh('clipPath',{id:'r17-guidance-clip'},sh('rect',{width:b.width,height:b.height}))),sh('g',{'clip-path':'url(#r17-guidance-clip)'},sh('g',{transform:`translate(${g.tx} ${g.ty}) scale(${g.scale})`},fineGuidance.bodyV(g.stations)))));}
  const stops: [number,Rgb,Rgb][]=[[0,[18,38,53],[113,139,149]],[300,[24,46,62],[172,184,180]],[390,[95,121,142],[238,209,171]],[510,[151,182,194],[235,238,226]],[840,[139,174,191],[235,239,231]],[1020,[91,117,140],[236,205,170]],[1110,[44,68,88],[192,164,151]],[1200,[18,38,53],[113,139,149]],[1440,[18,38,53],[113,139,149]]];
  const minutes=()=>Number(d.clock.time.slice(0,2))*60+Number(d.clock.time.slice(3));
  function palette(){const m=minutes(),i=Math.max(0,stops.findIndex((s,j)=>j<stops.length-1&&m>=s[0]&&m<stops[j+1][0])),s=stops[i],e=stops[i+1],t=(m-s[0])/(e[0]-s[0]);return {top:s[1].map((v,k)=>v+(e[1][k]-v)*t),bottom:s[2].map((v,k)=>v+(e[2][k]-v)*t),dim:d.ui.lamp?1:.91};}

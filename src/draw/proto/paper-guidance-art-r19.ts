@@ -3,13 +3,14 @@ import type {PenV} from './paper-maritime-r14.ts';
 import type {Point} from '../ink.ts';
 import type {Attrs} from '../dom.ts';
 import {sh, parts} from '../scene.ts';
+import type {FlagStation} from './guidance-flags.ts';
 import type {Shape, Part, Parts} from '../scene.ts';
 // R19: the masthead is drawn by hand in code again (as in R16), on the reference composition measured in R17:
 // a 690 × 767 plane, flags hung at measured stations. Long continuous strokes, three weights only
 // (structure 1.6, detail 1, pale 0.6), sparse shading — no traced or auto-vectorised lines.
 // 第 3b 期转成 TypeScript：只在指引页的风景里用，输出描述（scene.ts）；画面与原来的字符串逐项相同。
 export const GUIDANCE_H=767,GUIDANCE_HORIZON=626,GUIDANCE_CENTER=335,GUIDANCE_SPAN=610;
-export const GUIDANCE_FLAGS=[[178,325,77],[272,317,72],[352,305,79],[454,284,66],[531,281,74]].map(([x,y,w])=>({x,y,k:w/68}));
+// 旗子的挂点与分页挪到 guidance-flags.ts（issue #3）；吊绳只画当前页的旗子，见 bodyV。
 const yardY=(x: number)=>334-x*.1637,yardR=(x: number)=>6.4-Math.max(0,x)*.0028;
 const mastX=(y: number)=>113-(y-50)*.012,mastR=(y: number)=>12+(y-50)*.031;
 /** 画笔：r12 的 L、C 的描述版，ink.ts 的 circleV */
@@ -18,7 +19,7 @@ export function createGuidanceArt({LV:L,CV:C,circleV:circle}: GuidancePens){
  const INK='#1C2A35',MID='#687B83',PALE='#B4C2C6',PAPER='#F4F5F2',marine=maritimeArt({inkV:L,curveV:C});
  const F=(p: Point[])=>sh('path',{d:`M${p.map(q=>q.map(v=>+v.toFixed(2)).join(',')).join('L')}Z`,fill:PAPER});
  const arc=(x: number,y: number,rx: number,ry: number,a: number,b: number,n=1.2,c=INK,attrs?: Attrs|null)=>{const k=Math.max(6,Math.ceil(Math.abs(b-a)*12));return C(Array.from({length:k+1},(_,i): Point=>{const t=a+(b-a)*i/k;return[x+Math.cos(t)*rx,y+Math.sin(t)*ry];}),n,c,attrs);};
- let cached: Part[]|null=null;
+ let cached: {body: Part[]; yard: Part[]}|null=null,hung: {key: string; parts: Part[]}|null=null;
  // Pale cloud bank: a soft upper outline over a few level strokes, all in the pale tone.
  function cloud(x: number,y: number,w: number,h=1): Parts[]{const b=[[0,0],[.08,-.35],[.16,-.5],[.24,-.3],[.33,-.62],[.44,-.75],[.54,-.5],[.63,-.66],[.74,-.45],[.84,-.52],[.93,-.2],[1,0]].map(([u,v]): Point=>[x+u*w,y+v*18*h]);const s: Parts[]=[C(b,.7,PALE)];for(let i=0;i<4;i++){const yy=y+3+i*3.6,x0=x+w*(.05+i*.06),x1=x+w*(.95-i*.09);s.push(C([[x0,yy],[(x0+x1)/2,yy-.4],[x1,yy+.2]],.55,PALE,{opacity:'.85'}));}return s;}
  function strata(x: number,y: number,w: number){return C([[x,y],[x+w*.35,y-.8],[x+w*.7,y-.2],[x+w,y-1.2]],.55,PALE,{opacity:'.8'});}
@@ -68,9 +69,13 @@ export function createGuidanceArt({LV:L,CV:C,circleV:circle}: GuidancePens){
  s.push(F([...top,...bot.slice().reverse()]),C(top,1.5),C(bot,1.5),C(xs.filter(x=>x<640).map((x): Point=>[x,yardY(x)+yardR(x)*.45]),.5,MID,{opacity:'.8'}));s.push(circle(665,yardY(665),4.6,1.3),L([[660,yardY(660)-4.5],[665,yardY(665)-4.6]],1));
  for(const x of [185,262,341,462,580]){const y=yardY(x),r=yardR(x)+1.6;s.push(arc(x,y,3,r,-Math.PI/2,Math.PI/2,1.1),arc(x+4,y,3,r,-Math.PI/2,Math.PI/2,.8,MID));}
  for(let i=0;i<4;i++){const x=104+i*4,y=yardY(x);s.push(L([[x-2,y-8],[x+2,y+8]],.95));}
- for(const f of GUIDANCE_FLAGS)for(const[cx,cy]of [[f.x+3*f.k,f.y+8*f.k],[f.x+66*f.k,f.y+3*f.k]])s.push(C([[cx,yardY(cx)+yardR(cx)],[cx+.5,(yardY(cx)+cy)/2],[cx,cy]],.9));
- return sh('g',{'data-yard':true},s);}
- /** 整幅桅杆（与尺寸无关，算一次记下；描述不可变，可以反复用） */
- function bodyV(): Part[]{if(cached)return cached;return cached=parts(sky(),mountains(),sh('g',{'data-morph':'horizon'},C([[0,GUIDANCE_HORIZON],[345,GUIDANCE_HORIZON-.3],[690,GUIDANCE_HORIZON]],.9,MID)),sh('g',{'data-morph':'sun'},circle(366,562,31,1.3,INK)),sea(),island(),rigging(),nestBack(),mast(),nestFront(),yard());}
+ return parts(s);}
+ // 吊绳：每面旗两根，从横桁下沿垂到旗角。只画给出的挂点（当前页的旗子），旗子不在的地方不留空吊绳头
+ function hangers(flags: readonly FlagStation[]): Part[]{const s: Parts[]=[];for(const f of flags)for(const[cx,cy]of [[f.x+3*f.k,f.y+8*f.k],[f.x+66*f.k,f.y+3*f.k]])s.push(C([[cx,yardY(cx)+yardR(cx)],[cx+.5,(yardY(cx)+cy)/2],[cx,cy]],.9));return parts(s);}
+ /** 整幅桅杆。除吊绳外与尺寸、旗子都无关，算一次记下；吊绳按这一页的挂点画，挂点不变时整幅沿用上次的（描述不可变，可以反复用）。
+  * 吊绳仍放在横桁那一组（data-yard）的最后，5 面旗时描述与原来逐项相同 */
+ function bodyV(flags: readonly FlagStation[]): Part[]{cached??={body:parts(sky(),mountains(),sh('g',{'data-morph':'horizon'},C([[0,GUIDANCE_HORIZON],[345,GUIDANCE_HORIZON-.3],[690,GUIDANCE_HORIZON]],.9,MID)),sh('g',{'data-morph':'sun'},circle(366,562,31,1.3,INK)),sea(),island(),rigging(),nestBack(),mast(),nestFront()),yard:yard()};
+  const key=flags.map(f=>`${f.x},${f.y},${f.k}`).join(';');if(hung?.key!==key)hung={key,parts:[...cached.body,sh('g',{'data-yard':true},cached.yard,hangers(flags))]};
+  return hung.parts;}
  return{bodyV};
 }

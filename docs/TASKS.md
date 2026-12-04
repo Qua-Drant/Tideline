@@ -25,7 +25,7 @@
 - 认领时先在 main 上改本文件的任务卡（状态、负责 Agent、分支、worktree），**单独提交**，再开分支干活。
 - 高频冲突文件（`package.json`、`package-lock.json`、`manifest.json`、`versions.json`、`prototype.css` 大段）只由集成者改；依赖升级单独成任务。
 - `package-lock.json` 冲突时不手动合并：取一边（通常是 main 的），再 `npm install` 重新生成并提交。
-- 新 worktree 没有 `node_modules/` 和 `dev/`：先 `npm ci`，之后 `npm test`（`test/` 的 8 项）照常跑；要跑私有浏览器/Obsidian 检查得回到主目录。
+- 新 worktree 没有 `node_modules/` 和 `dev/`：先 `npm ci`，之后 `npm test`（`test/` 的 10 项）照常跑；要跑私有浏览器/Obsidian 检查得回到主目录。
 - PR 和 main 都跑 CI（`.github/workflows/ci.yml`），CI 红了不合并。
 - 合并前 rebase 到最新 main，再跑一次 `npm run check`。
 - 提交和推送由用户手动；Agent 只准备好改动和提交说明。

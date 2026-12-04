@@ -6,15 +6,27 @@
 
 一本手绘的航海速写本，住在你的 Obsidian 里。
 
-<a href="../../releases"><img alt="版本" src="https://img.shields.io/badge/版本-0.9.7-1C2A35?style=flat-square"></a>
+<a href="../../releases"><img alt="版本" src="https://img.shields.io/badge/版本-1.0.0-1C2A35?style=flat-square"></a>
 <img alt="Obsidian 桌面端" src="https://img.shields.io/badge/Obsidian-桌面端_1.15.0+-5B6871?style=flat-square">
 <img alt="简体中文" src="https://img.shields.io/badge/界面-简体中文-5B6871?style=flat-square">
 <a href="LICENSE"><img alt="MIT" src="https://img.shields.io/badge/许可-MIT-5B6871?style=flat-square"></a>
 <a href="#-支持潮线"><img alt="支持潮线" src="https://img.shields.io/badge/♥-支持潮线-C8206A?style=flat-square"></a>
 
-[看宣传片](#-宣传片) · [八张海图](#-八张海图) · [安装](#-安装) · [你的数据](#-你的数据始终是你的) · [支持潮线](#-支持潮线)
+[看宣传片](#-宣传片) · [八张海图](#-八张海图) · [安装与更新](#-安装与更新) · [你的数据](#-你的数据始终是你的) · [支持潮线](#-支持潮线) · [English](#english)
 
 </div>
+
+## English
+
+**Tideline** turns your Obsidian vault into a hand-drawn nautical sketchbook: the horizon is today; above it sit this season's goals and ideas, below it your tasks, projects, reviews, reading and a map of how your notes connect. Everything is stored as plain Markdown notes in your vault — uninstall the plugin and your notes stay exactly as they are.
+
+- **Desktop only**, Obsidian 1.15.0 or later. The interface is in **Simplified Chinese**. Tested on Windows; macOS and Linux are not yet verified.
+- **Install**: once Tideline is listed, open *Settings → Community plugins → Browse*, search for **Tideline**, install and enable it. Until then, install manually from [Releases](../../releases) (see [Install](#-安装与更新) below).
+- **Updates** are delivered by Obsidian itself: *Settings → Community plugins → Check for updates*. Tideline never downloads or installs updates on its own.
+- **No account, no ads, no telemetry.** Today, tasks, projects, library and review work offline.
+- **Network use (optional)**: iCal subscriptions you add are fetched at the interval you set and cached on this device.
+- **AI assistant (optional, off by default)**: Tideline bundles no AI model. If you turn it on, it starts a command-line agent you installed yourself (Claude Agent, Codex, Gemini CLI, CodeBuddy, DeepSeek Harness or a custom command) over [ACP](https://agentclientprotocol.com) and sends your prompts and the notes you attach to it. Those agents talk to **third-party services (Anthropic, OpenAI, Google, Tencent Cloud, DeepSeek) that may require an account and may charge you**; their terms and data handling apply. Tideline does not look for or start any agent until you enable the assistant.
+- License: [MIT](LICENSE).
 
 ---
 
@@ -57,11 +69,15 @@
 
 白天是纸，夜里是海——设置里可以换成夜航配色，字号也可以调。
 
-## 📦 安装
+## 📦 安装与更新
 
-> 0.9.7 试用版需要桌面 Obsidian 1.15.0 或更新版本，界面为简体中文。本次在 Windows 上验证，macOS 和 Linux 待实测。
+> 需要桌面 Obsidian 1.15.0 或更新版本，界面为简体中文。目前在 Windows 上验证，macOS 和 Linux 待实测。
 
-在上架 Obsidian 社区插件目录之前，可以手动安装：
+**从 Obsidian 社区插件市场安装（上架后）**：在 Obsidian 的「设置 › 第三方插件」关闭安全模式，点「浏览」，搜索 Tideline，安装并启用。
+
+**更新由 Obsidian 负责**：在「设置 › 第三方插件」点「检查更新」，有新版本时一键更新。潮线自己不下载、不安装任何更新。以前手动装过 0.9.x 的仓库，上架后同样从这里更新，不用重装，设置和笔记都不动。
+
+**手动安装**（上架之前，或想先试某个版本）：
 
 1. 从 [Releases](../../releases) 下载最新版本的 `main.js`、`manifest.json`、`styles.css`。
 2. 放进仓库的 `.obsidian/plugins/tideline/` 文件夹（Obsidian 的配置文件夹不一定叫 `.obsidian`，以你的设置为准）。
@@ -80,15 +96,15 @@
 
 - **本地工作流**：今日、任务、项目、知识库与复盘可离线使用，无需注册潮线账号或付费。潮线没有广告或遥测。
 - **日历订阅（可选）**：添加 iCal 地址后，潮线按设定的间隔请求该地址，并把日程缓存到本机。
-- **AI 助手（可选，默认关闭）**：启用后，潮线会启动你自行安装的命令行代理，把提示词和你选择附带的笔记信息交给它。代理可能按自身权限读取文件或调用工具，并把所需内容发给对应服务商。账号、费用与数据处理方式取决于所选代理及服务商。
-- **仓库以外的访问**：潮线会在系统路径及常见安装目录查找外部代理程序并启动它。外部代理进程的文件访问由代理权限和操作系统决定。
+- **AI 助手（可选，默认关闭）**：启用后，潮线会启动你自行安装的命令行代理，把提示词和你选择附带的笔记信息交给它。代理可能按自身权限读取文件或调用工具，并把所需内容发给对应服务商（Claude Agent → Anthropic，Codex → OpenAI，Gemini CLI → Google，CodeBuddy → 腾讯云，DeepSeek Harness → DeepSeek）。**这些是第三方服务，可能需要注册账号并付费**；账号、费用与数据处理方式取决于所选代理及服务商。
+- **仓库以外的访问**：只有启用 AI 助手之后（设置里打开，或首次起航第 3 步打开），潮线才会在系统路径及常见安装目录查找外部代理程序并启动它；默认设置下不查找、不启动。外部代理进程的文件访问由代理权限和操作系统决定。
 - **API 密钥**：插件内的密钥选择依赖 Obsidian 1.11.4 起提供的密钥库。潮线保存密钥的引用，启动或检查对应代理时通过环境变量传递密钥。
 - **对话记录**：潮线把对话列表保存在 Obsidian 的本机存储中。代理或服务商可能另行保存会话，具体以其说明为准。你主动另存的对话会成为仓库笔记。
 - **保护名单**：可在「设置 › 指引 › 权限与保护」配置。默认将当前仓库的 Obsidian 配置目录和潮线配置笔记列入禁止改动名单。已有自定义名单会继续使用。实际执行范围取决于代理是否执行保护规则、是否把读写和工具调用交给潮线审批。
 
 ## 🤖 AI 助手
 
-指引页本身不包含任何 AI 模型或 SDK。它是一个 [ACP（Agent Client Protocol）](https://agentclientprotocol.com) 客户端：预设了 Claude Agent（`claude-agent-acp`）、Codex、Gemini CLI、CodeBuddy、DeepSeek Harness，也可以填自定义命令。先按各家说明安装并登录代理，再到 设置 › 指引 › 供应商 里开启、点“检查”。
+指引页本身不包含任何 AI 模型或 SDK。它是一个 [ACP（Agent Client Protocol）](https://agentclientprotocol.com) 客户端：预设了 Claude Agent（`claude-agent-acp`）、Codex、Gemini CLI、CodeBuddy、DeepSeek Harness，也可以填自定义命令。先按各家说明安装并登录代理，再到 设置 › 指引 打开“启用 AI 助手”，在“供应商”里开启、点“检查”。各家代理背后的服务可能收费，以服务商的说明为准。
 
 ## ♥ 支持潮线
 
@@ -117,6 +133,13 @@ node tools/build.mjs --deploy sandbox-vault
 ```
 
 上面的命令生成带虚构数据的 `sandbox-vault/`，构建到 `dist/`，并安装到沙盒。用 Obsidian 将 `sandbox-vault/` 作为仓库打开，启用 Tideline，运行「打开潮线」。只需要生成发行文件时，运行 `npm run build`。`npm test` 跑 `test/` 里的检查（直接加载 TypeScript 源码，需要 Node.js 22.18 以上）；`npm run check` 依次跑类型检查、lint、测试和构建。
+
+### 发版（维护者）
+
+1. 在 `src/changes.ts` 最前加新版本一项（升级后弹出的小纸条读它），提交。
+2. `npm run bump -- 1.0.1`（也可以写 `patch` / `minor` / `major`；先加 `--dry-run` 只检查不改）。它确认工作区干净、`changes.ts` 最前一项就是新版本，再调 `npm version`：同步 `package.json`、`package-lock.json`、`manifest.json`、`versions.json`，提交 `Release 1.0.1` 并打 tag `1.0.1`（不带 `v`，`.npmrc` 已设好）。
+3. `git push --follow-tags`。Actions 跑全量检查、核对版本号，建一个草稿 release（附 `main.js`、`manifest.json`、`styles.css`）。
+4. 在 GitHub 上写好说明，发布（不要勾 Pre-release）。Obsidian 会据此给已安装的用户提示更新。
 
 ## 🙏 致谢与许可
 

@@ -93,5 +93,5 @@
 - 范围文件：`.github/workflows/release.yml`、`tools/check-release-tag.mjs`、`tools/version-bump.mjs`，新增 `.npmrc`、`tools/release-version.mjs`；`package.json`、`package-lock.json`（只改根版本与 scripts）、`manifest.json`、`versions.json`；`src/changes.ts`、`src/settings.ts`（`DEFAULT_AI.enabled`）、`src/pages/ai.ts`、`src/pages/onboarding.ts`（只改 AI 探测时机与一句说明）；`test/run.mjs`、`tools/test.mjs`，新增 `test/check-ai-default-off.mjs`；`README.md`、`AGENTS.md`、`CONTRIBUTING.md`、`docs/HANDOFF.md`、本文件
 - 禁碰文件：依赖版本、插件内自更新、其他页面与功能
 - 验收命令：`npm run check`；`node tools/check-release-tag.mjs v1.0.0` 失败、`node tools/check-release-tag.mjs 1.0.0` 通过；`test/check-ai-default-off.mjs` 改前红、改后绿；GitHub CI 绿
-- 状态：进行中
+- 状态：待复核（PR #9；npm run check 全过，CI 绿；v1.0.0 被拒、1.0.0 通过；check-ai-default-off 改前 4 项红、改后 6 项绿；未跑私有浏览器与真实 Obsidian 检查）
 - 备注：高风险（发版门禁、AI 外部进程探测）。审查 Silas，批准 Justin，合并 Otto。不打 tag、不发 release、不在 community.obsidian.md 提交。

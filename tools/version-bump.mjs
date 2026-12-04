@@ -1,6 +1,7 @@
 // 版本同步：把 package.json 的版本写进 manifest.json，并在 versions.json 登记 版本 → manifest 的 minAppVersion。
 // 由 npm version 的 "version" 生命周期钩子调用（package.json scripts.version），不要单独改三个文件的版本号：
-//   npm version 0.9.8        改 package.json → 本脚本同步两个 JSON → git add → npm 提交并打标签
+//   npm version 1.0.1        改 package.json → 本脚本同步两个 JSON → git add → npm 提交并打标签（.npmrc：tag 不带 v）
+//   平时用 npm run bump -- <x.y.z | patch | minor | major>（tools/release-version.mjs）：先查工作区与 src/changes.ts，再调 npm version
 // 也可以单独跑：node tools/version-bump.mjs（读 package.json 的版本）。两个 JSON 保持两格缩进、末尾换行，原来是 CRLF 的保持 CRLF。
 import fs from 'node:fs';
 import path from 'node:path';

@@ -297,7 +297,7 @@ export function createPeople(view: CompassView){
     if (!t.matches?.('.person-name')) return; const d = data(), p = personOf(d?.ui.taskFilter?.id); if (!p) return;
     if (rename(p, t.value)) { commit(); } else t.value = p.name;
   }, {capture: true});
-  view.registerDomEvent(root, 'input', e => {
+  view.registerDomEvent(root, 'input', (e: Event) => {
     const d = data(); if (!d) return; const t = e.target as HTMLInputElement, ui = uiOf(d);
     if (t.matches?.('.person-new input')) { ui.personNewDraft = t.value; return; }
     if (t.matches?.('.person-log-form input')) { ui.personLogDraft = t.value; return; }

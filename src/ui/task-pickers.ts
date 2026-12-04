@@ -14,13 +14,14 @@ const chevron = () => svg('svg', {viewBox: '0 0 18 18', 'aria-hidden': 'true'}, 
 const pad = (number: number) => String(number).padStart(2, '0');
 const validDate = (value: string) => /^\d{4}-\d{2}-\d{2}$/.test(value) && !value.startsWith('0000-') && new Date(value + 'T12:00:00Z').toJSON()?.slice(0, 10) === value;
 const isSelect = (field: Field): field is HTMLSelectElement => field.matches('select');
+const isGroup = (el: Element): el is HTMLOptGroupElement => el.matches('optgroup');
 
 // 选项列表：<option> 一行一个按钮，<optgroup> 一组
 function options(field: HTMLSelectElement){
   const row = (option: HTMLOptionElement) => h('button', {type: 'button', role: 'option', 'data-task-option': option.index, 'aria-selected': String(option.selected), disabled: option.disabled},
     h('span', null, option.textContent), option.selected ? iconEl('check', 15) : null);
-  return h('div', {class: 'task-option-items'}, [...field.children].map(child => child.matches('optgroup')
-    ? h('div', {role: 'group', 'aria-label': (child as HTMLOptGroupElement).label}, h('span', {class: 'task-option-group'}, (child as HTMLOptGroupElement).label), [...child.children].map(o => row(o as HTMLOptionElement)))
+  return h('div', {class: 'task-option-items'}, [...field.children].map(child => isGroup(child)
+    ? h('div', {role: 'group', 'aria-label': child.label}, h('span', {class: 'task-option-group'}, child.label), [...child.children].map(o => row(o as HTMLOptionElement)))
     : row(child as HTMLOptionElement)));
 }
 

@@ -10,20 +10,33 @@
 //   Claude Code 自己读写文件、读文件默认不问：所以给它传 Claude Code 的权限规则（读取前先问 → ask，不能改 → deny）。
 // 只在电脑上用（插件本身 isDesktopOnly）。测试工具里换成 harness/fake-claude.js。
 import {decide, relPath} from './policy.ts';
-// Node 模块只取类型；运行时仍在用到时才 require（见下），不进打包结果
-import type * as ChildProcessModule from 'child_process';
-import type * as FsModule from 'fs';
-import type * as PathModule from 'path';
-import type * as OsModule from 'os';
 import type {PolicyLists} from '../data/types.ts';
 import type {
   AcpConfigOption, AcpContentItem, AcpInitResult, AcpLegacyModels, AcpPermissionOption, AcpSession, AcpSessionOptions, AcpSessionResult, AcpSessionUpdate,
   AcpToolCall, ModelOption, NormalizedTool, ProbeResult, ProviderConf, ProviderPreset, ResolvedProvider, RpcMessage, ToolInput,
 } from './types.ts';
 
+// Node 的类型：只写这里用到的几样，不引 @types/node。tsconfig.json 的 "types": [] 与官方预检用的 TypeScript 6 一样不自动带 Node 类型，
+// 引了会在预检里成为 any（报一串 no-unsafe-*）。运行时照旧：Node 模块在用到时才 require，process 是 Electron 渲染进程的全局
+type NodeEnv = Record<string, string | undefined>;
+interface NodeReadable { setEncoding(encoding: 'utf8'): unknown; on(event: 'data', listener: (chunk: string) => void): unknown }
+interface NodeWritable { write(chunk: string): unknown; end(): unknown }
+interface NodeChildProcess {
+  stdin: NodeWritable; stdout: NodeReadable; stderr: NodeReadable; kill(): unknown;
+  on(event: 'error', listener: (error: Error & {code?: string}) => void): unknown;
+  on(event: 'exit', listener: (code: number | null) => void): unknown;
+}
+interface ChildProcessModule {
+  spawn(command: string, args: string[], options: {cwd: string; env: NodeEnv; shell?: boolean; windowsHide: boolean; stdio: ['pipe', 'pipe', 'pipe']}): NodeChildProcess;
+  execFileSync(file: string, args: string[], options: {encoding: 'utf8'; timeout: number; windowsHide: boolean}): string;
+}
+interface FsModule { existsSync(path: string): boolean; readFileSync(path: string, encoding: 'utf8'): string }
+interface PathModule { join(...parts: string[]): string }
+interface OsModule { homedir(): string }
+declare const process: {platform: string; env: NodeEnv};
 // Node 模块在用到时才取（Obsidian 桌面版的渲染进程有 require；测试工具是纯浏览器，不会走到这里）
 const nodeRequire = (name: string): unknown => window.require(name);
-const cp = () => nodeRequire('child_process') as typeof ChildProcessModule, fs = () => nodeRequire('fs') as typeof FsModule, pathm = () => nodeRequire('path') as typeof PathModule, os = () => nodeRequire('os') as typeof OsModule;
+const cp = () => nodeRequire('child_process') as ChildProcessModule, fs = () => nodeRequire('fs') as FsModule, pathm = () => nodeRequire('path') as PathModule, os = () => nodeRequire('os') as OsModule;
 const win = () => process.platform === 'win32';
 
 // 各家的预设：启动命令、安装与登录办法、API 密钥用的环境变量
@@ -65,7 +78,7 @@ function findCommand(command: string): {path: string | null; error?: string}{
 type ConnError = Error & {code?: string};
 /** 一条连接的回调。method 按协议总是有；万一代理发来没有 method 的通知，就原样是 undefined */
 interface ConnectOptions {
-  path: string; args: string[]; cwd: string; env: NodeJS.ProcessEnv;
+  path: string; args: string[]; cwd: string; env: NodeEnv;
   onNotify?: (method: string | undefined, params: Record<string, unknown>) => void;
   onRequest: (method: string | undefined, params: Record<string, unknown>) => Promise<unknown>;
   onExit?: (error: ConnError) => void;

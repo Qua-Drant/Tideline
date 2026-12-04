@@ -65,6 +65,8 @@ export function aiProviders(plugin: CompassPlugin){
   return out;
 }
 export const providerName = (plugin: CompassPlugin, id: string): string => id === 'custom' ? (plugin.settings.ai?.providers?.custom?.name || '').trim() || PRESETS.custom.name : PRESETS[id]?.name || id;
+/** 不经使用者点按、页面自己去探测本机 AI 代理（找命令、ACP 握手）的前提：使用者开启了 AI 助手（1.0.0 起默认关闭）。指引页与首次起航共用 */
+export const aiAutoDetect = (ai: Partial<Pick<AISettings, 'enabled'>> | null | undefined): boolean => ai?.enabled === true;
 // 插件设置 → 原型读的那份 d.settingsR27.ai
 function syncSettings(d: AIModel, plugin: CompassPlugin, reset = false){
   const s: Partial<AISettings> = plugin.settings.ai || {}, list = aiProviders(plugin), ids = Object.keys(list), on = !!s.enabled && ids.length > 0;
@@ -96,7 +98,7 @@ export function createAI({core, r12Art, view}: {core: AICore; r12Art: R12Art; vi
   root.querySelector('#handoff-form')!.addEventListener('submit', e => { e.preventDefault(); guidance.send(); });
   // 给开着的各家做一次 ACP 握手（第一次打开指引页时，不发起对话）
   let detected = false;
-  async function detect(){ if (detected || !plugin.settings.ai?.enabled || !('detectAI' in plugin)) return; detected = true; await plugin.detectAI(); syncSettings(d, plugin); if (d.ui.page === 'ai') { guidance.render(); view.drawScenery(); } }
+  async function detect(){ if (detected || !aiAutoDetect(plugin.settings.ai) || !('detectAI' in plugin)) return; detected = true; await plugin.detectAI(); syncSettings(d, plugin); if (d.ui.page === 'ai') { guidance.render(); view.drawScenery(); } }
   return {
     render(){ syncSettings(d, plugin); guidance.render(); void detect(); },
     // 疑似问题批 F2：close() 断开了顶部的观察器，随即重新 watch，不然要等发出一句话或重开视图才补上“存成笔记 · 对话”和两个开关

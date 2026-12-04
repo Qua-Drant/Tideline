@@ -17,8 +17,8 @@
 | `src/draw/` | 绘图：`ink.ts`（笔压线）、`dom.ts`（建节点）、`scene.ts`（风景描述） | |
 | `src/draw/proto/` | 从纸本原型移植的页面模块。文件名里的 `rNN` 是原型的设计轮次，不是版本号 | `vendor/` 不准手改；`asset-shapes.js` 由 `node tools/make-asset-shapes.mjs` 从 `assets.js` 生成，构建前会 `--check` 校验 |
 | `src/styles/` | 六个 CSS，按 `tools/build.mjs` 的 `STYLE_FILES` 顺序拼成 `dist/styles.css` | 见下方 CSS 规则 |
-| `tools/` | 构建、沙盒、生成脚本、`version-bump.mjs`、发版核对 `check-release-tag.mjs` | |
-| `test/` | `npm test` 的 8 个纯 Node 检查（`run.mjs` 依次跑）、内存仓库 `mem-vault.mjs`、夹具 `fixtures/` | 直接 import `src/` 的 `.ts`（Node 类型剥离）；夹具只放虚构数据；路径样例用虚构盘符 |
+| `tools/` | 构建、沙盒、生成脚本、升版本号 `release-version.mjs`（`npm run bump`）与钩子 `version-bump.mjs`、发版核对 `check-release-tag.mjs` | |
+| `test/` | `npm test` 的 10 个纯 Node 检查（`run.mjs` 依次跑）、内存仓库 `mem-vault.mjs`、夹具 `fixtures/` | 直接 import `src/` 的 `.ts`（Node 类型剥离）；夹具只放虚构数据；路径样例用虚构盘符 |
 | `.github/workflows/` | `ci.yml`（PR 与 main）、`release.yml`（推版本 tag 后建草稿 release） | |
 | `docs/` | 文档、`笔记格式.md`、宣传素材 | |
 | `dist/` `sandbox-vault/` `node_modules/` `dev/` | 构建产物 / 生成的沙盒仓库 / 依赖 / 私有测试工具 | 都被 git 忽略：不手改、不提交 |
@@ -30,18 +30,18 @@ npm ci                  # 新 worktree 先装依赖（不要用 npm install，�
 npm run watch           # 改动后自动重建 dist/
 npm run typecheck       # tsc --noEmit
 npm run lint            # eslint .，必须 0 错误 0 警告
-npm test                # 跑 test/run.mjs（8 个纯 Node 检查）
+npm test                # 跑 test/run.mjs（10 个纯 Node 检查）
 npm run build           # 先校验 asset-shapes.js，再构建 dist/main.js、styles.css、manifest.json
 npm run check           # typecheck + lint + test + build，提交前必须全过
 npm run sandbox         # 生成 sandbox-vault/（虚构数据）
 node tools/build.mjs --deploy <沙盒仓库路径>   # 构建并装进该仓库 .obsidian/plugins/tideline/；路径不含 sandbox 会拒绝
 ```
 
-`npm test` 跑 `test/` 的 8 项（escapes、frontmatter、persist、complete、model、ical、ai-policy、ai-markdown），新 worktree 里 `npm ci` 后就能跑，不会跳过；浏览器与真实 Obsidian 检查仍在私有 `dev/`。
+`npm test` 跑 `test/` 的 10 项（escapes、frontmatter、persist、complete、model、ical、ai-policy、ai-markdown、guidance-flags、ai-default-off），新 worktree 里 `npm ci` 后就能跑，不会跳过；浏览器与真实 Obsidian 检查仍在私有 `dev/`。
 
 **CI**：PR 和推到 main 都跑 `.github/workflows/ci.yml`（`npm ci` → typecheck → lint → test → build → `git diff --exit-code`）。CI 红了不合并。
 
-**发布**：用户 `npm version x.y.z` → `git push --follow-tags` → Actions（`release.yml`）跑 `npm run check`、核对 tag 与 `manifest.json`/`package.json`/`versions.json`，建草稿 release（附 `main.js`、`manifest.json`、`styles.css`）→ 用户在 GitHub 写说明后发布。同名 release 已存在时失败，不覆盖。
+**发布**（由用户做）：在 `src/changes.ts` 最前加新版本一项并提交 → `npm run bump -- <x.y.z | patch | minor | major>`（`tools/release-version.mjs`：查工作区干净、`changes.ts` 最前一项就是新版本，再 `npm version`；钩子同步 `manifest.json`、`versions.json`，提交 `Release x.y.z` 并打 tag；`--dry-run` 只检查不改）→ `git push --follow-tags` → Actions（`release.yml`）跑 `npm run check`、核对 tag 与 `manifest.json`/`package.json`/`versions.json`，建草稿 release（附 `main.js`、`manifest.json`、`styles.css`）→ 用户在 GitHub 写说明后发布（不勾 Pre-release），Obsidian 社区插件市场据此给用户推更新。tag 一律 `x.y.z`、不带 `v`（Obsidian 要求 tag 与 `manifest.json` 的 `version` 相同；`.npmrc` 的 `tag-version-prefix=""`，`release.yml` 只认 `x.y.z`，`check-release-tag.mjs` 拒收 `v`）。同名 release 已存在时失败，不覆盖。插件里不写自更新代码（Obsidian 开发者政策禁止）。
 
 ## Obsidian 红线
 
@@ -53,7 +53,7 @@ node tools/build.mjs --deploy <沙盒仓库路径>   # 构建并装进该仓库 
 - CSS：每条选择器带 `.compass-root` 前缀（唯一例外 `container.css:2` 的 Obsidian 视图容器），不加全局样式；不新增 `!important`（现存的各有原因，见 ARCHITECTURE）；固定的行内样式改成 CSS 类，行内只写算出来的值（位置、尺寸、自定义属性）。`STYLE_FILES` 顺序（fonts → reset → prototype → container → narrow → ai）有意义，不要调。
 - 弹出窗口：元素所在的 document/window 用 `el.doc` / `el.win`（视图里 `this.root.doc` / `this.root.win`）；原型模块的动画帧用 `HOST.requestFrame` / `HOST.cancelFrame`；跨窗口判断类型用 `el.instanceOf(X)`，不用 `instanceof`；计时器写 `window.setTimeout` / `window.setInterval`。
 - `data.json`（`saveData`）只存 `{clock}`（`main.ts` 的 `saveSettings`）。每台设备的设置、AI 对话列表走 `app.loadLocalStorage` / `saveLocalStorage`（键 `tideline-local`、`tideline-ai-conversations`）；日历缓存在 IndexedDB。新设置默认放本机存储，不进 `data.json`。
-- 版本：`package.json` 与 `manifest.json` 的 `version` 必须相同，`versions.json` 登记 `版本 → minAppVersion`。只用 `npm version <x>`（由用户运行，钩子 `tools/version-bump.mjs` 自动同步并 `git add`）。发版时在 `src/changes.ts` 最前加一项（升级纸条读它）。
+- 版本：`package.json` 与 `manifest.json` 的 `version` 必须相同，`versions.json` 登记 `版本 → minAppVersion`。只用 `npm run bump -- <x>`（包装 `npm version`，由用户运行，钩子 `tools/version-bump.mjs` 自动同步并 `git add`）。发版时在 `src/changes.ts` 最前加一项（升级纸条读它）。
 
 ## TypeScript 约定
 

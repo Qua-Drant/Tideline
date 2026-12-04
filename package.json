@@ -1,6 +1,6 @@
 {
   "name": "tideline",
-  "version": "0.9.7",
+  "version": "1.0.0",
   "private": true,
   "description": "Tideline (潮线): a hand-drawn nautical sketchbook for Obsidian — today, planning, tasks, projects, review, library and a knowledge map.",
   "license": "MIT",
@@ -13,7 +13,8 @@
     "lint": "eslint .",
     "test": "node tools/test.mjs",
     "check": "npm run typecheck && npm run lint && npm test && npm run build",
-    "version": "node tools/version-bump.mjs && git add manifest.json versions.json"
+    "version": "node tools/version-bump.mjs && git add manifest.json versions.json",
+    "bump": "node tools/release-version.mjs"
   },
   "devDependencies": {
     "@types/node": "22.20.3",

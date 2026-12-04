@@ -25,7 +25,7 @@
 - 认领时先在 main 上改本文件的任务卡（状态、负责 Agent、分支、worktree），**单独提交**，再开分支干活。
 - 高频冲突文件（`package.json`、`package-lock.json`、`manifest.json`、`versions.json`、`prototype.css` 大段）只由集成者改；依赖升级单独成任务。
 - `package-lock.json` 冲突时不手动合并：取一边（通常是 main 的），再 `npm install` 重新生成并提交。
-- 新 worktree 没有 `node_modules/` 和 `dev/`：先 `npm ci`，之后 `npm test`（`test/` 的 8 项）照常跑；要跑私有浏览器/Obsidian 检查得回到主目录。
+- 新 worktree 没有 `node_modules/` 和 `dev/`：先 `npm ci`，之后 `npm test`（`test/` 的 10 项）照常跑；要跑私有浏览器/Obsidian 检查得回到主目录。
 - PR 和 main 都跑 CI（`.github/workflows/ci.yml`），CI 红了不合并。
 - 合并前 rebase 到最新 main，再跑一次 `npm run check`。
 - 提交和推送由用户手动；Agent 只准备好改动和提交说明。
@@ -85,3 +85,13 @@
 - 验收命令：`npm run check`；测试工具里 8 篇时两页截图、翻页与左侧库联动；5 篇时旗位与风景与改前逐字相同
 - 状态：待复核（npm run check 全过；测试工具里 5 篇时旗位与风景与改前逐字相同，8 篇两页、翻页、左侧库联动通过）
 - 备注：方案 A：每页 5 面（`ui.flagPage`），左侧库点哪篇翻到哪页；一页不足 5 面时沿 5 个挂点居中；超过 5 篇才显示翻页控件；吊绳从缓存里拆出来，只画当前页旗子的。
+
+### T-005 以 1.0.0 上架 Obsidian 社区插件市场
+- 负责 Agent：Claude Code
+- 分支：agent/claude/T-005
+- worktree：Orca 分配的独立 worktree
+- 范围文件：`.github/workflows/release.yml`、`tools/check-release-tag.mjs`、`tools/version-bump.mjs`，新增 `.npmrc`、`tools/release-version.mjs`；`package.json`、`package-lock.json`（只改根版本与 scripts）、`manifest.json`、`versions.json`；`src/changes.ts`、`src/settings.ts`（`DEFAULT_AI.enabled`）、`src/pages/ai.ts`、`src/pages/onboarding.ts`（只改 AI 探测时机与一句说明）；`test/run.mjs`、`tools/test.mjs`，新增 `test/check-ai-default-off.mjs`；`README.md`、`AGENTS.md`、`CONTRIBUTING.md`、`docs/HANDOFF.md`、本文件
+- 禁碰文件：依赖版本、插件内自更新、其他页面与功能
+- 验收命令：`npm run check`；`node tools/check-release-tag.mjs v1.0.0` 失败、`node tools/check-release-tag.mjs 1.0.0` 通过；`test/check-ai-default-off.mjs` 改前红、改后绿；GitHub CI 绿
+- 状态：待复核（PR #9；npm run check 全过，CI 绿；v1.0.0 被拒、1.0.0 通过；check-ai-default-off 改前 4 项红、改后 6 项绿；未跑私有浏览器与真实 Obsidian 检查）
+- 备注：高风险（发版门禁、AI 外部进程探测）。审查 Silas，批准 Justin，合并 Otto。不打 tag、不发 release、不在 community.obsidian.md 提交。

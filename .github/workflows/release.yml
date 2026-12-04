@@ -1,11 +1,11 @@
 name: Release
 
-# 推送版本 tag（v0.9.8 或 0.9.8）后：全量检查、核对版本号，再建一个草稿 release（附 main.js、manifest.json、styles.css）。
-# 草稿由维护者在 GitHub 上写好说明后手动发布；同名 release 已存在时失败，不覆盖。
+# 推送版本 tag（1.0.0 这样的 x.y.z，不带 v：Obsidian 社区插件市场按 manifest.json 的 version 找同名 release）后：
+# 全量检查、核对版本号，再建一个草稿 release（附 main.js、manifest.json、styles.css）。
+# 草稿由维护者在 GitHub 上写好说明后手动发布；同名 release 已存在时失败，不覆盖。带 v 的 tag 不触发（核对脚本也拒收）。
 on:
   push:
     tags:
-      - 'v*.*.*'
       - '[0-9]*.*.*'
 
 permissions:

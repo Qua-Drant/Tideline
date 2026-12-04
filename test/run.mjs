@@ -1,4 +1,4 @@
-// npm test 的入口：9 个纯 Node 检查（不需要浏览器、不需要本地服务），逐个跑，任何一个失败就整体失败。
+// npm test 的入口：10 个纯 Node 检查（不需要浏览器、不需要本地服务），逐个跑，任何一个失败就整体失败。
 // 检查直接 import src/ 的 .ts（Node 的类型剥离，需要 Node 22.18+ / 24）。都以仓库根为工作目录：node test/run.mjs，或单跑 node test/check-xxx.mjs。
 // 浏览器检查与真实 Obsidian 检查不在这里（私有工具，不随公开仓库发布）。
 import {spawnSync} from 'node:child_process';
@@ -16,6 +16,7 @@ const CHECKS = [
   'check-ai-policy.mjs',    // AI 权限逻辑
   'check-ai-markdown.mjs',  // AI 回答渲染（P2-3）
   'check-guidance-flags.mjs', // 指引页旗子分页与居中挂点（issue #3）
+  'check-ai-default-off.mjs', // AI 助手默认关闭：首次起航与指引页在使用者开启前不探测本机代理
 ];
 const failed = [];
 for (const name of CHECKS) {

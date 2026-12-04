@@ -19,7 +19,7 @@ import type {Parts} from '../draw/scene.ts';
 import {FOLDERS} from '../data/index.ts';
 import {EXAMPLES, EXAMPLE_DATE} from '../data/examples.ts';
 import {PROVIDERS} from '../ai/acp.ts';
-import {modelsOf, defaultModelOf} from './ai.ts';
+import {modelsOf, defaultModelOf, aiAutoDetect} from './ai.ts';
 import type {HandFont} from '../frame.ts';
 import type {CompassView} from '../view.ts';
 import type CompassPlugin from '../main.ts';
@@ -59,7 +59,7 @@ export function createOnboarding({view, plugin, hand}: {view: CompassView; plugi
   brain:{what:'海底的大脑：所有笔记之间的关系。',how:['顶部按类型筛选，放大镜搜索，±缩放','点一个节点，相邻的节点和连线亮起；“去…页”跳过去','右侧排行列出关联最多的节点']}};
  const SCENES: [id: string, scene: string, name: string][]=[['thought','星空','思索'],['ai','桅顶','指引'],['today','海平线','今日'],['tasks','货舱','任务'],['projects','海图室','项目'],['review','船长室','复盘'],['library','深海','知识库'],['brain','海底','大脑']];
  const PICK: Record<PickKind, string[]>={habits:['阅读','运动','早起','冥想','喝够水'],questions:['今天最重要的三件事','有哪些收获或进步','遇到的困难与应对','下一步计划'],wheel:['身体健康','学习成长','工作与事业','人际关系','家人与朋友','休息与玩耍']};
- let state: Voyage | null=null,tour: Tour | null=null;
+ let state: Voyage | null=null,tour: Tour | null=null,probed=false;
  /** 画面函数只在起航纸开着（state 有值）时调用 */
  const cur=()=>state!;
  /** 小图标外框：viewBox 0 0 w h 的 svg；pre 是原来用 replace 插在 viewBox 前面的属性 */
@@ -118,7 +118,7 @@ export function createOnboarding({view, plugin, hand}: {view: CompassView; plugi
  type Found = [id: string, name: string, version: string, state: string, install: string];
  const AI_FOUND=()=>AI_IDS.map((id): Found=>{const st=plugin.ai?.status?.[id],P=plugin.aiProviderInfo?.(id)||{name:id,install:''};return [id,P.name,st?.version||'',!st?'检查中':st.ok?'可用':'未找到',st&&!st.ok?P.install||'':''];});
  // 0.9.3：第 3 步的检测结果按本机真实握手生成（原来是原型里写死的示例）
- const aiFoundLine=()=>{const all=AI_FOUND(),ok=all.filter(x=>x[3]==='可用');if(ok.length)return '检测到：'+ok.map(([,l,v])=>v?l+' '+v:l).join(' · ');return all.some(x=>x[3]==='检查中')?'正在检测本机的 AI 代理…':'没有找到 AI 代理，下一步可以看安装方法';};
+ const aiFoundLine=()=>{if(!cur().ai)return '默认关闭；打开后才检测本机的 AI 代理。对话经代理发给它的服务商，可能要付费';const all=AI_FOUND(),ok=all.filter(x=>x[3]==='可用');if(ok.length)return '检测到：'+ok.map(([,l,v])=>v?l+' '+v:l).join(' · ');return all.some(x=>x[3]==='检查中')?'正在检测本机的 AI 代理…':'没有找到 AI 代理，下一步可以看安装方法';};
  const AI_PERM: [string, string][]=[['read','只读'],['confirm','改前确认'],['auto','自动接受改动']];
  type AiSeg = (k: 'aiProv'|'aiPerm'|'aiModel',opts: Option[])=>HTMLSpanElement;
  function aiServices(){const O=cur();if(!O.ai)return h('p',{class:'ob-small ob-ai-off'},'AI 助手在上一页关掉了；以后可以在 设置 › 指引 里开启。');
@@ -161,7 +161,9 @@ export function createOnboarding({view, plugin, hand}: {view: CompassView; plugi
  function runChecks(){const O=cur(),files=plugin.index.source.files().map(x=>x.path),has=(p: string)=>files.some(x=>x===p||x.startsWith(p+'/')),days=[...plugin.index.days.keys()].length;
   O.facts={days,empty:!files.some(x=>x.startsWith(FOLDERS.tasks+'/')||x.startsWith(FOLDERS.journal+'/')),old:['Meta/Compass Config.md','08 Tasks','01 Journal'].find(has)||''};
   const order: CheckState[]=[has(CONFIG)?'found':'missing',has(FOLDERS.journal)?'found':'missing',has(FOLDERS.tasks)?'found':'missing',days?'found':'missing'];order.forEach((v,i)=>window.setTimeout(()=>{if(!state||state.step!==1)return;state.checks[i]=v;redraw();},220+i*260));}
- function open(){reset();mount();Promise.all(AI_IDS.map(id=>plugin.detectAI?.(true,id,{models:false}))).then(()=>{if(state&&(state.step===3||state.step===4))redraw();}).catch(()=>{});} // 第 4 步要显示本机 Claude Code 的真实状态，打开时就去查（不发起对话）
+ // 第 3、4 步要显示本机 AI 代理的真实状态（只握手，不发起对话）。1.0.0 起 AI 助手默认关闭：只在它开着时去查——之前已在设置里开启（重新起航），或使用者在第 3 步打开；一次起航只查一次
+ function probeAI(){if(probed||!aiAutoDetect({enabled:cur().ai}))return;probed=true;Promise.all(AI_IDS.map(id=>plugin.detectAI?.(true,id,{models:false}))).then(()=>{if(state&&(state.step===3||state.step===4))redraw();}).catch(()=>{});}
+ function open(){reset();probed=false;mount();probeAI();}
  function close(){root.querySelector('.onboarding')?.remove();}
  // 开始导览时才写：日常的勾选追加进配置笔记；设备与 AI 的偏好存进这台设备
  // （原来这里读的是模块里的 O：每次读都取当时的状态，await 之后也一样；这里照样每次用 cur()）
@@ -224,7 +226,7 @@ export function createOnboarding({view, plugin, hand}: {view: CompassView; plugi
   else if(a==='install')O.installing=true;else if(a==='install-no')O.installing=false;else if(a==='install-yes'){O.installing=false;void installExamples().then(n=>{const L=cur();L.installed=n;L.checks=L.checks.map(()=>'found');L.done.push([`装上了 ${n} 篇示例笔记`,null]);runChecks();redraw();});return true;}
   else if(a==='pick'){const set=O.picks[r[0] as PickKind],v=r.slice(1).join('|');if(set.has(v))set.delete(v);else set.add(v);O.skipDaily=false;}
   else if(a==='skip-daily'){O.skipDaily=true;turn(3);return true;}
-  else if(a==='set'){put(r[0],r[1]);if(r[0]==='motion')O.motionPicked=true;}else if(a==='ai')O.ai=!O.ai;else if(a==='aiset'){put(r[0],r[1]);if(r[0]==='aiProv')O.aiModel=undefined;}else if(a==='zotero')O.zotero=!O.zotero;else if(a==='aiattach')O.aiAttach=!O.aiAttach;else if(a==='aicopy'){navigator.clipboard?.writeText(r.join('|')).catch(()=>{});announce('已复制：'+r.join('|'));return true;}else if(a==='tour'){void startTour();return true;}
+  else if(a==='set'){put(r[0],r[1]);if(r[0]==='motion')O.motionPicked=true;}else if(a==='ai'){O.ai=!O.ai;probeAI();}else if(a==='aiset'){put(r[0],r[1]);if(r[0]==='aiProv')O.aiModel=undefined;}else if(a==='zotero')O.zotero=!O.zotero;else if(a==='aiattach')O.aiAttach=!O.aiAttach;else if(a==='aicopy'){navigator.clipboard?.writeText(r.join('|')).catch(()=>{});announce('已复制：'+r.join('|'));return true;}else if(a==='tour'){void startTour();return true;}
   redraw();return true;}
  function submit(f: HTMLFormElement){const k=f.dataset.obForm,O=state;if(!k||!O)return false;const input=f.elements.namedItem('v') as HTMLInputElement,v=input.value.trim();
   // 海图：当场取一次，成功列出接下来两个日程；真正加进订阅要等开始导览（跳过就什么都不写）

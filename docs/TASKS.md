@@ -95,3 +95,13 @@
 - 验收命令：`npm run check`；`node tools/check-release-tag.mjs v1.0.0` 失败、`node tools/check-release-tag.mjs 1.0.0` 通过；`test/check-ai-default-off.mjs` 改前红、改后绿；GitHub CI 绿
 - 状态：待复核（PR #9；npm run check 全过，CI 绿；v1.0.0 被拒、1.0.0 通过；check-ai-default-off 改前 4 项红、改后 6 项绿；未跑私有浏览器与真实 Obsidian 检查）
 - 备注：高风险（发版门禁、AI 外部进程探测）。审查 Silas，批准 Justin，合并 Otto。不打 tag、不发 release、不在 community.obsidian.md 提交。
+
+### T-006 官方预检 0 Error（community.obsidian.md）
+- 负责 Agent：Claude Code
+- 分支：agent/claude/T-006
+- worktree：Orca 分配的独立 worktree
+- 范围文件：`src/pages/thought.ts`、`src/pages/today.ts`、`src/ui/task-md-editor.ts`、`src/ui/task-plus.ts`（只改清空行内样式的写法）；`src/ai/acp.ts`、`src/obsidian-ex.d.ts`（只改类型）；`src/view.ts`、`src/draw/proto/paper-transition-r37.ts`、`src/ui/people.ts`、`src/ui/task-pickers.ts`（类型断言、globalThis）；`eslint.config.mjs`、`tsconfig.json`、`package.json`（只改 lint 脚本）；`AGENTS.md`、`docs/ARCHITECTURE.md`、本文件
+- 禁碰文件：依赖版本、CI 工作流、版本号、`src/draw/dom.ts`、`src/settings.ts`
+- 验收命令：`npm run check`；用 eslint-plugin-obsidianmd 0.4.2 + TypeScript 6.0.3 复现预检：改前 7 Error、改后 0 Error；私有浏览器检查改前改后结果一致
+- 状态：待复核
+- 备注：高风险（AI 外部进程的类型、任务页）。审查 Silas，批准 Justin，合并 Otto。预检报告见 Item #135。剩余 Warning：`src/draw/dom.ts` 的 prefer-create-el 3 条、`src/settings.ts` 的 prefer-setting-definitions 1 条（原因见 PR 说明与 ADR 9、17）。

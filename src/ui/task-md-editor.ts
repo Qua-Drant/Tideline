@@ -102,7 +102,7 @@ export function createMdEditor(view: CompassView, {onChange, onBlur}: {onChange:
     const ta = h('textarea', {class: 'task-md-plain', spellcheck: 'false', rows: 3, 'aria-label': '任务正文', placeholder: '写点什么，或打 / 插入标题、列表、检查项……'});
     host.append(ta);
     // 先撤掉行内高度量内容高（样式里没给这个输入框定高度，等于原来写的 auto），再按内容撑高
-    const grow = () => { ta.style.height = ''; ta.style.height = Math.max(72, ta.scrollHeight + 2) + 'px'; };
+    const grow = () => { ta.style.removeProperty('height'); ta.style.height = Math.max(72, ta.scrollHeight + 2) + 'px'; };
     ta.addEventListener('input', () => { grow(); if (!suppress) onChange(ta.value); });
     const pos = () => { const before = ta.value.slice(0, ta.selectionStart), lines = before.split('\n'); return {n: lines.length - 1, ch: lines[lines.length - 1].length}; };
     const offset = (n: number, ch: number) => ta.value.split('\n').slice(0, n).reduce((s, l) => s + l.length + 1, 0) + ch;

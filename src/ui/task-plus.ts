@@ -981,7 +981,7 @@ export function createTaskPlus(view: CompassView){
     if (tgt(e).matches?.('[data-tp-title]')) drafts.set('title|' + tgt(e).dataset.tpTitle!, tgt(e).textContent);
     if (tgt(e).matches?.('[data-tm-input]')) filterMenu(tgt(e));
     if (tgt(e).closest?.<HTMLElement>('[data-tp-form="nav-list"]') && navAdd) { navAdd.draft = tgt(e).value; tgt(e).setCustomValidity(''); }
-    if (tgt(e).matches?.('[data-tp-desc]')) { const el = tgt(e); el.style.height = ''; el.style.height = el.scrollHeight + 'px'; editChecklist(el.dataset.tpDesc!, () => ({desc: el.value})); flushSoon(); }
+    if (tgt(e).matches?.('[data-tp-desc]')) { const el = tgt(e); el.style.removeProperty('height'); el.style.height = el.scrollHeight + 'px'; editChecklist(el.dataset.tpDesc!, () => ({desc: el.value})); flushSoon(); }
     if (tgt(e).matches?.('[data-tp-item]')) { const el = tgt(e); editChecklist(el.dataset.id!, items => { if (items[Number(el.dataset.tpItem!)]) items[Number(el.dataset.tpItem!)].text = el.value; }); flushSoon(); }
     if (tgt(e).closest?.<HTMLElement>('.cargo-date-editor')) {
       const form = tgt(e).closest<HTMLFormElement>('.cargo-date-editor')!;
@@ -1093,7 +1093,7 @@ export function createTaskPlus(view: CompassView){
       if (slotTask && editor && editor.taskId() === slotTask.id && (flushTimer || editor.editing())) { const text = editor.get(); if (text !== (slotTask.markdown ?? slotTask.description ?? '')) setBody(slotTask, text); }
       if (slotTask) ensureEditor().attach(slot, slotTask);
       // 先撤掉行内高度量内容高（样式里没给检查项说明定高度，等于原来写的 auto），再按内容撑高
-      for (const el of root.querySelectorAll<HTMLElement>('#tasks [data-tp-desc]')) { el.style.height = ''; el.style.height = el.scrollHeight + 'px'; }
+      for (const el of root.querySelectorAll<HTMLElement>('#tasks [data-tp-desc]')) { el.style.removeProperty('height'); el.style.height = el.scrollHeight + 'px'; }
       if (want.child && want.child !== data()!.ui.taskDetail) want.child = null;
       if (want.comment && want.comment !== data()!.ui.taskDetail) want.comment = null;
       if (slash && !root.querySelector<HTMLElement>('#tasks .task-slash')) { if (editor?.hasFocus()) paintSlash(); else slash = null; }

@@ -85,3 +85,13 @@
 - 验收命令：`npm run check`；测试工具里 8 篇时两页截图、翻页与左侧库联动；5 篇时旗位与风景与改前逐字相同
 - 状态：待复核（npm run check 全过；测试工具里 5 篇时旗位与风景与改前逐字相同，8 篇两页、翻页、左侧库联动通过）
 - 备注：方案 A：每页 5 面（`ui.flagPage`），左侧库点哪篇翻到哪页；一页不足 5 面时沿 5 个挂点居中；超过 5 篇才显示翻页控件；吊绳从缓存里拆出来，只画当前页旗子的。
+
+### T-005 以 1.0.0 上架 Obsidian 社区插件市场
+- 负责 Agent：Claude Code
+- 分支：agent/claude/T-005
+- worktree：Orca 分配的独立 worktree
+- 范围文件：`.github/workflows/release.yml`、`tools/check-release-tag.mjs`、`tools/version-bump.mjs`，新增 `.npmrc`、`tools/release-version.mjs`；`package.json`、`package-lock.json`（只改根版本与 scripts）、`manifest.json`、`versions.json`；`src/changes.ts`、`src/settings.ts`（`DEFAULT_AI.enabled`）、`src/pages/ai.ts`、`src/pages/onboarding.ts`（只改 AI 探测时机与一句说明）；`test/run.mjs`、`tools/test.mjs`，新增 `test/check-ai-default-off.mjs`；`README.md`、`AGENTS.md`、`CONTRIBUTING.md`、`docs/HANDOFF.md`、本文件
+- 禁碰文件：依赖版本、插件内自更新、其他页面与功能
+- 验收命令：`npm run check`；`node tools/check-release-tag.mjs v1.0.0` 失败、`node tools/check-release-tag.mjs 1.0.0` 通过；`test/check-ai-default-off.mjs` 改前红、改后绿；GitHub CI 绿
+- 状态：进行中
+- 备注：高风险（发版门禁、AI 外部进程探测）。审查 Silas，批准 Justin，合并 Otto。不打 tag、不发 release、不在 community.obsidian.md 提交。

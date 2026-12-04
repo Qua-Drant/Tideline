@@ -234,7 +234,7 @@ export function createThought({core, r12Art, r14Marine, view}: {core: ThoughtCor
     if (!ideaTagNames().includes(tag)) d.ideaTags.push(tag); ui.tagNewName = ''; ui.tagError = ''; renderIdeaTagFilters(); renderComposerTags(); $('#idea-tag-list').scrollTop = $('#idea-tag-list').scrollHeight; $('#tag-inline-name').focus({preventScroll: true});
   }
   // 先回到样式里的 32px（.idea-composer textarea；原来在行内写 32px，计算值相同），多行时再按内容撑高
-  const fitIdeaEntry = () => { const el = $<HTMLTextAreaElement>('#idea-input'); el.style.height = ''; if (el.value.includes('\n')) el.style.height = Math.min(120, Math.max(32, el.scrollHeight)) + 'px'; };
+  const fitIdeaEntry = () => { const el = $<HTMLTextAreaElement>('#idea-input'); el.style.removeProperty('height'); if (el.value.includes('\n')) el.style.height = Math.min(120, Math.max(32, el.scrollHeight)) + 'px'; };
   // 记下一条想法（原型 captureValue 的 idea 分支）
   function captureIdea(text: string, tags: string[]){
     const clean = text.trim(); if (!clean) return; const id = 'new-' + d.serial++;
@@ -315,7 +315,7 @@ export function createThought({core, r12Art, r14Marine, view}: {core: ThoughtCor
     const f = e.target as HTMLFormElement;
     if (f.id === 'tag-inline-form') { e.preventDefault(); finishInlineTag(); return; }
     if (f.id === 'idea-form') { e.preventDefault(); const input = $<HTMLTextAreaElement>('#idea-input'), text = input.value.trim(); if (!text) { input.focus(); return; } const tags = [...ui.draftTags]; ui.draftTags = []; closeTagPanels(); captureIdea(text, tags);
-      $<HTMLTextAreaElement>('#idea-input').value = ''; $('#idea-input').focus(); cache.ideaDraft = ''; $('#idea-form').dataset.empty = 'true'; $('#idea-input').style.height = ''; }
+      $<HTMLTextAreaElement>('#idea-input').value = ''; $('#idea-input').focus(); cache.ideaDraft = ''; $('#idea-form').dataset.empty = 'true'; $('#idea-input').style.removeProperty('height'); }
   });
   HOST.addEventListener('input', e => {
     const t = e.target as HTMLInputElement;

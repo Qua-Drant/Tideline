@@ -29,7 +29,7 @@
 npm ci                  # 新 worktree 先装依赖（不要用 npm install，除非任务就是改依赖）
 npm run watch           # 改动后自动重建 dist/
 npm run typecheck       # tsc --noEmit
-npm run lint            # eslint .，必须 0 错误 0 警告
+npm run lint            # eslint . --max-warnings 0，必须 0 错误 0 警告；含与官方预检对齐的规则（ARCHITECTURE ADR 17）
 npm test                # 跑 test/run.mjs（10 个纯 Node 检查）
 npm run build           # 先校验 asset-shapes.js，再构建 dist/main.js、styles.css、manifest.json
 npm run check           # typecheck + lint + test + build，提交前必须全过

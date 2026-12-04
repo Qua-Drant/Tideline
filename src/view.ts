@@ -191,7 +191,7 @@ export class CompassView extends ItemView {
     this.composing = false;
     const cm = (e: Event) => !!(e.target as Element | null)?.closest?.('.cm-editor');
     this.registerDomEvent(this.root, 'compositionstart', () => { this.composing = true; }, {capture: true});
-    this.registerDomEvent(this.root, 'input', e => { if (((e as InputEvent).isComposing || this.composing) && !cm(e)) e.stopImmediatePropagation(); }, {capture: true});
+    this.registerDomEvent(this.root, 'input', (e: Event) => { if (((e as InputEvent).isComposing || this.composing) && !cm(e)) e.stopImmediatePropagation(); }, {capture: true});
     this.registerDomEvent(this.root, 'compositionend', e => {
       this.composing = false;
       const target = e.target as Element | null;
@@ -543,7 +543,7 @@ export class CompassView extends ItemView {
 // 规范收尾批：改的是视图所在窗口的样式表（弹出窗口有自己的一份），每个 document 各记现在的倍数；规则的类型用那个窗口的 CSSStyleRule 判断
 const fontBase = new WeakMap<CSSStyleRule, string>(), fontNow = new WeakMap<Document, number>();
 function fontScale(root: HTMLElement, f: number){
-  const doc = root.doc, StyleRule = (root.win as Window & typeof globalThis).CSSStyleRule;
+  const doc = root.doc, StyleRule = (root.win as Window & {CSSStyleRule: typeof CSSStyleRule}).CSSStyleRule;
   root.dataset.fontScale = String(f); if (f === (fontNow.get(doc) ?? 1)) return; fontNow.set(doc, f);
   // 分组规则（@media 等）有 cssRules，往里走；样式规则看字号
   const walk = (rules: CSSRuleList) => { for (const r of rules as Iterable<CSSRule & {cssRules?: CSSRuleList}>) { if (r.cssRules?.length) walk(r.cssRules); if (!(r instanceof StyleRule) || !r.selectorText.includes('.compass-root')) continue;

@@ -69,7 +69,7 @@ declare module 'obsidian' {
 declare global {
   interface Window {
     /** Electron 渲染进程（桌面版 Obsidian）里的 Node require。插件 isDesktopOnly；测试工具的浏览器里没有，但那里不会走到用它的代码 */
-    require: NodeJS.Require;
+    require: (id: string) => unknown;
   }
 }
 

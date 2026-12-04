@@ -151,8 +151,8 @@ writer（source-obsidian.ts obsidianWriter）→ processFrontMatter / vault.proc
 9. **`src/settings.ts` 关掉 `prefer-setting-definitions`**
    是什么：只对这个文件关闭 `obsidianmd/settings-tab/prefer-setting-definitions`。
    为什么：Obsidian 自带设置页里潮线那块只放三样，照旧用 `display()` 画；改成 `getSettingDefinitions()` 后由 Obsidian 来画，那几行会进设置搜索、按钮与下拉换成框架画法、`display()` 不再被调用，超出“行为不变”的范围。
-   删了会怎样：`npm run lint` 报错；照规则改则改变用户可见行为。
-   位置：`eslint.config.mjs:15–18`。
+   删了会怎样：`npm run lint` 报错；照规则改则改变用户可见行为。官方预检不读本仓库的 eslint 配置，仍对 `src/settings.ts` 报这条 Warning（已知、接受）。
+   位置：`eslint.config.mjs` 末尾一块。
 
 10. **剩余的 `!important`**（e5a19a5 把 334 条声明降到 276；05be706 把过场写在行内的 `!important` 搬成 3 条 CSS 规则，现为 279 条声明，不计注释）
     原因分类（e5a19a5 提交说明 + 抽样核对）：
@@ -198,3 +198,9 @@ writer（source-obsidian.ts obsidianWriter）→ processFrontMatter / vault.proc
     为什么：原来只观察第一次打开的那个 `#help`（之后关掉再开，说明不再排布）；说明开着时关闭视图，计时器每 400ms 读 `HOST.root!` 抛错；`resize` 挂在主窗口全局，视图在弹出窗口里改尺寸不重排；载入时没有视图就每帧重试。
     删了会怎样：上述问题回来。`detachHelp` 里若不复位 `queued`，取消挂起的帧后 `settle()` 永远不再排帧，下一个视图的说明不排布。
     位置：`src/draw/proto/paper-help-r39.ts` 末尾 `attachHelp` / `detachHelp`；`src/view.ts` `onOpen`（`buildFrame` 下一行）、`onClose`。
+
+17. **lint 与 community.obsidian.md 官方预检对齐**（T-006）
+    是什么：`eslint.config.mjs` 的 `no-restricted-syntax` 补回 eslint-plugin-obsidianmd 0.4.2 的写死样式检查（`el.style.x = '字面值'`，清空 `''` 也算；`style.setProperty(…, 字面值)`；`setAttribute('style', …)`；`setCssProps` / `setCssStyles` 的字符串键不是 `--` 开头）；`tsconfig.json` 写 `"types": []`，不自动带 `@types/node`；`npm run lint` 带 `--max-warnings 0`。清空行内样式写 `style.removeProperty('max-width')`；`src/ai/acp.ts` 自己写用到的那几样 Node 类型，不 `import type` Node 模块。
+    为什么：2026-12-04 官方预检报 7 个 Error、本地 0 个。预检结果与“eslint-plugin-obsidianmd 0.4.2 + TypeScript 6”逐条一致：0.5 起这条规则不再报清空，预检仍报；TypeScript 6 的 `types` 默认 `[]`，Node 类型成了 any，预检在 acp.ts 报一串 `no-unsafe-*`。
+    删了会怎样：本地 `npm run check` 全绿，预检又报 Error（上架被拒或下架）。
+    位置：`eslint.config.mjs` 文件头与第一块 `rules`；`tsconfig.json` `types`；`src/ai/acp.ts` 文件头的 Node 类型。

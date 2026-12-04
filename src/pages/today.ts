@@ -168,7 +168,7 @@ export function createToday({root, art, ui}: {root: HTMLElement; art: R12Art; ui
     const copies = $$('#events .event-copy'); if (!copies.length) { labelKey = ''; return; }
     const W = $('#events')!.getBoundingClientRect(), key = W.width + '|' + copies.map(c => c.textContent).join('|') + '|' + sec.classList.contains('all-done');
     if (key === labelKey) return; labelKey = key;
-    for (const c of copies) { c.classList.remove('is-clipped', 'is-terse', 'is-bare'); c.style.maxWidth = ''; }
+    for (const c of copies) { c.classList.remove('is-clipped', 'is-terse', 'is-bare'); c.style.removeProperty('max-width'); }
     const m = copies.map(c => { const r = c.getBoundingClientRect(), icon = c.parentElement!.querySelector('.event-icon')!.getBoundingClientRect(); return {c, left: r.left, width: c.scrollWidth, icon: icon.left, time: c.querySelector('time')!.getBoundingClientRect().width + 10}; });
     const order = [...m].sort((a, b) => a.icon - b.icon);
     order.forEach((x, i) => {
@@ -184,7 +184,7 @@ export function createToday({root, art, ui}: {root: HTMLElement; art: R12Art; ui
     const journal = $('#journal')!, form = $('#journal-form')!, wrap = $('.other-task-items');
     const top = journal.getBoundingClientRect().top, formH = form.getBoundingClientRect().height;
     const rows = wrap && !wrap.querySelector('.detail-inline') ? [...wrap.children] : [];
-    if (wrap) { wrap.style.maxHeight = ''; wrap.classList.remove('tl-fit'); }
+    if (wrap) { wrap.style.removeProperty('max-height'); wrap.classList.remove('tl-fit'); }
     // wrap 为空时 wtop 不用（rows 也为空）
     const wtop = wrap ? wrap.getBoundingClientRect().top : 0, limit = wrap ? $('#other-tasks')!.getBoundingClientRect().bottom - wtop : 0;
     let fitH = 0; for (const r of rows) { const end = r.getBoundingClientRect().bottom - wtop; if (end <= limit + .1) fitH = end; else break; }

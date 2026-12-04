@@ -200,7 +200,7 @@ const EZ=bez(.65,0,.35,1);
 // 可插值的自定义属性：变形目标淡入用。不支持 registerProperty 的浏览器退回 R36 的做法（结束时直接显示）。
 // 登记只对那个 document 生效：每个窗口各登记一次（主窗口和原来一样在载入时登记；弹出窗口在它第一次播过场时）
 const revealIn=new WeakMap<Window, boolean>();
-function reveal(w: Window){let ok=revealIn.get(w);if(ok===undefined){const C=(w as Window & typeof globalThis).CSS;try{C.registerProperty({name:'--r37-reveal',syntax:'<number>',inherits:true,initialValue:'1'});ok=true;}catch{ok=!!C?.registerProperty;}revealIn.set(w,ok);}return ok;}
+function reveal(w: Window){let ok=revealIn.get(w);if(ok===undefined){const C=(w as Window & {CSS: typeof CSS}).CSS;try{C.registerProperty({name:'--r37-reveal',syntax:'<number>',inherits:true,initialValue:'1'});ok=true;}catch{ok=!!C?.registerProperty;}revealIn.set(w,ok);}return ok;}
 reveal(window);
 const pairings=new WeakMap<PathInfo[], WeakMap<PathInfo[], PlanItem[]>>();
 function pairing(oldP: PathInfo[],newP: PathInfo[]){

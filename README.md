@@ -21,7 +21,7 @@
 **Tideline** turns your Obsidian vault into a hand-drawn nautical sketchbook: the horizon is today; above it sit this season's goals and ideas, below it your tasks, projects, reviews, reading and a map of how your notes connect. Everything is stored as plain Markdown notes in your vault — uninstall the plugin and your notes stay exactly as they are.
 
 - **Desktop only**, Obsidian 1.15.0 or later. The interface is in **Simplified Chinese**. Tested on Windows; macOS and Linux are not yet verified.
-- **Install**: once Tideline is listed, open *Settings → Community plugins → Browse*, search for **Tideline**, install and enable it. Until then, install manually from [Releases](../../releases) (see [Install](#-安装与更新) below).
+- **Install**: Tideline is available in [Obsidian Community Plugins](https://obsidian.md/plugins?id=tideline) — open *Settings → Community plugins → Browse*, search for **Tideline**, install and enable it. For offline installs or specific versions, you can also install manually from [Releases](../../releases) (see [Install](#-安装与更新) below).
 - **Updates** are delivered by Obsidian itself: *Settings → Community plugins → Check for updates*. Tideline never downloads or installs updates on its own.
 - **No account, no ads, no telemetry.** Today, tasks, projects, library and review work offline.
 - **Network use (optional)**: iCal subscriptions you add are fetched at the interval you set and cached on this device.
@@ -73,11 +73,11 @@
 
 > 需要桌面 Obsidian 1.15.0 或更新版本，界面为简体中文。目前在 Windows 上验证，macOS 和 Linux 待实测。
 
-**从 Obsidian 社区插件市场安装（上架后）**：在 Obsidian 的「设置 › 第三方插件」关闭安全模式，点「浏览」，搜索 Tideline，安装并启用。
+**从 [Obsidian 社区插件市场](https://obsidian.md/plugins?id=tideline) 安装（推荐）**：在 Obsidian 打开「设置 › 第三方插件 › 浏览」，搜索 Tideline，安装并启用（首次启用第三方插件需先关闭安全模式）。
 
-**更新由 Obsidian 负责**：在「设置 › 第三方插件」点「检查更新」，有新版本时一键更新。潮线自己不下载、不安装任何更新。以前手动装过 0.9.x 的仓库，上架后同样从这里更新，不用重装，设置和笔记都不动。
+**更新由 Obsidian 负责**：在「设置 › 第三方插件」点「检查更新」，有新版本时一键更新。潮线自己不下载、不安装任何更新。以前手动装过 0.9.x 的仓库，同样可以直接从这里更新，不用重装，设置和笔记都不动。
 
-**手动安装**（上架之前，或想先试某个版本）：
+**手动安装**（离线安装，或想试用指定版本）：
 
 1. 从 [Releases](../../releases) 下载最新版本的 `main.js`、`manifest.json`、`styles.css`。
 2. 放进仓库的 `.obsidian/plugins/tideline/` 文件夹（Obsidian 的配置文件夹不一定叫 `.obsidian`，以你的设置为准）。

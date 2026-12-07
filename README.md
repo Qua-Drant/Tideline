@@ -6,21 +6,23 @@
   <img src="https://raw.githubusercontent.com/Qua-Drant/Tideline/main/docs/media/banner-light.png" alt="潮线 Tideline：让今天的推进，接上长远的方向。" width="100%">
 </picture>
 
-# 潮线 · Tideline
+<h1 align="center">潮线 · Tideline</h1>
 
-一本手绘的航海速写本，住在你的 Obsidian 里。
+<p align="center">一本手绘的航海速写本，住在你的 Obsidian 里。</p>
 
-<p>
+<p align="center">
   <a href="https://obsidian.md/plugins?id=tideline"><img alt="在 Obsidian 中安装" src="https://img.shields.io/badge/%E5%9C%A8_Obsidian_%E4%B8%AD%E5%AE%89%E8%A3%85-Tideline-C8206A?style=flat-square"></a>
 </p>
 
-<p>
+<p align="center">
   <a href="https://github.com/Qua-Drant/Tideline/releases"><img alt="版本" src="https://img.shields.io/github/v/release/Qua-Drant/Tideline?display_name=tag&label=%E7%89%88%E6%9C%AC&labelColor=5B6871&color=1C2A35&style=flat-square"></a>
   <img alt="Obsidian 桌面端 1.15.0+ · 简体中文" src="https://img.shields.io/badge/Obsidian-%E6%A1%8C%E9%9D%A2%E7%AB%AF_1.15.0+_%C2%B7_%E7%AE%80%E4%BD%93%E4%B8%AD%E6%96%87-5B6871?labelColor=1C2A35&style=flat-square">
   <a href="https://github.com/Qua-Drant/Tideline/blob/main/LICENSE"><img alt="许可 MIT" src="https://img.shields.io/badge/%E8%AE%B8%E5%8F%AF-MIT-5B6871?labelColor=1C2A35&style=flat-square"></a>
 </p>
 
-[宣传片](#宣传片) · [八张海图](#八张海图) · [安装与更新](#安装与更新) · [数据与隐私](#数据与隐私) · [支持潮线](#支持潮线) · **[English](https://github.com/Qua-Drant/Tideline/blob/main/README.en.md)**
+<p align="center">
+  <a href="#宣传片">宣传片</a> · <a href="#八张海图">八张海图</a> · <a href="#安装与更新">安装与更新</a> · <a href="#数据与隐私">数据与隐私</a> · <a href="#支持潮线">支持潮线</a> · <b><a href="https://github.com/Qua-Drant/Tideline/blob/main/README.en.md">English</a></b>
+</p>
 
 </div>
 
@@ -37,9 +39,13 @@
 
 <div align="center">
 
-<a href="https://github.com/Qua-Drant/Tideline/blob/main/docs/media/tideline-promo.mp4"><img src="https://raw.githubusercontent.com/Qua-Drant/Tideline/main/docs/media/teaser.gif" alt="潮线宣传片片段：八层海图自上而下展开" width="100%"></a>
+<p align="center">
+  <a href="https://github.com/Qua-Drant/Tideline/blob/main/docs/media/tideline-promo.mp4"><img src="https://raw.githubusercontent.com/Qua-Drant/Tideline/main/docs/media/teaser.gif" alt="潮线宣传片片段：八层海图自上而下展开" width="100%"></a>
+</p>
 
-**[▶ 观看完整宣传片（3 分 14 秒）](https://github.com/Qua-Drant/Tideline/blob/main/docs/media/tideline-promo.mp4)**
+<p align="center">
+  <b><a href="https://github.com/Qua-Drant/Tideline/blob/main/docs/media/tideline-promo.mp4">▶ 观看完整宣传片（3 分 14 秒）</a></b>
+</p>
 
 </div>
 
@@ -167,6 +173,6 @@ node tools/build.mjs --deploy sandbox-vault</code></pre>
 **Optional network & AI**: user-added iCal calendar subscriptions are fetched at your chosen interval and cached locally; the optional [ACP](https://agentclientprotocol.com) command-line AI assistant is **disabled by default** (bundles no AI model, neither searches for nor starts external agent binaries until enabled, and connects to user-installed third-party services such as Anthropic, OpenAI, Google, Tencent Cloud or DeepSeek that **may require an account and may charge you**).
 Released under the [MIT License](https://github.com/Qua-Drant/Tideline/blob/main/LICENSE) ([Third-Party Notices](https://github.com/Qua-Drant/Tideline/blob/main/THIRD_PARTY_NOTICES.md)) — read the **[full English documentation in README.en.md →](https://github.com/Qua-Drant/Tideline/blob/main/README.en.md)**
 
-<div align="center">
-<sub>潮线 · Tideline —— 让今天的推进，接上长远的方向。</sub>
-</div>
+<p align="center">
+  <sub>潮线 · Tideline —— 让今天的推进，接上长远的方向。</sub>
+</p>

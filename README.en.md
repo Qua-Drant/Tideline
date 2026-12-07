@@ -6,21 +6,23 @@
   <img src="https://raw.githubusercontent.com/Qua-Drant/Tideline/main/docs/media/banner-light.png" alt="Tideline (潮线): Connect today's progress to your long-term horizon." width="100%">
 </picture>
 
-# Tideline · 潮线
+<h1 align="center">Tideline · 潮线</h1>
 
-A hand-drawn nautical sketchbook living inside your Obsidian vault.
+<p align="center">A hand-drawn nautical sketchbook living inside your Obsidian vault.</p>
 
-<p>
+<p align="center">
   <a href="https://obsidian.md/plugins?id=tideline"><img alt="Install in Obsidian" src="https://img.shields.io/badge/Install_in_Obsidian-Tideline-C8206A?style=flat-square"></a>
 </p>
 
-<p>
+<p align="center">
   <a href="https://github.com/Qua-Drant/Tideline/releases"><img alt="Release" src="https://img.shields.io/github/v/release/Qua-Drant/Tideline?display_name=tag&label=Release&labelColor=5B6871&color=1C2A35&style=flat-square"></a>
   <img alt="Obsidian Desktop 1.15.0+ · Simplified Chinese UI" src="https://img.shields.io/badge/Obsidian-Desktop_1.15.0+_%C2%B7_Chinese_UI-5B6871?labelColor=1C2A35&style=flat-square">
   <a href="https://github.com/Qua-Drant/Tideline/blob/main/LICENSE"><img alt="MIT License" src="https://img.shields.io/badge/License-MIT-5B6871?labelColor=1C2A35&style=flat-square"></a>
 </p>
 
-[Teaser](#teaser) · [Eight Charts](#eight-charts) · [Install & Update](#install--update) · [Data & Privacy](#data--privacy) · [Support](#support) · **[简体中文](https://github.com/Qua-Drant/Tideline/blob/main/README.md)**
+<p align="center">
+  <a href="#teaser">Teaser</a> · <a href="#eight-charts">Eight Charts</a> · <a href="#install--update">Install &amp; Update</a> · <a href="#data--privacy">Data &amp; Privacy</a> · <a href="#support">Support</a> · <b><a href="https://github.com/Qua-Drant/Tideline/blob/main/README.md">简体中文</a></b>
+</p>
 
 </div>
 
@@ -37,9 +39,13 @@ You crossed off nine things today — where do they lead?
 
 <div align="center">
 
-<a href="https://github.com/Qua-Drant/Tideline/blob/main/docs/media/tideline-promo.mp4"><img src="https://raw.githubusercontent.com/Qua-Drant/Tideline/main/docs/media/teaser.gif" alt="Tideline teaser: eight nautical charts unfolding from top to bottom" width="100%"></a>
+<p align="center">
+  <a href="https://github.com/Qua-Drant/Tideline/blob/main/docs/media/tideline-promo.mp4"><img src="https://raw.githubusercontent.com/Qua-Drant/Tideline/main/docs/media/teaser.gif" alt="Tideline teaser: eight nautical charts unfolding from top to bottom" width="100%"></a>
+</p>
 
-**[▶ Watch the full promo video (3 min 14 s)](https://github.com/Qua-Drant/Tideline/blob/main/docs/media/tideline-promo.mp4)**
+<p align="center">
+  <b><a href="https://github.com/Qua-Drant/Tideline/blob/main/docs/media/tideline-promo.mp4">▶ Watch the full promo video (3 min 14 s)</a></b>
+</p>
 
 </div>
 
@@ -158,6 +164,6 @@ node tools/build.mjs --deploy sandbox-vault</code></pre>
   <img src="https://raw.githubusercontent.com/Qua-Drant/Tideline/main/docs/media/divider-horizon.svg" alt="" width="72%">
 </p>
 
-<div align="center">
-<sub>Tideline · 潮线 — Connect today's progress to your long-term horizon.</sub>
-</div>
+<p align="center">
+  <sub>Tideline · 潮线 — Connect today's progress to your long-term horizon.</sub>
+</p>

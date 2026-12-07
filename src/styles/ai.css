@@ -6,7 +6,10 @@
 .compass-root .ai-md :is(ul,ol){padding-left:1.4em}
 .compass-root .ai-md code{font:13px/1.6 var(--mono);background:color-mix(in srgb,var(--line) 45%,transparent);padding:0 .3em;border-radius:3px}
 .compass-root .ai-md pre{font:13px/1.6 var(--mono);white-space:pre-wrap;padding:8px 10px;border-left:2px solid var(--line)}
-.compass-root .ai-md pre code{background:none;padding:0}
+.compass-root .ai-md pre code{background:none;padding:0;font-family:var(--mono);color:inherit}
+.compass-root .ai-md a{color:var(--ink);text-decoration:underline;text-decoration-color:var(--tick);text-underline-offset:3px;overflow-wrap:anywhere}
+.compass-root .ai-md a:hover{color:var(--now);text-decoration-color:currentColor}
+.compass-root .ai-md hr{margin:.8em 0;border:0;border-top:1px solid var(--line)}
 .compass-root .ai-md table{border-collapse:collapse;font-size:13px}
 .compass-root .ai-md :is(th,td){border-bottom:1px solid var(--line);padding:3px 10px 3px 0;text-align:left}
 .compass-root .ai-md h1,.compass-root .ai-md h2,.compass-root .ai-md h3{font-size:15px;font-weight:600;margin:.8em 0 .3em}

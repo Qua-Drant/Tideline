@@ -1,0 +1,163 @@
+<div align="center">
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/Qua-Drant/Tideline/main/docs/media/banner.png">
+  <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/Qua-Drant/Tideline/main/docs/media/banner-light.png">
+  <img src="https://raw.githubusercontent.com/Qua-Drant/Tideline/main/docs/media/banner-light.png" alt="Tideline (潮线): Connect today's progress to your long-term horizon." width="100%">
+</picture>
+
+# Tideline · 潮线
+
+A hand-drawn nautical sketchbook living inside your Obsidian vault.
+
+<p>
+  <a href="https://obsidian.md/plugins?id=tideline"><img alt="Install in Obsidian" src="https://img.shields.io/badge/Install_in_Obsidian-Tideline-C8206A?style=flat-square"></a>
+</p>
+
+<p>
+  <a href="https://github.com/Qua-Drant/Tideline/releases"><img alt="Release" src="https://img.shields.io/github/v/release/Qua-Drant/Tideline?display_name=tag&label=Release&labelColor=5B6871&color=1C2A35&style=flat-square"></a>
+  <img alt="Obsidian Desktop 1.15.0+ · Simplified Chinese UI" src="https://img.shields.io/badge/Obsidian-Desktop_1.15.0+_%C2%B7_Chinese_UI-5B6871?labelColor=1C2A35&style=flat-square">
+  <a href="https://github.com/Qua-Drant/Tideline/blob/main/LICENSE"><img alt="MIT License" src="https://img.shields.io/badge/License-MIT-5B6871?labelColor=1C2A35&style=flat-square"></a>
+</p>
+
+[Teaser](#teaser) · [Eight Charts](#eight-charts) · [Install & Update](#install--update) · [Data & Privacy](#data--privacy) · [Support](#support) · **[简体中文](https://github.com/Qua-Drant/Tideline/blob/main/README.md)**
+
+</div>
+
+You crossed off nine things today — where do they lead?
+
+**Tideline** turns your Obsidian vault into a visible sea: **the horizon is today**; above it sit this season's goals and ideas, and below it lie your tasks, projects, reviews, reading and a map of how your notes connect. Every small step hangs on a route — finish one, and the boat moves forward. Everything is stored as plain Markdown notes in your vault.
+
+- **Plain local Markdown**: Every entry is a standard `.md` file inside your vault and core workflows work offline; uninstall the plugin and your notes stay untouched.
+- **Eight pages on one nautical sheet**: Today's horizon, seasonal lighthouse planning, cargo tasks, project charts, daily/weekly/quarterly logs, deep-sea reading library and a note relationship tree.
+- **Paper by day, night sea after dark**: Pressure-sensitive hand-drawn ink lines with *Paper* and *Night Voyage* palettes, adjustable font sizes and optional page transitions.
+- **Restrained optional connections**: No account, no ads, no telemetry; iCal calendar subscriptions and the local [ACP](https://agentclientprotocol.com) command-line AI assistant are strictly optional, with AI **off by default**.
+
+## Teaser
+
+<div align="center">
+
+<a href="https://github.com/Qua-Drant/Tideline/blob/main/docs/media/tideline-promo.mp4"><img src="https://raw.githubusercontent.com/Qua-Drant/Tideline/main/docs/media/teaser.gif" alt="Tideline teaser: eight nautical charts unfolding from top to bottom" width="100%"></a>
+
+**[▶ Watch the full promo video (3 min 14 s)](https://github.com/Qua-Drant/Tideline/blob/main/docs/media/tideline-promo.mp4)**
+
+</div>
+
+## Eight Charts
+
+<table>
+<tr>
+<td width="50%" valign="top"><img src="https://raw.githubusercontent.com/Qua-Drant/Tideline/main/docs/media/screens/today.jpg" alt="Today"><br><b>Today · Horizon (今日)</b><br>Events float as buoys along the day; the little sailboat marks right now. Focus on one key task at a time — completed items sink below the waterline as your wake, alongside habits, reflection dials and time invested.</td>
+<td width="50%" valign="top"><img src="https://raw.githubusercontent.com/Qua-Drant/Tideline/main/docs/media/screens/thought.jpg" alt="Thought"><br><b>Thought · Lighthouse (思索)</b><br>The lighthouse illuminates every week of the season. Set weekly time targets and deadlines for goals, drag tasks across days to reschedule, and gather fleeting ideas in the night sky.</td>
+</tr>
+<tr>
+<td width="50%" valign="top"><img src="https://raw.githubusercontent.com/Qua-Drant/Tideline/main/docs/media/screens/tasks.jpg" alt="Tasks"><br><b>Tasks · Cargo Hold (任务)</b><br>Each list is a crate: priorities, due dates and recurrence, subtasks, checklists, drag-and-drop and batch actions — plus a mailbag for topics to discuss next time you meet someone.</td>
+<td width="50%" valign="top"><img src="https://raw.githubusercontent.com/Qua-Drant/Tideline/main/docs/media/screens/projects.jpg" alt="Projects"><br><b>Projects · Nautical Chart (项目)</b><br>Every project is a vessel whose milestones form a route: anchored in harbor waiting to sail, underway on the open sea, or resting in a quiet bay.</td>
+</tr>
+<tr>
+<td width="50%" valign="top"><img src="https://raw.githubusercontent.com/Qua-Drant/Tideline/main/docs/media/screens/review.jpg" alt="Review"><br><b>Review · Logbook (复盘)</b><br>Daily, weekly and quarterly views showing how far your boat traveled this week and how the season aligns with your goals and Wheel of Life.</td>
+<td width="50%" valign="top"><img src="https://raw.githubusercontent.com/Qua-Drant/Tideline/main/docs/media/screens/library.jpg" alt="Library"><br><b>Library · Deep Sea (知识库)</b><br>The deeper you read, the deeper a work settles. Papers and books arrange by reading depth, with support for literature notes imported via Zotero Integration.</td>
+</tr>
+<tr>
+<td width="50%" valign="top"><img src="https://raw.githubusercontent.com/Qua-Drant/Tideline/main/docs/media/screens/brain.jpg" alt="Brain"><br><b>Brain · Living Tree (大脑)</b><br>Goals, ideas, projects, tasks, literature and people grow into an interconnected relationship tree. Select any node to light up its neighbors.</td>
+<td width="50%" valign="top"><img src="https://raw.githubusercontent.com/Qua-Drant/Tideline/main/docs/media/screens/guidance.jpg" alt="Guidance"><br><b>Guidance · Masthead (指引)</b><br>Signal flags on the mast store your reusable prompts — and optionally connect to a command-line AI agent you installed yourself (off by default).</td>
+</tr>
+</table>
+
+Paper by day, ocean by night — switch between the *Paper* and *Night Voyage* palettes and adjust typography scale anytime in Tideline's settings.
+
+<p align="center">
+  <img src="https://raw.githubusercontent.com/Qua-Drant/Tideline/main/docs/media/divider-horizon.svg" alt="" width="72%">
+</p>
+
+## Install & Update
+
+> **Desktop only**, Obsidian 1.15.0 or later. The user interface is currently in **Simplified Chinese**. Tested on Windows; macOS and Linux are not yet verified.
+
+**Install from [Obsidian Community Plugins](https://obsidian.md/plugins?id=tideline) (recommended)**: In Obsidian, open *Settings → Community plugins → Browse*, search for **Tideline**, install and enable it (turn off Restricted Mode first if this is your first community plugin). Then run *Open Tideline*（打开潮线）from the Command Palette or click the Tideline icon in the left ribbon.
+
+**Updates are delivered by Obsidian itself**: Open *Settings → Community plugins → Check for updates* to update with one click. Tideline never downloads or installs updates on its own. Vaults previously installed manually from 0.9.x can update directly through Obsidian without reinstalling; existing notes and settings stay intact.
+
+On first launch Tideline opens a short onboarding tour. Trying it in a fresh vault is recommended: if the vault has no tasks or daily notes yet, you can load a sample voyage (tagged `example`, excluded from statistics, and removable anytime under *Settings → Data*).
+
+<details>
+<summary><b>Manual installation (offline installs or specific release versions)</b></summary>
+<ol>
+  <li>Download <code>main.js</code>, <code>manifest.json</code> and <code>styles.css</code> from the latest <a href="https://github.com/Qua-Drant/Tideline/releases">GitHub Release</a>.</li>
+  <li>Place them inside your vault's <code>.obsidian/plugins/tideline/</code> folder (or your custom Obsidian configuration directory).</li>
+  <li>Enable <b>Tideline</b> under <i>Settings → Community plugins</i> (restart Obsidian if it does not appear immediately).</li>
+  <li>Open the Command Palette and run「打开潮线」, or click the Tideline icon in the left ribbon.</li>
+</ol>
+</details>
+
+## Data & Privacy
+
+### Your Notes Stay Yours
+
+- **Plain Markdown in your vault**: Notes live in `日记/`, `任务/`, `项目/`, `人物/`, `目标/`, `想法/`, `文献/` and `书籍/`, with Tideline configuration and quarterly reviews in `潮线/`. Frontmatter and section conventions are documented in [docs/笔记格式.md](https://github.com/Qua-Drant/Tideline/blob/main/docs/%E7%AC%94%E8%AE%B0%E6%A0%BC%E5%BC%8F.md) (Chinese).
+- **Scoped edits**: Tideline only touches the frontmatter properties and Markdown sections it manages, preserving all other content verbatim. File deletion respects Obsidian's trash preferences, with brief undo prompts on key actions.
+- **Zero lock-in**: Uninstall the plugin anytime and every note remains readable in any Markdown editor.
+
+### Privacy, Network Use & External Access
+
+- **Offline-first local workflow**: Today, tasks, projects, library and review work completely offline with **no account, no ads and no telemetry**.
+- **Calendar subscriptions (optional network use)**: If you add an iCal subscription URL, Tideline fetches that URL at the refresh interval you configure and caches events locally on your device.
+- **AI assistant (optional, off by default)**: Tideline bundles no AI model or vendor SDK. Its Guidance page is an [ACP (Agent Client Protocol)](https://agentclientprotocol.com) client with presets for Claude Agent (`claude-agent-acp`), Codex, Gemini CLI, CodeBuddy, DeepSeek Harness, or a custom command. When enabled in *Settings → Guidance* (设置 › 指引), Tideline spawns the command-line agent you installed yourself and sends your prompts plus any notes you explicitly attach. Those agents communicate with **third-party services (Anthropic, OpenAI, Google, Tencent Cloud, DeepSeek) that may require an account and may charge you**; their respective terms, pricing and data policies apply.
+- **Access outside the vault**: On a new installation Tideline does not search for or start any external agent binary until you explicitly enable the AI assistant (in Settings or step 3 of onboarding). Devices upgraded from 0.9.x keep their saved toggle (older 0.9.x releases had it on by default; turn it off anytime in *Settings → Guidance*). Once running, an external agent's filesystem access is governed by that agent's permissions and your operating system.
+- **API keys**: Key selection uses Obsidian's SecretStorage (available since Obsidian 1.11.4). Tideline stores only the secret reference name and passes the key via environment variables when checking or launching the selected agent.
+- **Conversation history**: Conversation lists are stored in Obsidian's device-local storage; your chosen agent or provider may retain sessions separately according to its own policy. Conversations you explicitly save to the vault become regular Markdown notes.
+- **Protection lists**: Configurable under *Settings → Guidance → Permissions & Protection*. By default, your vault's Obsidian configuration directory and Tideline settings note are placed on the deny-modify list. Enforcement depends on whether the external agent honors protection rules and routes file/tool operations through Tideline for approval.
+
+<p align="center">
+  <img src="https://raw.githubusercontent.com/Qua-Drant/Tideline/main/docs/media/divider-horizon.svg" alt="" width="72%">
+</p>
+
+## Support
+
+If Tideline helps connect today's work to your long-term horizon, you are welcome to buy me a coffee. Sponsorship is completely optional and supports ongoing maintenance, Obsidian compatibility and hand-drawn UI polish. **All local features in Tideline are free and open.**
+
+<p>
+  <a href="https://github.com/Qua-Drant/Tideline/blob/main/docs/media/wechat-sponsor-light.jpg"><img alt="WeChat Appreciation Code" src="https://img.shields.io/badge/WeChat_Sponsor-Support_Tideline-C8206A?labelColor=1C2A35&style=flat-square&logo=wechat&logoColor=F4F5F2"></a>
+  <sub>&nbsp;Open WeChat appreciation QR code (Paper light · <a href="https://github.com/Qua-Drant/Tideline/blob/main/docs/media/wechat-sponsor-dark.jpg">Night dark code</a>)</sub>
+</p>
+
+You can also star ⭐ the repository or share feedback in [Issues](https://github.com/Qua-Drant/Tideline/issues).
+
+## Build from Source
+
+<details>
+<summary><b>Build from source &amp; maintainer release workflow</b></summary>
+<p>Requires Node.js 20+ (Node.js 22.18+ is required to run <code>npm test</code> directly against TypeScript sources).</p>
+<pre><code>npm ci
+npm run sandbox
+node tools/build.mjs --deploy sandbox-vault</code></pre>
+<p>This generates a fictional <code>sandbox-vault/</code>, builds into <code>dist/</code> and deploys the plugin into the sandbox vault. Open <code>sandbox-vault/</code> in Obsidian, enable Tideline and run「打开潮线」. Use <code>npm run build</code> for production artifacts only, or <code>npm run check</code> to run typecheck, ESLint, Node tests and build.</p>
+<p><b>Release checklist (maintainers):</b></p>
+<ol>
+  <li>Prepend the new version entry in <code>src/changes.ts</code> and commit.</li>
+  <li>Run <code>npm run bump -- 1.0.1</code> (or <code>patch</code> / <code>minor</code> / <code>major</code>; pass <code>--dry-run</code> first to verify). It verifies a clean tree and matching <code>changes.ts</code> head entry, syncs <code>package.json</code>, <code>package-lock.json</code>, <code>manifest.json</code> and <code>versions.json</code>, commits <code>Release 1.0.1</code> and creates an unprefixed tag <code>1.0.1</code>.</li>
+  <li>Run <code>git push --follow-tags</code>. GitHub Actions runs <code>npm run check</code>, validates tag versions and drafts a GitHub Release with <code>main.js</code>, <code>manifest.json</code> and <code>styles.css</code>.</li>
+  <li>Write release notes on GitHub and publish (leave <i>Pre-release</i> unchecked) so Obsidian notifies installed users.</li>
+</ol>
+</details>
+
+## Credits & License
+
+- Variable-pressure ink strokes use [perfect-freehand](https://github.com/steveruizok/perfect-freehand), AI Markdown rendering uses [marked](https://github.com/markedjs/marked), numerals use [IBM Plex Mono](https://github.com/IBM/plex), and hand-lettered Chinese stroke skeletons derive from [Noto Sans SC](https://github.com/notofonts/noto-cjk). Full attributions and license texts are in [THIRD_PARTY_NOTICES.md](https://github.com/Qua-Drant/Tideline/blob/main/THIRD_PARTY_NOTICES.md).
+- The promo video is crafted from plugin views and matching hand-drawn animation with procedurally synthesized music.
+- Developed with assistance from Claude by Anthropic and Codex by OpenAI.
+- Source code is licensed under the [MIT License](https://github.com/Qua-Drant/Tideline/blob/main/LICENSE).
+
+## Feedback & Contributing
+
+- Bug reports & feature ideas: [Open an Issue](https://github.com/Qua-Drant/Tideline/issues/new/choose); usage questions: [Discussions](https://github.com/Qua-Drant/Tideline/discussions).
+- Code or documentation contributions: please read [CONTRIBUTING.md](https://github.com/Qua-Drant/Tideline/blob/main/CONTRIBUTING.md) (Chinese) first.
+- Security vulnerabilities: report privately per [SECURITY.md](https://github.com/Qua-Drant/Tideline/blob/main/SECURITY.md).
+
+<p align="center">
+  <img src="https://raw.githubusercontent.com/Qua-Drant/Tideline/main/docs/media/divider-horizon.svg" alt="" width="72%">
+</p>
+
+<div align="center">
+<sub>Tideline · 潮线 — Connect today's progress to your long-term horizon.</sub>
+</div>

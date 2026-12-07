@@ -3,9 +3,10 @@
 .compass-root{position:relative;container:compass/size;width:100%;height:100%;overflow:hidden;
   color-scheme:light;caret-color:var(--ink);
   --sans:'Noto Sans SC','Noto Sans CJK SC','PingFang SC','Microsoft YaHei',sans-serif;--serif:'Noto Serif SC','Noto Serif CJK SC','Songti SC','SimSun',serif;
-  --caret-color:var(--ink);--cursor-color-temp:var(--ink);
+  --caret-color:var(--ink);--cursor-color:var(--ink);--cursor-color-temp:var(--ink);
   --text-normal:var(--ink);--text-muted:var(--secondary);--text-faint:var(--muted);--text-formatting:var(--muted);
   --text-accent:var(--ink);--text-accent-hover:var(--now);--text-selection:color-mix(in srgb,var(--ink) 16%,transparent);--text-highlight-bg:color-mix(in srgb,var(--now) 16%,transparent);
+  --bt-native-highlight-color:currentColor;--bt-native-highlight-background:var(--text-highlight-bg);
   --bold-color:currentColor;--bold-weight:600;--italic-color:currentColor;
   --accent-strong:currentColor;--accent-em:currentColor;--font-weight-strong:600;--font-family-strong:var(--sans);--font-family-em:var(--sans);--font-family-inline-code:var(--mono);
   --font-interface:var(--sans);--font-text:var(--sans);--font-editor:var(--sans);--font-monospace:var(--mono);

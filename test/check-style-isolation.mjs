@@ -369,12 +369,15 @@ check('.compass-root 收敛常用 Obsidian 与第三方主题（Minimal / Blue T
   }
   const requiredHostMappings = [
     '--caret-color',
+    '--cursor-color',
     '--cursor-color-temp',
     '--text-normal',
     '--text-muted',
     '--text-faint',
     '--text-accent',
     '--text-selection',
+    '--bt-native-highlight-color',
+    '--bt-native-highlight-background',
     '--bold-color',
     '--italic-color',
     '--blockquote-color',

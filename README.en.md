@@ -11,13 +11,13 @@
 <p align="center">A hand-drawn nautical sketchbook living inside your Obsidian vault.</p>
 
 <p align="center">
-  <a href="https://obsidian.md/plugins?id=tideline"><img alt="Install in Obsidian" src="https://img.shields.io/badge/Install_in_Obsidian-Tideline-C8206A?style=flat-square"></a>
+  <a href="https://obsidian.md/plugins?id=tideline"><img alt="Install in Obsidian" src="https://badgen.net/badge/Install%20in%20Obsidian/Tideline/C8206A?labelColor=1C2A35"></a>
 </p>
 
 <p align="center">
-  <a href="https://github.com/Qua-Drant/Tideline/releases"><img alt="Release" src="https://img.shields.io/github/v/release/Qua-Drant/Tideline?display_name=tag&label=Release&labelColor=5B6871&color=1C2A35&style=flat-square"></a>
-  <img alt="Obsidian Desktop 1.15.0+ · Simplified Chinese UI" src="https://img.shields.io/badge/Obsidian-Desktop_1.15.0+_%C2%B7_Chinese_UI-5B6871?labelColor=1C2A35&style=flat-square">
-  <a href="https://github.com/Qua-Drant/Tideline/blob/main/LICENSE"><img alt="MIT License" src="https://img.shields.io/badge/License-MIT-5B6871?labelColor=1C2A35&style=flat-square"></a>
+  <a href="https://github.com/Qua-Drant/Tideline/releases"><img alt="Release" src="https://badgen.net/github/release/Qua-Drant/Tideline?label=Release&labelColor=5B6871&color=1C2A35"></a>
+  <img alt="Obsidian Desktop 1.15.0+ · Simplified Chinese UI" src="https://badgen.net/badge/Obsidian/Desktop%201.15.0%2B%20%C2%B7%20Chinese%20UI/5B6871?labelColor=1C2A35">
+  <a href="https://github.com/Qua-Drant/Tideline/blob/main/LICENSE"><img alt="MIT License" src="https://badgen.net/badge/License/MIT/5B6871?labelColor=1C2A35"></a>
 </p>
 
 <p align="center">
@@ -123,7 +123,7 @@ On first launch Tideline opens a short onboarding tour. Trying it in a fresh vau
 If Tideline helps connect today's work to your long-term horizon, you are welcome to buy me a coffee. Sponsorship is completely optional and supports ongoing maintenance, Obsidian compatibility and hand-drawn UI polish. **All local features in Tideline are free and open.**
 
 <p>
-  <a href="https://github.com/Qua-Drant/Tideline/blob/main/docs/media/wechat-sponsor-light.jpg"><img alt="WeChat Appreciation Code" src="https://img.shields.io/badge/WeChat_Sponsor-Support_Tideline-C8206A?labelColor=1C2A35&style=flat-square&logo=wechat&logoColor=F4F5F2"></a>
+  <a href="https://github.com/Qua-Drant/Tideline/blob/main/docs/media/wechat-sponsor-light.jpg"><img alt="WeChat Appreciation Code" src="https://badgen.net/badge/WeChat%20Sponsor/Support%20Tideline/C8206A?labelColor=1C2A35&icon=wechat"></a>
   <sub>&nbsp;Open WeChat appreciation QR code (Paper light · <a href="https://github.com/Qua-Drant/Tideline/blob/main/docs/media/wechat-sponsor-dark.jpg">Night dark code</a>)</sub>
 </p>
 

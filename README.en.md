@@ -40,11 +40,11 @@ You crossed off nine things today — where do they lead?
 <div align="center">
 
 <p align="center">
-  <a href="https://github.com/Qua-Drant/Tideline/blob/main/docs/media/tideline-promo.mp4"><img src="https://raw.githubusercontent.com/Qua-Drant/Tideline/main/docs/media/teaser.gif" alt="Tideline teaser: eight nautical charts unfolding from top to bottom" width="100%"></a>
+  <a href="https://cdn.jsdelivr.net/gh/Qua-Drant/Tideline@861657a003f37b7911932740ece902e70b973d06/docs/media/tideline-promo.mp4"><img src="https://raw.githubusercontent.com/Qua-Drant/Tideline/main/docs/media/teaser.gif" alt="Tideline teaser: eight nautical charts unfolding from top to bottom" width="100%"></a>
 </p>
 
 <p align="center">
-  <b><a href="https://github.com/Qua-Drant/Tideline/blob/main/docs/media/tideline-promo.mp4">▶ Watch the full promo video (3 min 14 s)</a></b>
+  <b><a href="https://cdn.jsdelivr.net/gh/Qua-Drant/Tideline@861657a003f37b7911932740ece902e70b973d06/docs/media/tideline-promo.mp4">▶ Watch the full promo video (3 min 14 s)</a></b>
 </p>
 
 </div>

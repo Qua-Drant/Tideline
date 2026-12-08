@@ -37,7 +37,9 @@
 
 ## 宣传片
 
-https://github.com/user-attachments/assets/7b8ea8ae-b2e6-452e-bc80-01dc4e623cc6
+<video src="https://github.com/user-attachments/assets/a7e880fd-2853-415d-bc66-f9d172bb6098" controls width="100%">
+  <a href="https://cdn.jsdelivr.net/gh/Qua-Drant/Tideline@861657a003f37b7911932740ece902e70b973d06/docs/media/tideline-promo.mp4"><img src="https://raw.githubusercontent.com/Qua-Drant/Tideline/main/docs/media/teaser.gif" alt="潮线宣传片片段：八层海图自上而下展开" width="100%"></a>
+</video>
 
 <p align="center">
   <b><a href="https://cdn.jsdelivr.net/gh/Qua-Drant/Tideline@861657a003f37b7911932740ece902e70b973d06/docs/media/tideline-promo.mp4">▶ 观看完整宣传片（3 分 14 秒）</a></b>

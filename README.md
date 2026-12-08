@@ -11,13 +11,13 @@
 <p align="center">一本手绘的航海速写本，住在你的 Obsidian 里。</p>
 
 <p align="center">
-  <a href="https://obsidian.md/plugins?id=tideline"><img alt="在 Obsidian 中安装" src="https://img.shields.io/badge/%E5%9C%A8_Obsidian_%E4%B8%AD%E5%AE%89%E8%A3%85-Tideline-C8206A?style=flat-square"></a>
+  <a href="https://obsidian.md/plugins?id=tideline"><img alt="在 Obsidian 中安装" src="https://badgen.net/badge/%E5%9C%A8%20Obsidian%20%E4%B8%AD%E5%AE%89%E8%A3%85/Tideline/C8206A?labelColor=1C2A35"></a>
 </p>
 
 <p align="center">
-  <a href="https://github.com/Qua-Drant/Tideline/releases"><img alt="版本" src="https://img.shields.io/github/v/release/Qua-Drant/Tideline?display_name=tag&label=%E7%89%88%E6%9C%AC&labelColor=5B6871&color=1C2A35&style=flat-square"></a>
-  <img alt="Obsidian 桌面端 1.15.0+ · 简体中文" src="https://img.shields.io/badge/Obsidian-%E6%A1%8C%E9%9D%A2%E7%AB%AF_1.15.0+_%C2%B7_%E7%AE%80%E4%BD%93%E4%B8%AD%E6%96%87-5B6871?labelColor=1C2A35&style=flat-square">
-  <a href="https://github.com/Qua-Drant/Tideline/blob/main/LICENSE"><img alt="许可 MIT" src="https://img.shields.io/badge/%E8%AE%B8%E5%8F%AF-MIT-5B6871?labelColor=1C2A35&style=flat-square"></a>
+  <a href="https://github.com/Qua-Drant/Tideline/releases"><img alt="版本" src="https://badgen.net/github/release/Qua-Drant/Tideline?label=%E7%89%88%E6%9C%AC&labelColor=5B6871&color=1C2A35"></a>
+  <img alt="Obsidian 桌面端 1.15.0+ · 简体中文" src="https://badgen.net/badge/Obsidian/%E6%A1%8C%E9%9D%A2%E7%AB%AF%201.15.0%2B%20%C2%B7%20%E7%AE%80%E4%BD%93%E4%B8%AD%E6%96%87/5B6871?labelColor=1C2A35">
+  <a href="https://github.com/Qua-Drant/Tideline/blob/main/LICENSE"><img alt="许可 MIT" src="https://badgen.net/badge/%E8%AE%B8%E5%8F%AF/MIT/5B6871?labelColor=1C2A35"></a>
 </p>
 
 <p align="center">
@@ -40,11 +40,11 @@
 <div align="center">
 
 <p align="center">
-  <a href="https://github.com/Qua-Drant/Tideline/blob/main/docs/media/tideline-promo.mp4"><img src="https://raw.githubusercontent.com/Qua-Drant/Tideline/main/docs/media/teaser.gif" alt="潮线宣传片片段：八层海图自上而下展开" width="100%"></a>
+  <a href="https://cdn.jsdelivr.net/gh/Qua-Drant/Tideline@861657a003f37b7911932740ece902e70b973d06/docs/media/tideline-promo.mp4"><img src="https://raw.githubusercontent.com/Qua-Drant/Tideline/main/docs/media/teaser.gif" alt="潮线宣传片片段：八层海图自上而下展开" width="100%"></a>
 </p>
 
 <p align="center">
-  <b><a href="https://github.com/Qua-Drant/Tideline/blob/main/docs/media/tideline-promo.mp4">▶ 观看完整宣传片（3 分 14 秒）</a></b>
+  <b><a href="https://cdn.jsdelivr.net/gh/Qua-Drant/Tideline@861657a003f37b7911932740ece902e70b973d06/docs/media/tideline-promo.mp4">▶ 观看完整宣传片（3 分 14 秒）</a></b>
 </p>
 
 </div>
@@ -125,7 +125,7 @@
 如果潮线帮你把今天的推进接上了长远的方向，欢迎请我喝杯咖啡。赞赏是自愿的，用于维护插件、跟进 Obsidian 更新和打磨纸本界面。**潮线的本地功能免费开放。**
 
 <p>
-  <a href="https://github.com/Qua-Drant/Tideline/blob/main/docs/media/wechat-sponsor-light.jpg"><img alt="打开微信赞赏码" src="https://img.shields.io/badge/%E5%BE%AE%E4%BF%A1%E8%B5%9E%E8%B5%8F-%E6%94%AF%E6%8C%81%E6%BD%AE%E7%BA%BF-C8206A?labelColor=1C2A35&style=flat-square&logo=wechat&logoColor=F4F5F2"></a>
+  <a href="https://github.com/Qua-Drant/Tideline/blob/main/docs/media/wechat-sponsor-light.jpg"><img alt="打开微信赞赏码" src="https://badgen.net/badge/%E5%BE%AE%E4%BF%A1%E8%B5%9E%E8%B5%8F/%E6%94%AF%E6%8C%81%E6%BD%AE%E7%BA%BF/C8206A?labelColor=1C2A35&icon=wechat"></a>
   <sub>&nbsp;点击打开微信赞赏码（纸本浅色 · <a href="https://github.com/Qua-Drant/Tideline/blob/main/docs/media/wechat-sponsor-dark.jpg">夜航深色码</a>）</sub>
 </p>
 

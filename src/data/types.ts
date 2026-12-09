@@ -310,7 +310,7 @@ export interface ModelReview {
  * 值大多是“选中的 id 或 null”。
  */
 export interface UIState {
-  page: string; lamp: boolean; week: unknown; idea: string | null; ideaDate: string; ideaTag: string | null; draftTags: string[];
+  page: string; lamp: boolean; week: unknown; idea: string | null; ideaDate: string | null; ideaTag: string | null; draftTags: string[];
   tagPicker: boolean; tagNewName: string; tagError: string;
   eventHover: unknown; eventHoverMode: unknown; eventDismissed: unknown; prompt: string | null; query: string; detail: unknown;
   help: boolean; capture: boolean; captureType: string; map: boolean; settings: boolean;

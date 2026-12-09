@@ -120,6 +120,10 @@ export interface Host {
   taskRepeatDays?: (field: HTMLInputElement, month: string) => Set<string>;
   /** 项目详情里的关联目标（ui/goals.ts；第 4a 期：节点版） */
   projectGoalChips?: (p: ModelProject, d: Model, B: ProtoButtonEl) => Child;
+  /** 项目详情里的相关想法、相关文献与里程碑交互（ui/project-plus.ts） */
+  projectIdeaChips?: (p: ModelProject, d: Model, B: ProtoButtonEl) => Child;
+  projectLitSection?: (p: ModelProject, d: Model, B: ProtoButtonEl) => Child;
+  projectStations?: (p: ModelProject, d: Model, B: ProtoButtonEl, dotEl: (state: string, now?: boolean) => Child, md: (d?: string | null) => string) => Child;
   /** 人物（ui/people.ts） */
   cargoPeople?: (d: Model, max: number) => ModelPerson[];
   /** 货舱顶上的邮包、新建人物、名单纸条（第 3e 期：节点版） */

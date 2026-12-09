@@ -24,12 +24,12 @@ import type {CompassView} from '../view.ts';
 
 /** 思索页用到的界面状态（d.ui 上的几项） */
 interface ThoughtUI {
-  week: number; ideaExpanded?: boolean; source?: string | null; menu?: string | null; drag?: string | null; goal?: string | null;
+  week: number; ideaExpanded?: boolean; ideaFlash?: string | null; source?: string | null; menu?: string | null; drag?: string | null; goal?: string | null;
 }
 /** 思索页用到的画面缓存（d.cache 上的几项） */
 interface ThoughtCache { ideaDraft?: string; tagSidebarScroll?: number; r12Sky?: unknown; skyFrame: {left: number; top: number; width: number; height: number} }
 /** 下方各页的核心（pages/lower.ts 的 core）里本页用到的几样 */
-interface ThoughtCore { readonly data: Model; render(): void; announce: (msg: string | undefined, undo?: () => unknown) => void; newProject?(title: string, ideaId: string): void }
+interface ThoughtCore { readonly data: Model; render(): void; announce: (msg: string | undefined, undo?: () => unknown) => void; newProject?(title: string, ideaId: string): Model['projects'][number] | undefined }
 /** marked 的行内词元（只用到这几个字段） */
 interface InlineToken { type: string; raw: string; text: string; href?: string; tokens?: InlineToken[] }
 type R12Art = ReturnType<typeof createR12Art>;
@@ -135,8 +135,8 @@ export function createThought({core, r12Art, r14Marine, view}: {core: ThoughtCor
   const selectedIdea = () => d.ideas.find(x => x.id === ui.idea) || d.ideas[0];
   function ideaCard(i: ModelIdea){
     const expanded = i.id === ui.idea && ui.ideaExpanded !== false;
-    return h('article', {class: `idea-card ${expanded ? 'expanded' : ''}`, 'data-idea-card': i.id},
-      h('div', {class: 'idea-card-meta'}, h('time', null, i.created.slice(0, 10)), ideaTagLinks(i), h('button', {class: 'idea-card-star', 'data-idea': i.id, 'aria-label': `展开 ${i.title}`}, ideaStar(i))),
+    return h('article', {class: `idea-card ${expanded ? 'expanded' : ''} ${ui.ideaFlash === i.id ? 'is-flash' : ''}`, 'data-idea-card': i.id},
+      h('div', {class: 'idea-card-meta'}, h('time', null, i.created.slice(0, 10)), ideaTagLinks(i), i.stage === 'adopted' ? h('span', {class: 'idea-stage-badge'}, '已采用') : null, h('button', {class: 'idea-card-star', 'data-idea': i.id, 'aria-label': `${expanded ? '折回' : '展开'} ${i.title}`}, ideaStar(i))),
       h('button', {class: 'idea-card-title', 'data-idea': i.id, 'aria-expanded': String(expanded)}, i.title),
       expanded ? h('div', {id: 'idea-detail', class: 'idea-detail'}, h('button', {class: 'fold', 'data-action': 'idea-source', 'aria-label': '展开想法的 Markdown'}), ideaBody(i)) : h('p', {class: 'idea-excerpt'}, ideaLinks(i.body.split('\n\n')[0])));
   }
@@ -144,16 +144,40 @@ export function createThought({core, r12Art, r14Marine, view}: {core: ThoughtCor
     renderHeatmap(); renderComposerTags(); $('#idea-form').dataset.empty = String(!(cache.ideaDraft || ''));
     const visible = d.ideas.filter(i => (!ui.ideaDate || i.created.slice(0, 10) === ui.ideaDate) && (!ui.ideaTag || tagsOf(i).includes(ui.ideaTag))).sort((a, b) => Number(b.review) - Number(a.review) || b.created.localeCompare(a.created));
     if (visible.length && !visible.some(i => i.id === ui.idea)) ui.idea = visible[0].id;
-    const feed = $('#idea-list'), scroll = feed.scrollTop;
+    const feed = $('#idea-list'), flashing = !!ui.ideaFlash && visible.some(i => i.id === ui.ideaFlash), scroll = flashing ? 0 : feed.scrollTop;
     setNodes(feed, () => visible.length ? visible.map(ideaCard) : ideaEmptyScene());
     feed.classList.toggle('is-empty', visible.length === 0);
     feed.scrollTop = scroll;
+    if (flashing) window.setTimeout(() => { ui.ideaFlash = null; HOST.querySelector('#thought .idea-card.is-flash')?.classList.remove('is-flash'); }, 1600);
+  }
+  function ideaLinkMenu(idea: ModelIdea): Child{
+    const projs = d.projects.filter(p => p.status !== 'archived');
+    const goalList = d.goals.filter(g => g.status !== 'done');
+    return h('div', {class: 'temporary-menu idea-link-menu', role: 'group', 'aria-label': '关联来源'},
+      projs.length ? h('div', {class: 'idea-link-group'},
+        h('small', {class: 'idea-link-label'}, '项目'),
+        h('div', {class: 'idea-link-items'}, projs.map(p => h('button', {type: 'button', 'data-idea-source-val': p.title, 'aria-pressed': String(idea.source === p.title)}, iconEl('route', 14), h('span', null, p.title))))) : null,
+      goalList.length ? h('div', {class: 'idea-link-group'},
+        h('small', {class: 'idea-link-label'}, '目标'),
+        h('div', {class: 'idea-link-items'}, goalList.map(g => h('button', {type: 'button', 'data-idea-source-val': g.title, 'aria-pressed': String(idea.source === g.title)}, iconEl('flag', 14), h('span', null, g.title))))) : null,
+      idea.source ? h('div', {class: 'idea-link-foot'}, h('button', {type: 'button', class: 'idea-source-clear', 'data-idea-source-clear': 'true'}, '清除来源')) : null);
   }
   function ideaBody(idea: ModelIdea): Child{
-    return [idea.body.split('\n\n').map(p => h('p', null, ideaLinks(p))), idea.source ? h('button', {class: 'source', 'data-action': 'idea-origin'}, idea.source) : null,
-      h('div', {class: 'actions'}, h('button', {'data-action': 'idea-stage', 'aria-label': '更改想法的成熟度'}, ideaStar(idea)), h('button', {'data-action': 'idea-link', 'aria-label': '关联来源'}, iconEl('route')),
-        h('button', {class: 'text-button', 'data-convert': 'task'}, '转为任务'), h('button', {class: 'text-button', 'data-convert': 'project'}, '转为项目')),
-      ui.menu === 'idea-stage' ? h('div', {class: 'temporary-menu'}, ['seed', 'growing', 'ready', 'adopted', 'parked'].map((s, i) => h('button', {'data-stage': s}, ['萌芽', '发展中', '成形', '已采用', '搁置'][i]))) : null,
+    const linkedProjs = (idea.projectIds || []).map(id => d.projects.find(p => p.id === id)).filter((p): p is Model['projects'][number] => !!p && p.title !== idea.source);
+    const adopted = idea.stage === 'adopted';
+    return [
+      idea.body.split('\n\n').map(p => h('p', null, ideaLinks(p))),
+      (idea.source || linkedProjs.length) ? h('div', {class: 'idea-relations'},
+        idea.source ? h('button', {type: 'button', class: 'source', 'data-action': 'idea-origin', 'aria-label': `打开来源 ${idea.source}`}, iconEl('route', 14), h('span', null, `来源：${idea.source}`)) : null,
+        linkedProjs.map(p => h('button', {type: 'button', class: 'idea-proj-chip', 'data-idea-jump-proj': p.id, 'aria-label': `打开关联项目 ${p.title}`}, iconEl('route', 13), h('span', null, p.title)))) : null,
+      h('div', {class: 'actions'},
+        h('button', {type: 'button', 'data-action': 'idea-stage', 'aria-expanded': String(ui.menu === 'idea-stage'), 'aria-label': '更改想法的成熟度'}, ideaStar(idea)),
+        h('button', {type: 'button', 'data-action': 'idea-link', 'aria-expanded': String(ui.menu === 'idea-link'), 'aria-label': '关联来源项目或目标'}, iconEl('route')),
+        adopted
+          ? h('span', {class: 'idea-adopted-state'}, iconEl('check', 15), h('span', null, '已转化为行动'))
+          : [h('button', {type: 'button', class: 'text-button', 'data-convert': 'task'}, '转为任务'), h('button', {type: 'button', class: 'text-button', 'data-convert': 'project'}, '转为项目')]),
+      ui.menu === 'idea-stage' ? h('div', {class: 'temporary-menu'}, ['seed', 'growing', 'ready', 'adopted', 'parked'].map((s, i) => h('button', {type: 'button', 'data-stage': s, 'aria-pressed': String(idea.stage === s)}, ['萌芽', '发展中', '成形', '已采用', '搁置'][i]))) : null,
+      ui.menu === 'idea-link' ? ideaLinkMenu(idea) : null,
       ui.source === 'idea' ? h('pre', {class: 'markdown-preview'}, '---\nsource: ' + (idea.source || '') + '\n---\n\n' + idea.body) : null];
   }
   // 热力图：最近 13 周（本周在最后一列）
@@ -231,16 +255,22 @@ export function createThought({core, r12Art, r14Marine, view}: {core: ThoughtCor
   function finishInlineTag(){
     const input = $<HTMLInputElement>('#tag-inline-name'), raw = input.value, tag = cleanTag(raw); ui.tagNewName = raw;
     if (!tag) { if (!raw.trim()) return; ui.tagError = '请输入标签名称'; renderIdeaTagFilters(); $('#tag-inline-name').focus({preventScroll: true}); return; }
-    if (!ideaTagNames().includes(tag)) d.ideaTags.push(tag); ui.tagNewName = ''; ui.tagError = ''; renderIdeaTagFilters(); renderComposerTags(); $('#idea-tag-list').scrollTop = $('#idea-tag-list').scrollHeight; $('#tag-inline-name').focus({preventScroll: true});
+    if (!ideaTagNames().includes(tag)) { d.ideaTags.push(tag); view.lower?.touch?.(); }
+    ui.tagNewName = ''; ui.tagError = ''; renderIdeaTagFilters(); renderComposerTags(); $('#idea-tag-list').scrollTop = $('#idea-tag-list').scrollHeight; $('#tag-inline-name').focus({preventScroll: true});
   }
   // 先回到样式里的 32px（.idea-composer textarea；原来在行内写 32px，计算值相同），多行时再按内容撑高
   const fitIdeaEntry = () => { const el = $<HTMLTextAreaElement>('#idea-input'); el.style.removeProperty('height'); if (el.value.includes('\n')) el.style.height = Math.min(120, Math.max(32, el.scrollHeight)) + 'px'; };
-  // 记下一条想法（原型 captureValue 的 idea 分支）
+  // 记下一条想法：不强锁 ui.ideaDate = 当日，仅当当前旧日期或不匹配标签会遮住新想法时自动放宽筛选，并给出落位高亮反馈
   function captureIdea(text: string, tags: string[]){
-    const clean = text.trim(); if (!clean) return; const id = 'new-' + d.serial++;
-    ui.ideaDate = d.clock.date; ui.ideaTag = null; ui.ideaExpanded = true;
-    d.ideas.unshift({id, title: clean.split('\n')[0].slice(0, 48), body: clean, stage: 'seed', review: false, tag: tags[0] || '', tags: [...tags], created: d.clock.date} as unknown as ModelIdea); ui.idea = id; // 新想法还没写成笔记：没有 example 等字段
+    const clean = text.trim(); if (!clean) return; const id = 'new-' + d.serial++, cleanedTags = tags.map(cleanTag).filter(Boolean);
+    if (ui.ideaDate && ui.ideaDate !== d.clock.date) ui.ideaDate = null;
+    if (ui.ideaTag && !cleanedTags.includes(ui.ideaTag)) ui.ideaTag = null;
+    ui.ideaExpanded = true; ui.ideaFlash = id; ui.menu = null;
+    d.ideas.unshift({id, title: clean.split('\n')[0].slice(0, 48), body: clean, stage: 'seed', review: false, tag: cleanedTags[0] || '', tags: cleanedTags, created: d.clock.date, projectIds: []} as unknown as ModelIdea);
+    ui.idea = id;
+    view.lower?.touch?.();
     update(); announce(clean);
+    (HOST.querySelector('#idea-detail') as HTMLElement | null)?.scrollIntoView({block: 'nearest'});
   }
   const update = () => { renderThought(); view.drawScenery(); };
   // 0.7：“展开 Markdown”改为在 Obsidian 的新标签页里打开笔记
@@ -289,24 +319,61 @@ export function createThought({core, r12Art, r14Marine, view}: {core: ThoughtCor
     if (b.id === 'idea-tag-toggle') { e.preventDefault(); e.stopPropagation(); ui.tagPicker = !ui.tagPicker; renderComposerTags(); return; }
     if (b.dataset.draftTag !== undefined) { e.preventDefault(); e.stopPropagation(); const tag = b.dataset.draftTag; ui.draftTags = ui.draftTags.includes(tag) ? ui.draftTags.filter(t => t !== tag) : [...ui.draftTags, tag]; renderComposerTags(); [...$('#tag-inline-options').querySelectorAll('button')].find(x => x.dataset.draftTag === tag)?.focus({preventScroll: true}); return; }
     if (b.dataset.removeDraftTag !== undefined) { e.preventDefault(); e.stopPropagation(); ui.draftTags = ui.draftTags.filter(t => t !== b.dataset.removeDraftTag); renderComposerTags(); $('#idea-tag-toggle').focus({preventScroll: true}); return; }
-    if (b.dataset.heatDate) { e.preventDefault(); e.stopPropagation(); closeTagPanels(); ui.ideaDate = ui.ideaDate === b.dataset.heatDate ? null as unknown as string : b.dataset.heatDate; ui.ideaTag = null; ui.ideaExpanded = true; renderIdeas(); [...$('#idea-heatmap').querySelectorAll('button')].find(x => x.dataset.heatDate === b.dataset.heatDate)?.focus({preventScroll: true}); return; }
-    if (b.hasAttribute('data-idea-all') || b.dataset.ideaTagFilter !== undefined) { e.preventDefault(); e.stopPropagation(); closeTagPanels(); const tag = b.hasAttribute('data-idea-all') ? null : b.dataset.ideaTagFilter!; ui.ideaDate = null as unknown as string; ui.ideaTag = tag; ui.ideaExpanded = true; renderIdeas(); return; }
+    if (b.dataset.heatDate) { e.preventDefault(); e.stopPropagation(); closeTagPanels(); ui.ideaDate = ui.ideaDate === b.dataset.heatDate ? null : b.dataset.heatDate; ui.ideaTag = null; ui.ideaExpanded = true; ui.menu = null; renderIdeas(); [...$('#idea-heatmap').querySelectorAll('button')].find(x => x.dataset.heatDate === b.dataset.heatDate)?.focus({preventScroll: true}); return; }
+    if (b.hasAttribute('data-idea-all') || b.dataset.ideaTagFilter !== undefined) { e.preventDefault(); e.stopPropagation(); closeTagPanels(); const tag = b.hasAttribute('data-idea-all') ? null : b.dataset.ideaTagFilter!; ui.ideaDate = null; ui.ideaTag = tag; ui.ideaExpanded = true; ui.menu = null; renderIdeas(); return; }
   }, true);
   HOST.addEventListener('click', e => {
     if (ui.page !== 'thought') return; const b = (e.target as Element).closest<HTMLButtonElement>('button'); if (!b || b.disabled) return; const ds = b.dataset;
     if (b.id === 'lighthouse-toggle') { closeTagPanels(); ui.lamp = !ui.lamp; ui.menu = null; update(); $('#lighthouse-toggle').focus({preventScroll: true}); return; }
     if (b.id === 'sky-empty') { $('#idea-input').focus(); return; }
     if (ds.week) { ui.week = Number(ds.week); update(); return; }
-    if (ds.idea || ds.star) { const id = (ds.idea || ds.star)!; ui.idea = id; ui.ideaExpanded = true; if (ds.star) { const i = d.ideas.find(x => x.id === id); if (i) i.review = false; } update(); return; }
-    if (ds.stage) { selectedIdea().stage = ds.stage; ui.menu = null; renderThought(); return; }
-    if (ds.ideaSource) { selectedIdea().source = d.goals.find(g => g.id === ds.ideaSource)?.title; renderThought(); return; }
-    if (ds.convert) { const i = selectedIdea(); if (ds.convert === 'task') d.tasks.push({id: 'new-' + d.serial++, title: i.title, description: i.body, markdown: i.body, date: null, status: 'open', peopleIds: [], listId: null, projectId: null, priority: 'medium'} as unknown as Model['tasks'][number]); else core.newProject?.(i.title, i.id); i.stage = 'adopted'; renderThought(); announce(i.title); return; } // 新任务还没写成笔记：只有这几项
+    if (ds.idea || ds.star) {
+      const id = (ds.idea || ds.star)!;
+      if (!ds.star && ui.idea === id) ui.ideaExpanded = ui.ideaExpanded === false;
+      else { ui.idea = id; ui.ideaExpanded = true; }
+      ui.menu = null;
+      if (ds.star) { const i = d.ideas.find(x => x.id === id); if (i && i.review) { i.review = false; view.lower?.touch?.(); } }
+      update(); return;
+    }
+    if (ds.stage) { selectedIdea().stage = ds.stage; ui.menu = null; view.lower?.touch?.(); renderThought(); (HOST.querySelector('#idea-detail [data-action="idea-stage"]') as HTMLElement | null)?.focus({preventScroll: true}); return; }
+    if (ds.ideaSourceVal !== undefined) { selectedIdea().source = ds.ideaSourceVal || undefined; ui.menu = null; view.lower?.touch?.(); renderThought(); (HOST.querySelector('#idea-detail [data-action="idea-link"]') as HTMLElement | null)?.focus({preventScroll: true}); return; }
+    if (ds.ideaSourceClear) { delete selectedIdea().source; ui.menu = null; view.lower?.touch?.(); renderThought(); (HOST.querySelector('#idea-detail [data-action="idea-link"]') as HTMLElement | null)?.focus({preventScroll: true}); return; }
+    if (ds.ideaJumpProj) { view.lower?.openObject('project', ds.ideaJumpProj); return; }
+    if (ds.convert) {
+      const i = selectedIdea(); if (!i || i.stage === 'adopted') return;
+      ui.menu = null;
+      if (ds.convert === 'task') {
+        const created = {id: 'new-' + d.serial++, title: i.title, description: i.body, markdown: i.body, date: null, status: 'open', peopleIds: [], listId: null, projectId: null, priority: 'medium'} as unknown as Model['tasks'][number];
+        d.tasks.push(created);
+        i.stage = 'adopted';
+        view.lower?.touch?.(); renderThought();
+        view.frame.feedback(`已转为任务（收件箱） · ${i.title}`, null, 'check', {
+          label: '去查看',
+          run: () => { const hit = (d.tasks.includes(created) ? created : null) || d.tasks.find(t => t.id === created.id || t.title === i.title); if (hit) view.lower?.openObject('task', hit.id); else view.go('tasks'); },
+        });
+      } else {
+        const proj = core.newProject?.(i.title, i.id);
+        if (proj) i.projectIds = [...new Set([...(i.projectIds || []), proj.id])];
+        i.stage = 'adopted';
+        view.lower?.touch?.(); renderThought();
+        view.frame.feedback(`已转为项目 · ${i.title}`, null, 'check', {
+          label: '去查看',
+          run: () => { const hit = (proj && d.projects.includes(proj) ? proj : null) || d.projects.find(p => p.id === proj?.id || p.title === i.title); if (hit) view.lower?.openObject('project', hit.id); else view.go('projects'); },
+        });
+      }
+      return;
+    }
     switch (ds.action) {
       case 'new-idea': $('#idea-input').focus(); break;
       case 'idea-source': openNote(selectedIdea()?.id); break; // 0.7：在 Obsidian 的新标签页里打开这篇想法
-      case 'idea-stage': ui.menu = ui.menu === 'idea-stage' ? null : 'idea-stage'; renderThought(); break;
-      case 'idea-link': ui.menu = 'idea-link'; insertNodes($('#idea-detail'), 'beforeend', () => h('div', {class: 'temporary-menu'}, d.goals.map(g => h('button', {'data-idea-source': g.id}, g.title)))); break;
-      case 'idea-origin': announce(selectedIdea().source); break;
+      case 'idea-stage': ui.menu = ui.menu === 'idea-stage' ? null : 'idea-stage'; renderThought(); (HOST.querySelector('#idea-detail [data-action="idea-stage"]') as HTMLElement | null)?.focus({preventScroll: true}); (HOST.querySelector('#idea-detail .temporary-menu') as HTMLElement | null)?.scrollIntoView({block: 'nearest'}); break;
+      case 'idea-link': ui.menu = ui.menu === 'idea-link' ? null : 'idea-link'; renderThought(); (HOST.querySelector('#idea-detail [data-action="idea-link"]') as HTMLElement | null)?.focus({preventScroll: true}); (HOST.querySelector('#idea-detail .temporary-menu') as HTMLElement | null)?.scrollIntoView({block: 'nearest'}); break;
+      case 'idea-origin': {
+        const src = selectedIdea()?.source; if (!src) break;
+        const proj = d.projects.find(p => p.title === src); if (proj) { view.lower?.openObject('project', proj.id); break; }
+        const goal = d.goals.find(g => g.title === src); if (goal) { view.lower?.openObject('goal', goal.id); break; }
+        announce(src); break;
+      }
       case 'week-note': { const w = $('#week-board'); if (HOST.querySelector('.week-note')) HOST.querySelector('.week-note')!.remove(); else insertNodes(w, 'afterbegin', () => h('article', {class: 'week-note'}, h('button', {class: 'inline-close', 'data-action': 'week-note', 'aria-label': '折回周记'}, '×'), h('p', null, d.weekly), h('button', {class: 'fold', 'data-action': 'week-markdown', 'aria-label': '展开本周 Markdown'}))); break; }
       case 'week-markdown': openNote(view.plugin?.index?.days?.get(d.clock.date)?.path); break; // 周记取自今天的日记
     }
@@ -322,10 +389,22 @@ export function createThought({core, r12Art, r14Marine, view}: {core: ThoughtCor
     if (t.id === 'tag-inline-name') { ui.tagNewName = t.value; if (ui.tagError) { ui.tagError = ''; HOST.querySelector('.tag-inline-error')?.remove(); fitTagSidebar(); } }
     if (t.id === 'idea-input') { cache.ideaDraft = t.value; $('#idea-form').dataset.empty = String(!t.value); fitIdeaEntry(); }
   });
+  const onThoughtEscape = (e: KeyboardEvent) => {
+    if (e.key !== 'Escape' || ui.page !== 'thought' || ui.lamp) return false;
+    if (ui.tagPicker) { e.preventDefault(); e.stopImmediatePropagation(); closeTagPanels(); $('#idea-tag-toggle').focus({preventScroll: true}); return true; }
+    if (ui.menu) {
+      e.preventDefault(); e.stopImmediatePropagation();
+      const which = ui.menu; ui.menu = null; renderThought();
+      (HOST.querySelector(`#idea-detail [data-action="${CSS.escape(which)}"]`) as HTMLElement | null)?.focus({preventScroll: true});
+      return true;
+    }
+    return false;
+  };
+  view.registerDocEvent?.('keydown', e => { if (view.root?.isConnected) onThoughtEscape(e); }, {capture: true});
   HOST.addEventListener('keydown', ev => {
     const e = ev as KeyboardEvent, t = e.target as Element;
     if (t.id === 'idea-input' && e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); $<HTMLFormElement>('#idea-form').requestSubmit(); return; }
-    if (e.key === 'Escape' && ui.tagPicker) { e.preventDefault(); e.stopImmediatePropagation(); closeTagPanels(); $('#idea-tag-toggle').focus({preventScroll: true}); }
+    onThoughtEscape(e);
   }, true);
   HOST.addEventListener('scroll', e => { const t = e.target as Element; if (t.id === 'idea-tag-list') cache.tagSidebarScroll = t.scrollTop; }, true);
   HOST.addEventListener('pointerover', e => { if ((e.target as Element).closest?.('#lighthouse-toggle') && lastBox && ui.page === 'thought') prewarm(lastBox, true); });
@@ -362,7 +441,7 @@ export function createThought({core, r12Art, r14Marine, view}: {core: ThoughtCor
     const task = d.tasks.find(x => x.id === ui.drag);
     ui.drag = null;
     indicateDrop(null);
-    if (task) { task.date = col.dataset.drop || null; update(); }
+    if (task) { task.date = col.dataset.drop || null; view.lower?.touch?.(); update(); }
   });
   HOST.addEventListener('dragend', () => { ui.drag = null; indicateDrop(null); });
 

@@ -39,12 +39,18 @@ const emptyArt = (k: keyof typeof EMPTY) => { const [text, w, ht, draw] = EMPTY[
 // 往年今日的那句话：第一个“，”后面断行（原来是 esc(text).replace('，', '，<br>')）
 const breakAfterComma = (text: string): Child => { const i = text.indexOf('，'); return i < 0 ? text : [text.slice(0, i + 1), h('br'), text.slice(i + 1)]; };
 
+/** 今日页记投入可选的项目及其关联周目标（从索引读取，无需提前初始化下方页模型） */
+export interface EffortProjectOption { title: string; goals: string[] }
+
 // 页面骨架（原 SKELETON）。原模板里块与块之间的换行缩进不再写出：它们在 flex / grid 容器或块级元素之间，不占位置（等价性校验逐个量过）
 const subsection = (group: string, heading: HTMLDivElement, ...body: Child[]) => h('div', {class: 'today-subsection', 'data-today-group': group}, heading, body);
+const effortHeading = () => h('div', {class: 'today-section-mark today-effort-mark'}, iconEl('sunrise'), h('span', null, '投入'),
+  h('button', {type: 'button', class: 'today-effort-add', 'data-action': 'open-effort', 'aria-label': '记录今日投入'}, iconEl('plus', 15)));
 const skeleton = () => [
   h('div', {class: 'above'}, h('div', {class: 'focus-section', id: 'focus'}), h('div', {class: 'other-tasks', id: 'other-tasks'})),
   h('section', {class: 'timeline', id: 'timeline', 'aria-label': '6 点到 24 点的日程与随手记'}, h('div', {id: 'events'}), h('div', {id: 'time-ticks', class: 'time-ticks'})),
   h('div', {id: 'event-mist', class: 'event-mist', role: 'tooltip', hidden: true}),
+  h('div', {id: 'today-effort-pop', class: 'today-effort-pop hand-popup', role: 'dialog', 'aria-label': '记录今日投入', hidden: true}),
   h('div', {class: 'below'},
     h('div', {class: 'left-column'},
       subsection('trail', mark('route', '航迹'), h('div', {class: 'trail', id: 'trail'})),
@@ -53,12 +59,12 @@ const skeleton = () => [
       subsection('habits', mark('check', '习惯'), h('div', {id: 'habits', class: 'habits'})),
       subsection('questions', mark('compass', '自问'), h('div', {id: 'questions', class: 'questions'}))),
     h('div', {class: 'right-column'},
-      subsection('investments', mark('sunrise', '投入'), h('div', {id: 'investments'})),
+      subsection('investments', effortHeading(), h('div', {id: 'investments'})),
       subsection('journal', mark('note', '随手记'), h('div', {class: 'journal', id: 'journal', role: 'region', 'aria-label': '随手记', tabindex: 0}),
         h('form', {id: 'journal-form', class: 'line-form'}, h('input', {id: 'journal-input', placeholder: '想到了什么？', 'aria-label': '记下此刻想到的事', autocomplete: 'off'}))))),
 ];
 
-export function createToday({root, art, ui}: {root: HTMLElement; art: R12Art; ui: ViewUI}){
+export function createToday({root, art, ui, effortProjects}: {root: HTMLElement; art: R12Art; ui: ViewUI; effortProjects?: () => EffortProjectOption[]}){
   const sec = root.querySelector<HTMLElement>('#today')!, $ = <E extends Element = HTMLElement>(s: string) => sec.querySelector<E>(s), $$ = <E extends Element = HTMLElement>(s: string) => [...sec.querySelectorAll<E>(s)];
   setNodes(sec, skeleton);
   const last: Record<string, string> = {}; // 每块区域上次的输入
@@ -77,10 +83,55 @@ export function createToday({root, art, ui}: {root: HTMLElement; art: R12Art; ui
       t.description ? h('p', null, t.description) : null));
   const trailNext = (v: DayView, open: string | null) => !open && v.nextUp.length ? h('div', {class: 'trail-next'}, h('small', null, '接下来'), v.nextUp.map(t => h('span', null, t.title))) : null;
 
-  let events: IndexEvent[] = [], drawnView: DayView | undefined, drawnDetail: string | null | undefined, drawnChooser: boolean | undefined;
+  let events: IndexEvent[] = [], drawnView: DayView | undefined, drawnDetail: string | null | undefined, drawnChooser: boolean | undefined, drawnEffortSig = '';
+  function buildEffortPop(v: DayView): Child{
+    const projs = effortProjects?.() || [];
+    const byName = new Map(v.investments.map(x => [x.title, x.hours]));
+    const extraCustom = v.investments.filter(x => !projs.some(p => p.title === x.title)).map(x => ({title: x.title, goals: [] as string[], custom: true}));
+    const options = [...projs.map(p => ({...p, custom: false})), ...extraCustom];
+    const target = ui.effortTarget ?? '';
+    const isCustom = !!ui.effortCustom || !options.length;
+    const matchedProj = projs.find(p => p.title === target);
+    const curHours = target ? (byName.get(target) || 0) : 0;
+    const hint = isCustom
+      ? (matchedProj?.goals.length ? `与项目同名，将累计进周目标「${matchedProj.goals.join('、')}」` : '仅与项目同名且项目已关联周目标时，才计入周目标进度')
+      : (matchedProj?.goals.length ? `计入周目标：${matchedProj.goals.join('、')}` : '该项目暂未关联周目标，时长仍正常记入今日日记');
+    return [
+      h('div', {class: 'effort-pop-head'},
+        h('b', {class: 'hand-popup-title'}, '记录今日投入'),
+        h('button', {type: 'button', class: 'inline-close', 'data-action': 'close-effort', 'aria-label': '收起投入记录'}, '×')),
+      h('form', {id: 'today-effort-form', class: 'effort-pop-form'},
+        options.length ? [
+          h('div', {class: 'effort-target-list', role: 'listbox', 'aria-label': '选择投入项目'},
+            options.map(opt => {
+              const active = !isCustom && target === opt.title, recorded = byName.get(opt.title);
+              return h('button', {type: 'button', class: 'effort-target-chip', 'data-effort-pick': opt.title, 'aria-pressed': String(active)},
+                iconEl(opt.custom ? 'note' : 'route', 14),
+                h('span', {class: 'effort-target-name'}, opt.title),
+                recorded ? h('small', {class: 'mono'}, `${recorded}h`) : opt.goals[0] ? h('small', {class: 'effort-goal-tag'}, opt.goals[0]) : null);
+            })),
+          h('button', {type: 'button', class: 'effort-target-chip is-custom-toggle', 'data-effort-custom': 'true', 'aria-pressed': String(isCustom)},
+            iconEl('plus', 14), h('span', null, '自定义名称…')),
+        ] : null,
+        isCustom ? h('input', {name: 'effortName', class: 'effort-name-input', value: target, placeholder: '输入项目或事项名称…', 'aria-label': '投入事项名称', autocomplete: 'off'}) : null,
+        h('p', {class: 'effort-pop-hint'}, hint),
+        h('div', {class: 'effort-hours-bar'},
+          h('span', {class: 'effort-hours-label'}, curHours ? `今日已记 ${curHours}h →` : '今日时长'),
+          h('div', {class: 'effort-stepper'},
+            h('button', {type: 'button', 'data-effort-delta': '-0.5', 'aria-label': '减少 0.5 小时'}, '−0.5'),
+            h('input', {name: 'effortHours', class: 'effort-hours-input mono', inputmode: 'decimal', value: ui.effortHours ?? '1', 'aria-label': '投入小时数（0 到 24）', autocomplete: 'off'}),
+            h('span', {class: 'effort-unit'}, 'h'),
+            h('button', {type: 'button', 'data-effort-delta': '0.5', 'aria-label': '增加 0.5 小时'}, '+0.5')),
+          h('div', {class: 'effort-quick'},
+            ['0.5', '1', '2', '3'].map(preset => h('button', {type: 'button', class: (ui.effortHours === preset ? 'is-on ' : '') + 'mono', 'data-effort-set': preset}, `${preset}h`)))),
+        h('div', {class: 'effort-pop-foot'},
+          curHours > 0 ? h('button', {type: 'button', class: 'effort-clear-btn', 'data-action': 'clear-effort'}, '归零移除') : h('span', null),
+          h('button', {type: 'submit', class: 'text-button effort-save-btn'}, '记下'))),
+    ];
+  }
   function render(v: DayView){
-    const open = ui.detail;
-    if (drawnView === v && drawnDetail === open && drawnChooser === ui.chooseFocus) return;
+    const open = ui.detail, effortSig = JSON.stringify([!!ui.effortOpen, ui.effortTarget, ui.effortHours, !!ui.effortCustom]);
+    if (drawnView === v && drawnDetail === open && drawnChooser === ui.chooseFocus && drawnEffortSig === effortSig) return;
     events = v.events;
     const selected = open ? (v.focus.find(t => t.id === open) || v.other.find(t => t.id === open) || v.trail.find(t => t.id === open)) : undefined;
     sec.classList.toggle('all-done', v.allDone);
@@ -138,13 +189,19 @@ export function createToday({root, art, ui}: {root: HTMLElement; art: R12Art; ui
       h('span', {class: 'habit-history', 'aria-hidden': 'true'}, hb.history.map(x => svg('svg', {viewBox: '0 0 10 10'}, x === null ? null : x ? svg('circle', {cx: 5, cy: 5, r: 3.5, fill: INK}) : circleEl(5, 5, 3.2, 1.15)))))));
     put('questions', v.questions, $('#questions')!, () => v.questions.map(q => dial(q)));
     // 投入、随手记
-    put('investments', [v.investments, v.scale], $('#investments')!, () => !v.investments.length ? emptyArt('investments') : v.investments.map(t => h('div', {class: 'investment'},
-      h('div', {class: 'investment-label'}, h('button', {'data-investment': t.id}, t.title), h('time', null, `${t.hours}h`)),
-      h('div', {class: 'investment-smear', 'aria-label': `${t.title}，${t.hours}h，统一 ${v.scale}h 比例尺`}, smearProgressEl(t.hours, v.scale, 310, 'effort-' + t.id)))));
+    put('investments', [v.investments, v.scale, ui.effortOpen ? ui.effortTarget : null], $('#investments')!, () => !v.investments.length
+      ? h('button', {type: 'button', class: 'today-empty-trigger', 'data-action': 'open-effort', 'aria-label': '记录第一笔今日投入'}, emptyArt('investments'))
+      : v.investments.map(t => h('div', {class: `investment ${ui.effortOpen && ui.effortTarget === t.title ? 'is-editing' : ''}`},
+          h('div', {class: 'investment-label'}, h('button', {type: 'button', 'data-investment': t.id, 'aria-label': `调整 ${t.title} 的今日投入（当前 ${t.hours} 小时）`}, t.title), h('time', null, `${t.hours}h`)),
+          h('div', {class: 'investment-smear', 'aria-label': `${t.title}，${t.hours}h，统一 ${v.scale}h 比例尺`}, smearProgressEl(t.hours, v.scale, 310, 'effort-' + t.id)))));
+    const pop = $('#today-effort-pop')!;
+    pop.hidden = !ui.effortOpen;
+    if (ui.effortOpen) put('effort-pop', [v.investments, effortSig, effortProjects?.()], pop, () => buildEffortPop(v));
+    else delete last['effort-pop'];
     const journal = $('#journal')!, atEnd = journal.scrollHeight - journal.clientHeight - journal.scrollTop < 3;
     if (put('journal', v.journal, journal, () => v.journal.map(n => h('div', {class: 'journal-line'}, h('time', null, n.time), h('span', null, n.text))))) ui.journalFollow = ui.journalFollow || atEnd || !journalSeen;
     journalSeen = true;
-    drawnView = v; drawnDetail = open; drawnChooser = ui.chooseFocus;
+    drawnView = v; drawnDetail = open; drawnChooser = ui.chooseFocus; drawnEffortSig = effortSig;
   }
 
   // 拨盘（原型 renderQuestions）：刻度与数字是静态的，只有指针随分数变；整块按分数缓存。
@@ -197,6 +254,19 @@ export function createToday({root, art, ui}: {root: HTMLElement; art: R12Art; ui
     trail(ys);
     labels();
     alignJournal(journal);
+    placeEffortPop();
+  }
+  function placeEffortPop(){
+    const pop = $('#today-effort-pop'), anchor = $('[data-today-group="investments"]');
+    if (!pop || pop.hidden || !anchor) return;
+    const base = sec.getBoundingClientRect(), ar = anchor.getBoundingClientRect();
+    const pw = pop.offsetWidth || 332, ph = pop.offsetHeight || 240;
+    const left = Math.max(8, Math.min(ar.left - base.left, base.width - pw - 8));
+    const headBottom = (anchor.querySelector('.today-effort-mark') || anchor).getBoundingClientRect().bottom;
+    const belowTop = headBottom - base.top + 6;
+    const top = belowTop + ph <= base.height - 8 ? belowTop : Math.max(8, ar.top - base.top - ph - 6);
+    pop.style.left = Math.round(left) + 'px';
+    pop.style.top = Math.round(top) + 'px';
   }
   // 随手记停在最新一条时，窗口从整行开始（原型 R31）：框高不是行距的整数倍，就在底部补上余数那么多的内边距
   function alignJournal(el: HTMLElement){

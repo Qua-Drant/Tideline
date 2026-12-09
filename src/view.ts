@@ -30,6 +30,7 @@ import {createExampleMarks} from './ui/examples.ts';
 import {createTaskOverlays} from './ui/task-overlays.ts';
 import {createTaskPlus} from './ui/task-plus.ts';
 import {createPeople} from './ui/people.ts';
+import {createProjectPlus} from './ui/project-plus.ts';
 import {createZoteroUi} from './ui/zotero-ui.ts';
 import {createTooltipPreference} from './ui/tooltip-preference.ts';
 import {createTodayReward} from './ui/today-reward.ts';
@@ -53,6 +54,11 @@ export interface ViewUI {
   journalFollow: boolean;
   /** 正在挑今日重点 */
   chooseFocus?: boolean;
+  /** 今日页记投入纸条的状态 */
+  effortOpen?: boolean;
+  effortTarget?: string;
+  effortHours?: string;
+  effortCustom?: boolean;
 }
 
 /** 一次渲染的分段耗时（毫秒）。今日页：dom / layout / scenery；下方各页另记 page */
@@ -114,6 +120,9 @@ export class CompassView extends ItemView {
   declare exampleMarks: ReturnType<typeof createExampleMarks>;
   declare taskPlus: ReturnType<typeof createTaskPlus>;
   declare peopleUi: ReturnType<typeof createPeople>;
+  declare projectPlus: ReturnType<typeof createProjectPlus>;
+  declare effortKeyAt?: number;
+  declare effortAllowRender?: boolean;
   declare taskOverlays: ReturnType<typeof createTaskOverlays>;
   declare zoteroUi: ReturnType<typeof createZoteroUi>;
   declare emptyStates: ReturnType<typeof createEmptyStates>;
@@ -183,7 +192,7 @@ export class CompassView extends ItemView {
     this.art = createR12Art({data: {clock: p.clock(), ui: {}, cache: {}}, ink, circle, icon});
     this.frame = buildFrame(this.root, this.hand);
     attachHelp(this.root); // “?”说明盯这个视图的 #help（T-001：随视图挂上，onClose 里摘下）
-    this.today = createToday({root: this.root, art: this.art, ui: this.ui});
+    this.today = createToday({root: this.root, art: this.art, ui: this.ui, effortProjects: () => this.effortProjectOptions()});
     this.todayReward = createTodayReward();
     // 输入法组字（拼音、五笔……）期间：整页不重画，也不让各页的 input 监听器处理半成品（原型的搜索框每打一下就重画并重设光标，
     // 会把组字打断，拼音字母留在框里）。组字结束时补发一次 input，再补上被挡下的重画。最先登记，排在所有监听器之前。
@@ -210,6 +219,7 @@ export class CompassView extends ItemView {
     this.exampleMarks = createExampleMarks({view: this, plugin: p});
     this.taskPlus = createTaskPlus(this); // 任务页学滴答清单的交互（在原型的监听器之前登记）
     this.peopleUi = createPeople(this); // 0.9 人物：邮包、人物纸、见面了、项目的相关人员
+    this.projectPlus = createProjectPlus(this); // 1.1 项目的里程碑增改与关联文献、想法选择器
     this.taskOverlays = createTaskOverlays(this);
     this.zoteroUi = createZoteroUi({view: this, plugin: p});
     this.emptyStates = createEmptyStates({view: this, plugin: p}); // 0.9.3：空状态与没有结果时的一句说明
@@ -236,10 +246,26 @@ export class CompassView extends ItemView {
     // 视图搬到另一个窗口（弹出窗口，或搬回主窗口）：那个窗口的样式表是另一份，字号要在那份上再改一遍；配色按那个窗口的主题再看一次
     // 原型模块经 HOST 挂在窗口上的拖动监听器也一起搬过去
     this.register(this.root.onWindowMigrated(() => { if (HOST.root === this.root) HOST.migrate(); this.applyDevice(); }));
-    this.registerDomEvent(this.root, 'click', e => this.click(e));
-    this.registerDomEvent(this.root, 'submit', e => this.submit(e));
+    this.registerDomEvent(this.root, 'click', e => { void this.click(e); });
+    this.registerDomEvent(this.root, 'submit', e => { void this.submit(e); });
+    this.registerDomEvent(this.root, 'input', e => this.todayInput(e));
+    this.registerDomEvent(this.root, 'pointerdown', e => {
+      if (this.page === 'today' && this.ui.effortOpen && !(e.target as Element).closest?.('#today-effort-pop, [data-action="open-effort"], [data-investment], #feedback')) {
+        this.ui.effortOpen = false;
+        this.renderEffort();
+      }
+    });
+    this.registerDocEvent('keydown', e => {
+      if (this.page === 'today' && this.ui.effortOpen && e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        this.ui.effortOpen = false;
+        this.renderEffort();
+        this.root.querySelector<HTMLElement>('.today-effort-add')?.focus({preventScroll: true});
+      }
+    });
     this.registerDomEvent(this.root, 'pointerdown', e => this.dialDown(e));
-    this.registerDomEvent(this.root, 'keydown', e => this.dialKey(e));
+    this.registerDomEvent(this.root, 'keydown', e => { void this.dialKey(e); });
     this.unsub = p.index.subscribe(() => this.schedule());
     this.resize = new ResizeObserver(() => this.schedule()); this.resize.observe(this.root);
     this.registerInterval(window.setInterval(() => { const t = p.clock().time; if (t !== this.lastTime) this.schedule(); }, 15000));
@@ -258,7 +284,7 @@ export class CompassView extends ItemView {
     this.register(() => doc?.removeEventListener(type, fn, options));
   }
   async onClose(){
-    this.todayReward?.leave(); this.taskPlus?.leave(); this.taskPlus?.destroy?.(); window.clearTimeout(this.holdTimer);
+    this.todayReward?.leave(); this.projectPlus?.close(); this.taskPlus?.leave(); this.taskPlus?.destroy?.(); window.clearTimeout(this.holdTimer);
     await this.lower?.close(); this.unsub?.(); this.resize?.disconnect(); this.rafWin?.cancelAnimationFrame(this.raf);
     if (HOST.root === this.root) {
       HOST.transition?.finish();
@@ -328,7 +354,7 @@ export class CompassView extends ItemView {
     if (!this.root?.isConnected) return;
     // 组字中不重画；在任务详情里打字时，写回引起的重画等停手 1.2 秒后再做（不打断光标，不搬动编辑器）
     if (this.composing) { this.renderHeld = true; return; }
-    const hold = this.taskPlus?.holdRender?.() || 0;
+    const hold = this.taskPlus?.holdRender?.() || this.projectPlus?.holdRender?.() || this.todayEffortHold() || 0;
     if (hold) { this.renderHeld = true; window.clearTimeout(this.holdTimer); this.holdTimer = window.setTimeout(() => this.releaseRender(), hold); return; }
     const width = this.root.clientWidth, height = this.root.clientHeight;
     if (!width) return;
@@ -425,7 +451,8 @@ export class CompassView extends ItemView {
     if (this.settingsPage?.isOpen()) this.settingsPage.close(false);
     // 过场：换页前一刻量下旧画面（新画面在下面同步渲染完后的微任务里量），再用 Web Animations 播放
     if (page !== this.page && this.root.isConnected) HOST.transition?.before(this.page, page);
-    if (this.page === 'today' && page !== 'today') this.todayReward.leave();
+    if (this.page === 'today' && page !== 'today') { this.todayReward.leave(); this.ui.effortOpen = false; }
+    if (this.page === 'projects' && page !== 'projects') this.projectPlus?.close();
     if (this.page === 'tasks' && page !== 'tasks') { this.taskOverlays.close(); this.taskPlus.leave(); }
     if (this.plugin.local && this.plugin.local.lastPage !== page) { this.plugin.local.lastPage = page; void this.plugin.saveSettings?.(); }
     this.page = page; this.ui.detail = null; this.ui.chooseFocus = false; this.root.querySelector('#sheet')!.scrollTop = 0;
@@ -454,6 +481,7 @@ export class CompassView extends ItemView {
   // 先把所有要画的框量完，再一起写：边量边写会让每个元素都触发一次重新排版（几十上百个框时要几十毫秒）
   frames(){
     this.taskPlus?.layout();
+    this.projectPlus?.layout();
     this.taskOverlays?.layout();
     this.zoteroUi?.layout();
     this.emptyStates?.layout();
@@ -513,11 +541,137 @@ export class CompassView extends ItemView {
     if (d.complete) { const t = this.task(d.complete); if (!t) return; const undo = await this.toggleTask(t.id); if (!undo) return; this.frame.feedback(t.title, undo, t.status === 'done' ? 'circle' : 'check'); if (this.ui.detail === t.id) this.ui.detail = null; return; }
     if (d.detail) { this.ui.detail = this.ui.detail === d.detail ? null : d.detail; this.render(); return; }
     if (d.action === 'close-detail') { this.ui.detail = null; this.render(); return; }
-    if (d.open) { this.plugin.writer.open(d.open); return; }
+    if (d.open) { this.plugin.writer.open?.(d.open); return; }
     if (d.habit) { await this.actions.cycleHabit(d.habit); return; }
+    if (d.action === 'open-effort') {
+      if (this.ui.effortOpen) { this.ui.effortOpen = false; this.renderEffort(); }
+      else this.openEffortFor();
+      return;
+    }
+    if (d.action === 'close-effort') {
+      this.ui.effortOpen = false;
+      this.renderEffort();
+      this.root.querySelector<HTMLElement>('.today-effort-add')?.focus({preventScroll: true});
+      return;
+    }
+    if (d.investment !== undefined) { this.openEffortFor(d.investment); return; }
+    if (d.effortPick !== undefined) {
+      this.ui.effortCustom = false;
+      this.ui.effortTarget = d.effortPick;
+      const hit = this.view?.investments.find(x => x.title === d.effortPick);
+      this.ui.effortHours = String(hit ? hit.hours : 1);
+      this.renderEffort();
+      this.root.querySelector<HTMLInputElement>('#today-effort-pop .effort-hours-input')?.focus({preventScroll: true});
+      return;
+    }
+    if (d.effortCustom) {
+      const projs = this.effortProjectOptions(), invs = this.view?.investments || [];
+      this.ui.effortCustom = true;
+      if (projs.some(p => p.title === this.ui.effortTarget) || invs.some(x => x.title === this.ui.effortTarget)) this.ui.effortTarget = '';
+      this.ui.effortHours ||= '1';
+      this.renderEffort();
+      this.root.querySelector<HTMLInputElement>('#today-effort-pop .effort-name-input')?.focus({preventScroll: true});
+      return;
+    }
+    if (d.effortSet) {
+      this.ui.effortHours = d.effortSet;
+      this.renderEffort();
+      const inp = this.root.querySelector<HTMLInputElement>('#today-effort-pop .effort-hours-input');
+      if (inp) { inp.value = d.effortSet; inp.focus({preventScroll: true}); }
+      return;
+    }
+    if (d.effortDelta) {
+      const cur = Number(this.ui.effortHours);
+      const base = Number.isFinite(cur) ? cur : 0;
+      const next = Math.max(0, Math.min(24, Math.round((base + Number(d.effortDelta)) * 100) / 100));
+      this.ui.effortHours = String(next);
+      this.renderEffort();
+      const inp = this.root.querySelector<HTMLInputElement>('#today-effort-pop .effort-hours-input');
+      if (inp) inp.value = String(next);
+      return;
+    }
+    if (d.action === 'clear-effort') {
+      await this.commitEffort(0);
+      return;
+    }
+  }
+  renderEffort(){
+    this.effortAllowRender = true;
+    try { this.render(true); } finally { this.effortAllowRender = false; }
+  }
+  effortProjectOptions(){
+    const rank: Record<string, number> = {active: 0, planned: 1, paused: 2};
+    return [...this.plugin.index.projects.values()]
+      .filter(p => p.status in rank && !this.plugin.index.examples.has(p.path))
+      .sort((a, b) => rank[a.status] - rank[b.status] || a.title.localeCompare(b.title, 'zh'))
+      .map(p => ({title: p.title, goals: p.goals}));
+  }
+  openEffortFor(preferred?: string){
+    if (this.page !== 'today') this.go('today');
+    const projs = this.effortProjectOptions();
+    const invs = this.view?.investments || [];
+    const target = preferred ?? invs[0]?.title ?? projs[0]?.title ?? '';
+    const isKnownOpt = projs.some(p => p.title === target) || invs.some(x => x.title === target);
+    const cur = invs.find(x => x.title === target)?.hours;
+    const hasOptions = projs.length > 0 || invs.length > 0;
+    this.ui.effortOpen = true;
+    this.ui.effortTarget = target;
+    this.ui.effortCustom = !hasOptions || (!!target && !isKnownOpt);
+    this.ui.effortHours = String(cur !== undefined && cur > 0 ? cur : 1);
+    this.renderEffort();
+    const sel = this.ui.effortCustom ? '#today-effort-pop .effort-name-input' : '#today-effort-pop .effort-hours-input';
+    const inp = this.root.querySelector<HTMLInputElement>(sel);
+    if (inp) { inp.focus({preventScroll: true}); inp.select(); }
+  }
+  todayInput(e: Event){
+    if (this.page !== 'today' || !this.ui.effortOpen) return;
+    const t = e.target as HTMLInputElement;
+    if (t.name === 'effortName') { this.ui.effortTarget = t.value; this.effortKeyAt = performance.now(); }
+    else if (t.name === 'effortHours') { this.ui.effortHours = t.value; this.effortKeyAt = performance.now(); }
+  }
+  todayEffortHold(){
+    if (this.effortAllowRender || this.page !== 'today' || !this.ui.effortOpen || !this.effortKeyAt) return 0;
+    const ae = this.root.doc.activeElement;
+    if (!ae?.matches?.('#today-effort-pop input')) return 0;
+    const left = 1200 - (performance.now() - this.effortKeyAt);
+    return left > 0 ? Math.ceil(left) : 0;
+  }
+  async commitEffort(overrideHours?: number){
+    const form = this.root.querySelector<HTMLFormElement>('#today-effort-form');
+    const nameInput = form?.elements.namedItem('effortName') as HTMLInputElement | null;
+    const hoursInput = form?.elements.namedItem('effortHours') as HTMLInputElement | null;
+    const name = (nameInput ? nameInput.value : this.ui.effortTarget || '').trim();
+    const hours = overrideHours !== undefined ? overrideHours : Number((hoursInput ? hoursInput.value : this.ui.effortHours || '').trim());
+    if (!name) {
+      this.frame.feedback('请先选择或输入投入的项目名称');
+      nameInput?.focus({preventScroll: true});
+      return;
+    }
+    if (!Number.isFinite(hours) || hours < 0 || hours > 24) {
+      this.frame.feedback('请输入 0 到 24 之间的小时数');
+      hoursInput?.focus({preventScroll: true});
+      return;
+    }
+    const targetDate = this.view?.date || this.plugin.clock().date;
+    try {
+      const undo = await this.actions.setEffort(targetDate, name, hours);
+      this.effortKeyAt = 0;
+      this.ui.effortOpen = false;
+      this.renderEffort();
+      const rounded = Math.round(hours * 100) / 100;
+      this.frame.feedback(rounded === 0 ? `已移除今日投入 · ${name}` : `已记录今日投入 · ${name} ${rounded}h`, undo, 'check');
+    } catch (err) {
+      this.frame.feedback(err instanceof Error ? err.message : String(err));
+    }
   }
   async submit(e: SubmitEvent){
-    if ((e.target as HTMLFormElement).id !== 'journal-form') return; e.preventDefault();
+    const form = e.target as HTMLFormElement;
+    if (form.id === 'today-effort-form') {
+      e.preventDefault();
+      await this.commitEffort();
+      return;
+    }
+    if (form.id !== 'journal-form') return; e.preventDefault();
     const input = (e.target as HTMLFormElement).querySelector('input')!, text = input.value.trim(); if (!text) return;
     input.value = ''; this.ui.journalFollow = true; await this.actions.addJournal(text);
   }

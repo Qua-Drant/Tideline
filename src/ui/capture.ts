@@ -90,6 +90,12 @@ export function createCapture({view, plugin}: {view: CompassView; plugin: Compas
       const first = words.split('\n')[0].slice(0, 48), tags = tokens.filter(t => t.startsWith('#')).map(t => t.slice(1)), path = unique(FOLDERS.ideas, first);
       await plugin.writer.create(path, '---\n---\n' + text.replace(TOKENS, m => m.startsWith('#') ? '' : m).trim() + '\n');
       await plugin.writer.frontmatter(path, fm => { fm.stage = 'seed'; fm.created = date; if (tags.length) fm.tags = tags; });
+      const lui = view.lower?.data?.ui as (Record<string, unknown> & {ideaDate?: string | null; ideaTag?: string | null; idea?: string | null; ideaExpanded?: boolean; ideaFlash?: string | null}) | undefined;
+      if (lui) {
+        if (lui.ideaDate && lui.ideaDate !== date) lui.ideaDate = null;
+        if (lui.ideaTag && !tags.includes(lui.ideaTag)) lui.ideaTag = null;
+        lui.idea = path; lui.ideaExpanded = true; lui.ideaFlash = path;
+      }
       undo = () => plugin.writer.trash(path); label = `想法：${first}`;
     } else if (type === 'note') { undo = await appendDay('随手记', `- ${time} ${text.replace(/\n+/g, ' ')}`); label = `随手记：${text}`; view.ui.journalFollow = true; }
     else if (type === 'achievement' || type === 'gratitude') { const sec = type === 'achievement' ? '成就' : '感恩'; undo = await appendDay(sec, `- ${text.replace(/\n+/g, ' ')}`); label = `${sec}：${text}`; }

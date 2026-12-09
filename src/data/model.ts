@@ -17,7 +17,7 @@ interface Titled { id: string; title?: string; name?: string; path?: string }
 /** 复盘页取某一天时用到的日记字段（没有日记时给空白的） */
 type DayRecord = Pick<IndexDay, 'habits' | 'scores' | 'effort' | 'journal' | 'achievements' | 'gratitude' | 'quote'>;
 
-export const defaultUI = (date: string): UIState => ({page: 'today', lamp: true, week: null, idea: null, ideaDate: date, ideaTag: null, draftTags: [], tagPicker: false, tagNewName: '', tagError: '',
+export const defaultUI = (_date: string): UIState => ({page: 'today', lamp: true, week: null, idea: null, ideaDate: null, ideaTag: null, draftTags: [], tagPicker: false, tagNewName: '', tagError: '',
   eventHover: null, eventHoverMode: null, eventDismissed: null, prompt: null, query: '', detail: null, help: false, capture: false, captureType: 'task', map: false, settings: false,
   source: null, menu: null, paused: false, seek: 0, drawn: {}, copy: null, undo: null,
   taskFilter: {kind: 'all'}, taskDetail: null, taskMenu: null, taskArchive: false, newList: false, newView: false, projectSelected: null, projectList: false, projectArchive: false,

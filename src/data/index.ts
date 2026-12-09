@@ -173,8 +173,9 @@ export class Index implements IndexLike {
     if (kind === 'quarter') { const text = await this.source.read(path); this.quarters.set(title, {path, id: title, ...fm, text: lead(text)}); return; }
     if (kind === 'day') {
       const text = await this.source.read(path), d = title;
+      const plain = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v) && (Object.getPrototypeOf(v) === Object.prototype || Object.getPrototypeOf(v) === null);
       const journal = section(text, '随手记').map((l, i) => { const m = /^(\d{1,2}:\d{2})\s+(.*)$/.exec(l); return {id: d + ':' + i, time: m ? m[1].padStart(5, '0') : '', text: m ? m[2] : l}; });
-      this.days.set(d, {path, date: d, habits: (fm.habits || {}) as Record<string, unknown>, scores: (fm.scores || {}) as Record<string, unknown>, effort: (fm.effort || {}) as Record<string, unknown>, highlight: (fm.highlight || '') as string, quote: (fm.quote || '') as string, journal,
+      this.days.set(d, {path, date: d, habits: plain(fm.habits) ? fm.habits : {}, scores: plain(fm.scores) ? fm.scores : {}, effort: plain(fm.effort) ? fm.effort : {}, highlight: (fm.highlight || '') as string, quote: (fm.quote || '') as string, journal,
         done: section(text, '完成'), achievements: section(text, '成就'), gratitude: section(text, '感恩')});
     }
   }

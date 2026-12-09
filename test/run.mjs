@@ -1,4 +1,4 @@
-// npm test 的入口：11 个纯 Node 检查（不需要浏览器、不需要本地服务），逐个跑，任何一个失败就整体失败。
+// npm test 的入口：14 个纯 Node 检查（不需要浏览器、不需要本地服务），逐个跑，任何一个失败就整体失败。
 // 检查直接 import src/ 的 .ts（Node 的类型剥离，需要 Node 22.18+ / 24）。都以仓库根为工作目录：node test/run.mjs，或单跑 node test/check-xxx.mjs。
 // 浏览器检查与真实 Obsidian 检查不在这里（私有工具，不随公开仓库发布）。
 import {spawnSync} from 'node:child_process';
@@ -18,6 +18,9 @@ const CHECKS = [
   'check-guidance-flags.mjs', // 指引页旗子分页与居中挂点（issue #3）
   'check-ai-default-off.mjs', // AI 助手默认关闭：首次起航与指引页在使用者开启前不探测本机代理
   'check-style-isolation.mjs', // 输入光标可见性、宿主/第三方主题隔离、悬空 CSS 变量与 !important 门禁（#13、#17-A）
+  'check-thought-menu.mjs', // 思索页想法流声明式单实例菜单（防重复追加 .temporary-menu）、默认全部筛选与转化流转（#18-2）
+  'check-write-effort.mjs', // 今日投入写回：异常 effort 守卫、0–24h 与名称清洗、CRLF 零损、同路径串行队列与跨午夜撤销（#18-4）
+  'check-adr1-race.mjs', // 下方页 ADR 1 回声竞态：里程碑增改删与重建撤销、文献双向关联、想法单向关联（#18）
 ];
 const failed = [];
 for (const name of CHECKS) {

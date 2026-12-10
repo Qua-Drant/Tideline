@@ -114,7 +114,7 @@ export function createToday({root, art, ui, effortProjects}: {root: HTMLElement;
             iconEl('plus', 14), h('span', null, '自定义名称…')),
         ] : null,
         isCustom ? h('input', {name: 'effortName', class: 'effort-name-input', value: target, placeholder: '输入项目或事项名称…', 'aria-label': '投入事项名称', autocomplete: 'off'}) : null,
-        h('p', {class: 'effort-pop-hint'}, hint),
+        h('p', {class: `effort-pop-hint ${matchedProj?.goals.length ? 'is-goal' : ''}`}, hint),
         h('div', {class: 'effort-hours-bar'},
           h('span', {class: 'effort-hours-label'}, curHours ? `今日已记 ${curHours}h →` : '今日时长'),
           h('div', {class: 'effort-stepper'},

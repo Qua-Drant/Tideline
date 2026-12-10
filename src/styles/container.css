@@ -3,6 +3,8 @@
 .compass-root{position:relative;container:compass/size;width:100%;height:100%;overflow:hidden;
   color-scheme:light;caret-color:var(--ink);
   --sans:'Noto Sans SC','Noto Sans CJK SC','PingFang SC','Microsoft YaHei',sans-serif;--serif:'Noto Serif SC','Noto Serif CJK SC','Songti SC','SimSun',serif;
+  /* 等宽栈补上中文：IBM Plex Mono 只内嵌英文子集，日期“10月28日”、“不设”等里的中文原先落到通用 monospace，在中文 Windows 上就是新宋体（NSimSun） */
+  --mono:'IBM Plex Mono','Noto Sans SC','Noto Sans CJK SC','PingFang SC','Microsoft YaHei',monospace;
   --caret-color:var(--ink);--cursor-color:var(--ink);--cursor-color-temp:var(--ink);
   --text-normal:var(--ink);--text-muted:var(--secondary);--text-faint:var(--muted);--text-formatting:var(--muted);
   --text-accent:var(--ink);--text-accent-hover:var(--now);--text-selection:color-mix(in srgb,var(--ink) 16%,transparent);--text-highlight-bg:color-mix(in srgb,var(--now) 16%,transparent);
@@ -463,7 +465,7 @@
 .compass-root .goal.is-flash{animation:tl-goal-flash 1.5s steps(6) 1}
 @keyframes tl-goal-flash{0%,40%{background:color-mix(in srgb,var(--now) 14%,transparent)}100%{background:transparent}}
 .compass-root .goal-filler{display:block}
-.compass-root .goal-tools{display:flex;align-items:center;gap:10px;white-space:nowrap;align-self:center}
+.compass-root .goal-tools{display:flex;align-items:center;gap:10px;white-space:nowrap;align-self:start;min-height:32px;margin:-2px 0}
 .compass-root .goal-tools button{cursor:pointer;color:var(--secondary)}
 .compass-root .goal-tools button:hover{color:var(--ink)}
 .compass-root .goal-tools button:disabled{opacity:.35;cursor:default}
@@ -479,7 +481,7 @@
 .compass-root .goal-new{width:180px}
 .compass-root .goal-paper{position:absolute;z-index:45;width:320px;max-width:calc(100% - 16px);overflow-y:auto;scrollbar-width:none;padding:14px 16px 12px;background:var(--paper);display:flex;flex-direction:column;gap:9px}
 .compass-root .goal-paper>*{flex-shrink:0}
-.compass-root .goal-paper .inline-close{position:absolute;right:8px;top:6px}
+.compass-root .goal-paper .inline-close{position:absolute;right:8px;top:6px;z-index:2}
 .compass-root .goal-paper .goal-title{font-size:17px;font-weight:600;padding-right:24px}
 .compass-root .goal-field{display:flex;align-items:center;gap:10px;min-height:26px}
 .compass-root .goal-label{width:56px;flex:none;color:var(--secondary);font-size:12px}
@@ -815,3 +817,51 @@
 .compass-root #projects .selected-voyage > span{padding:1px 7px;border-radius:6px;background:color-mix(in srgb,var(--paper) 86%,var(--now) 8%)}
 .compass-root #library .lib-row.is-selected .lib-row-main b,
 .compass-root #brain .brain-rank li button.is-on span{font-weight:600}
+
+/* ===== 1.1.0 界面微调（测试库验收）：目标一排对齐、两张与目标进度相关的纸条层级（零新增 important；中文等宽回退见根容器 --mono） ===== */
+
+/* ① 目标一排。原先目标贴格子顶（align-self:start），“+”、翻页却在 56px 高的格子里居中，比进度条低 14px；
+      现在工具和目标一样贴顶、同高（min-height 32px、上下 -2px，见 .goal-tools），中线与进度条、名字重合。
+      宽屏一行放下“名字 + 进度条”，名字过长时省略（不再折行把进度条挤到第二行、和“+”错开）。 */
+.compass-root .goal{flex-wrap:nowrap}
+.compass-root .goal .goal-name{flex:0 1 auto;min-width:0}
+.compass-root .goal :is(.goal-due,.goal-done,.resume){flex:none}
+/* 901–1200px：三格放不下一行，固定成“名字在上、进度条在下”两行；目标与工具都贴格子底边，
+   工具（28px 高）下移 6.5px，中线正对进度条（15px 高，中线在底边上 7.5px）。 */
+@container compass (min-width: 901px) and (max-width: 1200px){
+  .compass-root .goal{display:grid;grid-template-columns:minmax(0,1fr) auto;column-gap:8px;row-gap:5px;align-items:center;align-self:end}
+  .compass-root .goal .goal-name{grid-area:1/1}
+  .compass-root .goal .goal-due{grid-area:1/2}
+  .compass-root .goal :is(.smear-progress,.goal-done,.resume){grid-area:2/1/3/3;justify-self:start}
+  .compass-root .goal-tools{align-self:end;min-height:28px;margin:0 0 -6.5px}
+}
+
+/* ② 两张纸条共用的主操作：细墨边 + 淡墨底的小胶囊，一眼可见；纸本与夜航都跟着 --ink / --paper 走 */
+.compass-root :is(.goal-week .goal-go-effort,#today-effort-form .effort-save-btn.text-button[type="submit"]){display:inline-flex;align-items:center;gap:4px;padding:3px 14px;border:1px solid var(--ink);border-radius:14px;background:color-mix(in srgb,var(--ink) 6%,var(--paper));color:var(--ink);font-size:13px;font-weight:600;line-height:1.5;text-decoration:none;cursor:pointer}
+.compass-root :is(.goal-week .goal-go-effort,#today-effort-form .effort-save-btn.text-button[type="submit"]):is(:hover,:focus-visible){background:color-mix(in srgb,var(--ink) 13%,var(--paper));color:var(--ink)}
+.compass-root :is(.goal-week .goal-go-effort,#today-effort-form .effort-save-btn.text-button[type="submit"]):focus-visible{outline:1.5px solid var(--ink);outline-offset:2px}
+
+/* ②-a 目标详情纸：标题（17px 粗）→ 本周投入数值（16px 等宽粗，计划量淡）→ 淡注 + 主操作（同一行，淡注在左、胶囊在右）→ 各项目明细（数值右对齐，0h 变淡） */
+.compass-root .goal-paper{padding:14px 16px 12px}
+.compass-root .goal-week{display:flex;flex-direction:column;gap:6px;padding-top:10px;margin-top:2px}
+.compass-root .goal-week .goal-week-head{align-items:baseline;margin:0;font-size:12.5px;font-weight:600;color:var(--ink)}
+.compass-root .goal-week .goal-week-head .goal-week-total{font-size:16px;font-weight:600;color:var(--ink)}
+.compass-root .goal-week .goal-week-total small{font-size:12px;font-weight:400;color:var(--secondary)}
+.compass-root .goal-week ul{gap:2px}
+.compass-root .goal-week li{align-items:center;min-height:22px}
+.compass-root .goal-week .goal-week-hrs > .mono{min-width:44px;text-align:right;color:var(--ink);font-weight:500}
+.compass-root .goal-week .goal-week-hrs > .mono.is-zero{color:var(--muted);font-weight:400}
+.compass-root .goal-week .goal-week-guide{align-items:center;flex-wrap:nowrap;gap:10px;margin:-2px 0 2px}
+.compass-root .goal-week .goal-week-note{flex:1 1 auto;min-width:0;font-size:11px;line-height:1.5;color:color-mix(in srgb,var(--secondary) 70%,var(--muted))}
+.compass-root .goal-week .goal-go-effort{flex:none}
+.compass-root .goal-foot{padding-top:8px;border-top:1px dashed var(--line)}
+
+/* ②-b 今日页记投入纸条：标题（14px 粗墨色，黑体）→ 项目与时长（时长 16px 等宽粗）→ 淡注（计入周目标时略深）→ 主操作“记下” */
+.compass-root #today-effort-pop{padding:12px 16px}
+.compass-root #today-effort-pop .effort-pop-head{padding-bottom:6px;border-bottom:1px solid var(--line)}
+.compass-root #today-effort-pop .effort-pop-head .hand-popup-title{font:600 14px/1.4 var(--sans);color:var(--ink);letter-spacing:.02em;margin:0;padding:0;border-bottom:0}
+.compass-root #today-effort-pop .effort-pop-form{margin-top:6px}
+.compass-root #today-effort-pop .effort-pop-hint{font-size:11px;line-height:1.5;color:color-mix(in srgb,var(--secondary) 70%,var(--muted))}
+.compass-root #today-effort-pop .effort-pop-hint.is-goal{color:var(--secondary)}
+.compass-root #today-effort-pop .effort-hours-bar{padding-top:6px}
+.compass-root #today-effort-pop .effort-hours-input{width:52px;font-size:16px}

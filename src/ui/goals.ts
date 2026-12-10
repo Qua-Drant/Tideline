@@ -112,7 +112,7 @@ export function createGoals({core, view, render}: {core: GoalsCore; view: Compas
           return h('li', null,
             h('span', {class: 'goal-week-proj'}, p.title),
             h('span', {class: 'goal-week-hrs'},
-              h('span', {class: 'mono'}, hours(hrs)),
+              h('span', {class: `mono ${hrs ? '' : 'is-zero'}`}, hours(hrs)),
               h('button', {type: 'button', class: 'goal-proj-effort', 'data-goal-effort': p.title, 'aria-label': `去今日页给 ${p.title} 记投入`}, '记投入')));
         })
       : h('li', {class: 'goal-muted'}, '还没有关联项目：点上方 + 关联项目后，每日投入会自动算进这里');
@@ -130,10 +130,11 @@ export function createGoals({core, view, render}: {core: GoalsCore; view: Compas
         projects.map(p => h('span', {class: 'goal-chip'}, h('button', {type: 'button', 'data-goal-open-project': p.id}, p.title), h('button', {type: 'button', class: 'goal-chip-x', 'data-goal-unlink': p.id, 'aria-label': `取消关联 ${p.title}`}, '×'))),
         h('button', {type: 'button', class: 'goal-chip-add', 'data-goal-act': 'pick', 'aria-expanded': String(ui.goalPick === g.id), 'aria-label': '关联项目'}, iconEl('plus', 15)))),
       ui.goalPick === g.id ? pickerEl('project', g) : null,
+      // 层级：本周投入（标题 + 大号数值）→ 淡注与主操作“去今日页记投入”（紧跟数值，纸不用滚也看得见）→ 各项目明细
       h('div', {class: 'goal-week'},
-        h('p', {class: 'goal-week-head'}, h('span', null, '本周投入'), h('b', {class: 'mono'}, `${hours(g.spent)} / ${hours(g.planned)}`)),
+        h('p', {class: 'goal-week-head'}, h('span', null, '本周投入'), h('b', {class: 'mono goal-week-total'}, hours(g.spent), h('small', null, ` / ${hours(g.planned)}`))),
         h('div', {class: 'goal-week-guide'},
-          h('span', null, '来自关联项目在今日页的每日投入自动累计'),
+          h('span', {class: 'goal-week-note'}, '来自关联项目在今日页的每日投入自动累计'),
           h('button', {type: 'button', class: 'goal-go-effort', 'data-goal-effort': projects[0]?.title || ''}, '去今日页记投入 →')),
         h('ul', null, week)),
       h('div', {class: 'goal-foot'}, h('button', {type: 'button', 'data-goal-act': 'open-note'}, '在 Obsidian 打开'), h('button', {type: 'button', class: 'goal-delete', 'data-goal-act': 'delete'}, '删除')));

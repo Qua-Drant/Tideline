@@ -170,13 +170,20 @@ await check('同项重记为覆盖现值、0 值删键、空表删 effort 块，
   assert.deepEqual(fm.effort, {'SAR-光学海岸线多尺度提取': 3.5});
 
   // 将最后一项归零：整个 effort 块从 frontmatter 中删除
-  await actions.setEffort(date, 'SAR-光学海岸线多尺度提取', 0);
+  const undoLastZero = await actions.setEffort(date, 'SAR-光学海岸线多尺度提取', 0);
   raw = vault.files.get(p);
   assert.ok(!raw.replace(/\r\n/g, '').includes('\n'), '清空 effort 块后仍保持纯 CRLF');
   [fm, body] = split(raw);
   assert.equal('effort' in fm, false, '所有键归零后应移除空的 effort 属性块');
   assert.equal(fm.quote, '先把物理假设的适用边界画清楚。');
   assert.ok(body.includes('- 09:15 检查潮位站基准高程'));
+
+  // 撤销最后一项（也是唯一剩余项）的归零：必须重新建回 effort 块并恢复原值 3.5h（G1 回归）
+  await undoLastZero();
+  raw = vault.files.get(p);
+  assert.ok(!raw.replace(/\r\n/g, '').includes('\n'), '撤销最后一项归零后仍保持纯 CRLF');
+  [fm] = split(raw);
+  assert.deepEqual(fm.effort, {'SAR-光学海岸线多尺度提取': 3.5}, '唯一一项归零后点击撤销必须恢复 effort 块与数值');
 });
 
 // 4. 周目标累计口径验证（model.ts）

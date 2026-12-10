@@ -77,7 +77,8 @@ export function todayActions(writer: Writer, clock: () => Clock){
           const unchanged = hours === 0 ? !present : (present && typeof effort[name] === 'number' && effort[name] === hours);
           if (!unchanged) return;
           if (!had || before === undefined) delete effort[name];
-          else setOwn(effort, name, before);
+          // 归零的是最后一项时 effort 块已被删掉：先把块挂回 fm 再写回原值（上面的守卫已排除被改成坏类型的 effort）
+          else setOwn((fm.effort ??= effort) as Record<string, unknown>, name, before);
           if (fm.effort && !Object.keys(effort).length) delete fm.effort;
         });
       });

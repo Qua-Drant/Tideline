@@ -46,7 +46,7 @@ export function buildModel(index: IndexLike, clock: Clock, prev?: Model | null):
   d.people = [...ix.people.values()].map(p => ({id: p.id, name: p.name, initial: p.initial, cadence: p.cadence || 0, history: p.history.map(h => ({...h}))}));
   d.projects = [...ix.projects.values()].map(p => ({id: p.id, title: p.title, status: p.status, due: p.due || undefined, resume: p.resume || undefined, completed: p.completed || undefined,
     goalIds: ids(ix.goals, p.goals), peopleIds: ids(ix.people, p.people), ideaIds: ids(ix.ideas, p.ideas), literatureIds: ids(ix.literature, p.literature),
-    stations: p.milestones.map((m, i) => ({id: 's' + i, title: m.title, state: m.state})), description: p.description, example: ex(p.id)}));
+    stations: p.milestones.map((m, i) => ({id: 's' + i, title: m.title, state: m.state, ...(m.extra ? {extra: m.extra} : {})})), description: p.description, example: ex(p.id)}));
   const projId = (t: string) => byTitle(ix.projects, t);
   d.tasks = [...ix.tasks.values()].map(t => {
     const projectId = t.project ? projId(t.project) : null;

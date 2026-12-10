@@ -260,11 +260,20 @@ export function createToday({root, art, ui, effortProjects}: {root: HTMLElement;
     const pop = $('#today-effort-pop'), anchor = $('[data-today-group="investments"]');
     if (!pop || pop.hidden || !anchor) return;
     const base = sec.getBoundingClientRect(), ar = anchor.getBoundingClientRect();
-    const pw = pop.offsetWidth || 332, ph = pop.offsetHeight || 240;
+    // 窄视图里纸（#sheet）自己滚动、#today 比看得见的部分高：纸条只能放在 #today、#sheet 与根容器三者交出来的可见窗口里（坐标相对 #today）
+    const clips = [base, sec.parentElement?.getBoundingClientRect(), root.getBoundingClientRect()].filter((r): r is DOMRect => !!r);
+    const visTop = Math.max(...clips.map(r => r.top)) - base.top + 8, visBottom = Math.min(...clips.map(r => r.bottom)) - base.top - 8;
+    const list = pop.querySelector<HTMLElement>('.effort-target-list');
+    pop.style.removeProperty('--tl-effort-list-max');
+    const pw = pop.offsetWidth || 332, ph = pop.offsetHeight || 240, lh = list?.offsetHeight || 0;
     const left = Math.max(8, Math.min(ar.left - base.left, base.width - pw - 8));
     const headBottom = (anchor.querySelector('.today-effort-mark') || anchor).getBoundingClientRect().bottom;
-    const belowTop = headBottom - base.top + 6;
-    const top = belowTop + ph <= base.height - 8 ? belowTop : Math.max(8, ar.top - base.top - ph - 6);
+    const belowTop = headBottom - base.top + 6, aboveBottom = ar.top - base.top - 6;
+    const below = visBottom - belowTop, above = aboveBottom - visTop;
+    // 上下都放不下：挑空间大的一边，只把项目列表压矮（列表本来就能内部滚动），标题、× 与底部按钮始终留在纸条里
+    let h = ph;
+    if (ph > below && ph > above && list && lh > 64) { const keep = Math.max(64, lh - (ph - Math.max(below, above))); pop.style.setProperty('--tl-effort-list-max', keep + 'px'); h = ph - (lh - keep); }
+    const top = h <= below ? belowTop : h <= above ? aboveBottom - h : Math.max(visTop, Math.min(below >= above ? belowTop : aboveBottom - h, visBottom - h));
     pop.style.left = Math.round(left) + 'px';
     pop.style.top = Math.round(top) + 'px';
   }

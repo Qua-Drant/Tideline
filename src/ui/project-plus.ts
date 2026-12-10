@@ -20,6 +20,8 @@ const STATE_LABEL: Record<string, string> = {open: '未开始', in_progress: '�
 const NEXT_STATE: Record<string, string> = {open: 'in_progress', in_progress: 'done', done: 'open'};
 const stripCtrl = (s: string) => Array.from(s, ch => { const c = ch.charCodeAt(0); return c < 0x20 || c === 0x7f ? ' ' : ch; }).join('');
 const cleanText = (raw: string, max = 80) => stripCtrl(String(raw ?? '')).replace(/\s+/g, ' ').trim().slice(0, max);
+// 撤销取消关联：放回原来的位置（原位置超出现有长度时放到最后）
+const insertAt = (arr: string[], at: number, id: string) => at < 0 || at >= arr.length ? [...arr, id] : [...arr.slice(0, at), id, ...arr.slice(at)];
 
 export function createProjectPlus(view: CompassView){
   const root = view.root, $ = <T extends HTMLElement = HTMLElement>(s: string) => root.querySelector<T>(s);
@@ -279,6 +281,7 @@ export function createProjectPlus(view: CompassView){
         if (dd && cur) {
           const restored: StationWithDate = {id: 'sn-' + dd.serial++, title: removed.title, state: removed.state};
           if (removed.date) restored.date = removed.date;
+          if (removed.extra) restored.extra = removed.extra; // 笔记里这一站手写的其余字段（date、note……）随撤销一起回来
           cur.stations.splice(Math.min(idx, cur.stations.length), 0, restored);
           commit();
         }
@@ -332,13 +335,13 @@ export function createProjectPlus(view: CompassView){
       stop(e);
       const p = d.projects.find(x => x.id === ds.project), idea = d.ideas.find(x => x.id === ds.pideaUnlink);
       if (!p || !p.ideaIds.includes(ds.pideaUnlink)) return;
-      const gone = ds.pideaUnlink;
+      const gone = ds.pideaUnlink, at = p.ideaIds.indexOf(gone);
       p.ideaIds = p.ideaIds.filter(id => id !== gone);
       syncIdeaProjectRefs(d);
       commit();
       announce(`已取消关联想法 · ${idea?.title || ''}`, () => {
         const dd = data(), cp = dd?.projects.find(x => x.id === p.id);
-        if (dd && cp && !cp.ideaIds.includes(gone)) { cp.ideaIds = [...cp.ideaIds, gone]; syncIdeaProjectRefs(dd); commit(); }
+        if (dd && cp && !cp.ideaIds.includes(gone)) { cp.ideaIds = insertAt(cp.ideaIds, at, gone); syncIdeaProjectRefs(dd); commit(); }
       });
       return;
     }
@@ -347,14 +350,14 @@ export function createProjectPlus(view: CompassView){
       const p = d.projects.find(x => x.id === ds.project), lit = d.literature.find(x => x.id === ds.plitUnlink);
       if (!p) return;
       const gone = ds.plitUnlink;
-      const hadProj = p.literatureIds.includes(gone), hadLit = !!lit?.projectIds?.includes(p.id);
+      const hadProj = p.literatureIds.includes(gone), hadLit = !!lit?.projectIds?.includes(p.id), atProj = p.literatureIds.indexOf(gone), atLit = lit?.projectIds?.indexOf(p.id) ?? -1;
       p.literatureIds = p.literatureIds.filter(id => id !== gone);
       if (lit) lit.projectIds = (lit.projectIds || []).filter(id => id !== p.id);
       commit();
       announce(`已取消关联文献 · ${lit?.title || ''}`, () => {
         const dd = data(), cp = dd?.projects.find(x => x.id === p.id), cl = dd?.literature.find(x => x.id === gone);
-        if (cp && hadProj && !cp.literatureIds.includes(gone)) cp.literatureIds = [...cp.literatureIds, gone];
-        if (cl && hadLit && !(cl.projectIds || []).includes(p.id)) cl.projectIds = [...(cl.projectIds || []), p.id];
+        if (cp && hadProj && !cp.literatureIds.includes(gone)) cp.literatureIds = insertAt(cp.literatureIds, atProj, gone);
+        if (cl && hadLit && !(cl.projectIds || []).includes(p.id)) cl.projectIds = insertAt(cl.projectIds || [], atLit, p.id);
         commit();
       });
     }

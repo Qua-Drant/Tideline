@@ -106,7 +106,16 @@ export function createGoals({core, view, render}: {core: GoalsCore; view: Compas
   }
   function paper(g: ModelGoal){
     const projects = linked(g), status = g.status || 'active', cal = ui.goalCal;
-    const week = projects.length ? projects.map(p => h('li', null, h('span', null, p.title), h('span', {class: 'mono'}, hours(g.byProject?.find(x => x.id === p.id)?.hours || 0)))) : h('li', {class: 'goal-muted'}, '还没有关联项目：在今日页给项目记投入，就会算进这里');
+    const week = projects.length
+      ? projects.map(p => {
+          const hrs = g.byProject?.find(x => x.id === p.id)?.hours || 0;
+          return h('li', null,
+            h('span', {class: 'goal-week-proj'}, p.title),
+            h('span', {class: 'goal-week-hrs'},
+              h('span', {class: `mono ${hrs ? '' : 'is-zero'}`}, hours(hrs)),
+              h('button', {type: 'button', class: 'goal-proj-effort', 'data-goal-effort': p.title, 'aria-label': `去今日页给 ${p.title} 记投入`}, '记投入')));
+        })
+      : h('li', {class: 'goal-muted'}, '还没有关联项目：点上方 + 关联项目后，每日投入会自动算进这里');
     return h('div', {class: 'goal-paper hand-popup', id: 'goal-paper', tabindex: '-1', role: 'dialog', 'aria-label': `目标：${g.title}`},
       h('button', {type: 'button', class: 'inline-close', 'data-goal-act': 'close', 'aria-label': '关上目标详情'}, '×'),
       h('form', {class: 'goal-title-form', 'data-goal-form': 'title'}, h('input', {name: 'title', class: 'goal-title', value: g.title, 'aria-label': '目标名称', autocomplete: 'off', spellcheck: 'false'}), underlineEl()),
@@ -121,7 +130,13 @@ export function createGoals({core, view, render}: {core: GoalsCore; view: Compas
         projects.map(p => h('span', {class: 'goal-chip'}, h('button', {type: 'button', 'data-goal-open-project': p.id}, p.title), h('button', {type: 'button', class: 'goal-chip-x', 'data-goal-unlink': p.id, 'aria-label': `取消关联 ${p.title}`}, '×'))),
         h('button', {type: 'button', class: 'goal-chip-add', 'data-goal-act': 'pick', 'aria-expanded': String(ui.goalPick === g.id), 'aria-label': '关联项目'}, iconEl('plus', 15)))),
       ui.goalPick === g.id ? pickerEl('project', g) : null,
-      h('div', {class: 'goal-week'}, h('p', null, h('span', null, '本周投入'), h('b', {class: 'mono'}, `${hours(g.spent)} / ${hours(g.planned)}`)), h('ul', null, week)),
+      // 层级：本周投入（标题 + 大号数值）→ 淡注与主操作“去今日页记投入”（紧跟数值，纸不用滚也看得见）→ 各项目明细
+      h('div', {class: 'goal-week'},
+        h('p', {class: 'goal-week-head'}, h('span', null, '本周投入'), h('b', {class: 'mono goal-week-total'}, hours(g.spent), h('small', null, ` / ${hours(g.planned)}`))),
+        h('div', {class: 'goal-week-guide'},
+          h('span', {class: 'goal-week-note'}, '来自关联项目在今日页的每日投入自动累计'),
+          h('button', {type: 'button', class: 'goal-go-effort', 'data-goal-effort': projects[0]?.title || ''}, '去今日页记投入 →')),
+        h('ul', null, week)),
       h('div', {class: 'goal-foot'}, h('button', {type: 'button', 'data-goal-act': 'open-note'}, '在 Obsidian 打开'), h('button', {type: 'button', class: 'goal-delete', 'data-goal-act': 'delete'}, '删除')));
   }
   // 详情纸贴在那一格下面，超出纸面时往左挪
@@ -181,12 +196,17 @@ export function createGoals({core, view, render}: {core: GoalsCore; view: Compas
     if (ds.goal) { ui.goal = ui.goal === ds.goal ? null : ds.goal; ui.goalCal = null; ui.goalPick = null; ui.goalPickQuery = ''; ui.goalNew = false; rerender();
       $(`#goals [data-goal="${CSS.escape(ds.goal)}"]`)?.focus({preventScroll: true}); return true; } // 一排重画过，焦点放回这一格（Esc 才到得了插件）
     if (ds.goalPage) { ui.goalPage += Number(ds.goalPage); ui.goal = null; rerender(); return true; }
-    if (ds.goalStatus && g) { setStatus(g, ds.goalStatus); if (ds.goalStatus === 'done' && !ui.goalsDone) ui.goal = null; render(); return true; }
+    if (ds.goalStatus && g) { setStatus(g, ds.goalStatus); if (ds.goalStatus === 'done' && !ui.goalsDone) ui.goal = null; touch(); render(); return true; }
     if (ds.goalMonth) { const t = new Date((ui.goalCalMonth || ((ui.goalCal === 'due' ? g?.due : g?.resumeDate) || today()).slice(0, 7)) + '-01T12:00:00Z'); t.setUTCMonth(t.getUTCMonth() + Number(ds.goalMonth)); ui.goalCalMonth = t.toISOString().slice(0, 7); rerender(); $(`[data-goal-month="${ds.goalMonth}"]`)?.focus({preventScroll: true}); return true; }
-    if (ds.goalDay !== undefined && g) { if (ui.goalCal === 'due') g.due = ds.goalDay || null; else { g.resumeDate = ds.goalDay || null; g.resume = g.resumeDate ? md(g.resumeDate) : undefined; } ui.goalCal = null; ui.goalCalMonth = null; render(); return true; }
-    if (ds.goalUnlink && g) { const p = d.projects.find(x => x.id === ds.goalUnlink); if (p) p.goalIds = p.goalIds.filter(id => id !== g.id); rerender(); return true; }
-    if (ds.goalPick && g) { const p = d.projects.find(x => x.id === ds.goalPick); if (p && !p.goalIds.includes(g.id)) p.goalIds = [...(p.goalIds || []), g.id]; ui.goalPick = null; ui.goalPickQuery = ''; rerender(); return true; }
+    if (ds.goalDay !== undefined && g) { if (ui.goalCal === 'due') g.due = ds.goalDay || null; else { g.resumeDate = ds.goalDay || null; g.resume = g.resumeDate ? md(g.resumeDate) : undefined; } ui.goalCal = null; ui.goalCalMonth = null; touch(); render(); return true; }
+    if (ds.goalUnlink && g) { const p = d.projects.find(x => x.id === ds.goalUnlink); if (p) p.goalIds = p.goalIds.filter(id => id !== g.id); touch(); rerender(); return true; }
+    if (ds.goalPick && g) { const p = d.projects.find(x => x.id === ds.goalPick); if (p && !p.goalIds.includes(g.id)) p.goalIds = [...(p.goalIds || []), g.id]; ui.goalPick = null; ui.goalPickQuery = ''; touch(); rerender(); return true; }
     if (ds.goalOpenProject) { ui.goal = null; view.lower!.openObject('project', ds.goalOpenProject); return true; }
+    if (ds.goalEffort !== undefined) {
+      ui.goal = null; ui.goalCal = null; ui.goalPick = null;
+      view.openEffortFor(ds.goalEffort || undefined);
+      return true;
+    }
     switch (ds.goalAct) {
       case 'new': ui.goalNew = true; ui.goalNewDraft = ''; ui.goal = null; ui.goalPage = Math.max(0, Math.ceil(shown().length / PER) - 1); rerender(); return true;
       case 'toggle-done': ui.goalsDone = !ui.goalsDone; ui.goal = null; rerender(); return true;
@@ -194,8 +214,8 @@ export function createGoals({core, view, render}: {core: GoalsCore; view: Compas
     }
     if (!g) return false;
     switch (ds.goalAct) {
-      case 'minus': g.planned = Math.max(0, +(g.planned - STEP).toFixed(2)); rerender(); $('[data-goal-act="minus"]')?.focus({preventScroll: true}); return true;
-      case 'plus': g.planned = Math.min(MAX, +(g.planned + STEP).toFixed(2)); rerender(); $('[data-goal-act="plus"]')?.focus({preventScroll: true}); return true;
+      case 'minus': g.planned = Math.max(0, +(g.planned - STEP).toFixed(2)); touch(); rerender(); $('[data-goal-act="minus"]')?.focus({preventScroll: true}); return true;
+      case 'plus': g.planned = Math.min(MAX, +(g.planned + STEP).toFixed(2)); touch(); rerender(); $('[data-goal-act="plus"]')?.focus({preventScroll: true}); return true;
       case 'cal-due': case 'cal-resume': { const k = ds.goalAct.slice(4); ui.goalCal = ui.goalCal === k ? null : k; ui.goalCalMonth = null; rerender(); return true; }
       case 'pick': ui.goalPick = ui.goalPick === g.id ? null : g.id; ui.goalPickQuery = ''; ui.goalPickFocus = true; rerender(); ui.goalPickFocus = false; return true;
       case 'open-note': openNote(g); return true;

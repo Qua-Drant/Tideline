@@ -38,7 +38,7 @@ export function createMore(root: HTMLElement){
     // 只找当前那一页（其余页的 section 是 hidden 的，里面几千个元素不必一个个看）
     const page = [...root.querySelectorAll<HTMLElement>('#sheet > section.page')].find(x => !x.hidden);
     for (const e of page ? page.querySelectorAll<HTMLElement>(':is(div,section,ul,ol,aside,article,main,nav,form)') : []) {
-      if (e.closest('[hidden]') || e.matches(SKIP) || e.clientHeight < 80 || plain.includes(e)) continue;
+      if (e.closest('[hidden], .hand-popup') || e.matches(SKIP) || e.clientHeight < 80 || plain.includes(e)) continue;
       if (e.scrollHeight - e.clientHeight <= 6 && !e.dataset.r33More && !(e.scrollTop > 0)) continue;
       if (scrolls(e)) list.push(e);
     }

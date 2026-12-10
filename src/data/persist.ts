@@ -2,10 +2,10 @@
 // 原型的页面模块直接改内存里的 d（加任务、改日期、拖到别的清单……）。这里不去改原型的每一处写法，而是在每次操作之后
 // 把 d 和上一次的快照逐条比一遍：哪条变了，就只把变了的属性写回那一篇笔记；新出现的建笔记；显式登记删除的（d.trash，见 trash.ts）移到回收站（Obsidian 的“删除”）。
 // 写完由 Obsidian 的改动通知回到索引，模型重建，画面重画。比一遍几百条只要零点几毫秒（JSON 字符串比较）。
-import {FOLDERS} from './index.ts';
+import {FOLDERS, linkName} from './index.ts';
 import {splitFm, keepEol} from './frontmatter.ts';
 import type {
-  EntityKind, Frontmatter, LibraryMeta, Model, ModelGoal, ModelIdea, ModelLibraryItem, ModelPerson, ModelProject, ModelTask, SavedViewFilter, Writer,
+  EntityKind, Frontmatter, LibraryMeta, Model, ModelGoal, ModelIdea, ModelLibraryItem, ModelPerson, ModelProject, ModelStation, ModelTask, SavedViewFilter, Writer,
 } from './types.ts';
 
 /** 一条条目要写进笔记的正文部分：all 整篇正文、lead 开头一段、sections 某个二级标题下的内容、log 只追加的记录（人物的 ## 记录） */
@@ -30,6 +30,12 @@ type RefKey = 'projectId' | 'parentId' | 'peopleIds' | 'goalIds' | 'ideaIds' | '
 type Links = (arr: Entity[], ids: string[] | undefined, k?: 'title' | 'name') => string[];
 
 const link = (t: string | null | undefined) => t ? `[[${t}]]` : null;
+// 里程碑写回：title/state 之外，这一站在笔记里手写的其余字段（extra，只来自笔记）原样带上；页面在内存里插值的参考日期（st.date）不写
+const milestoneOut = (s: ModelStation) => ({title: s.title, state: s.state, ...s.extra});
+/** 按差量写回的链接列表键：哪一类条目的哪个键，链接指向哪一类条目 */
+const LINK_KEYS: Partial<Record<EntityKind, Record<string, EntityKind>>> = {projects: {ideas: 'ideas', literature: 'literature'}, literature: {projects: 'projects'}, books: {projects: 'projects'}};
+/** 一个链接列表键的差量合并：cur 笔记里现在的值，want / had 模型这次与上次算出的链接。返回新数组，没变化返回 undefined */
+type Merge = (cur: unknown, want: string[], had: string[]) => unknown[] | undefined;
 const clean = (s: unknown) => String(s).replace(/[\\/:*?"<>|#^[\]]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 80) || '未命名';
 // 以下几个改正文的函数：属性块按 frontmatter.ts 切出来原样保留；CRLF 的文件先转成 LF 处理、再按原样写回（keepEol）
 const lf = (s: string | null | undefined) => String(s ?? '').replace(/\r\n/g, '\n');
@@ -53,7 +59,7 @@ export const setBody = (text: string, body: string): string => keepEol(text, s =
 function specs(d: Model): Record<EntityKind, Spec<Entity>>{
   const title = (arr: Entity[], id: string | null | undefined, k: 'title' | 'name' = 'title') => arr.find(x => x.id === id)?.[k] || null;
   // 链接写文件名（和标题一样，除了 Zotero 导进来的文献：文件名是 citekey）
-  const links: Links = (arr, ids, k = 'title') => (ids || []).map(id => { const x = arr.find(y => y.id === id); return link(x?.source === 'zotero' && String(id).includes('/') ? String(id).split('/').pop()!.replace(/\.md$/, '') : title(arr, id, k)); }).filter(Boolean) as string[];
+  const links: Links = (arr, ids, k = 'title') => (ids || []).map(id => { const x = arr.find(y => y.id === id); return link(x?.source === 'zotero' && String(id).includes('/') ? baseOf(id) : title(arr, id, k)); }).filter(Boolean) as string[];
   return {
     // 0.8：目标（放在最前：新目标的笔记先建好，项目里的链接再指过去）（每周计划投入、状态、截止日期；正文不归插件管）
     goals: {folder: FOLDERS.goals, fm: (g: ModelGoal) => ({planned: g.planned || 0, status: g.status && g.status !== 'active' ? g.status : null, due: g.due || null,
@@ -66,7 +72,7 @@ function specs(d: Model): Record<EntityKind, Spec<Entity>>{
       tags: t.example ? [...new Set(['example', ...(t.tags || [])])] : (t.tags || []), time: t.time || null, remind: t.time && t.remind ? t.remind : null, mode: t.mode === 'checklist' ? 'checklist' : null, comments: t.comments || []}),
       body: (t: ModelTask) => ({all: t.markdown ?? t.description ?? ''})},
     projects: {folder: FOLDERS.projects, fm: (p: ModelProject) => ({status: p.status, due: p.due || null, resume: p.resume || null, completed: p.completed || null, goals: links(d.goals, p.goalIds), people: links(d.people, p.peopleIds, 'name'),
-      ideas: links(d.ideas, p.ideaIds), literature: links(d.literature, p.literatureIds), milestones: (p.stations || []).map(s => ({title: s.title, state: s.state}))}),
+      ideas: links(d.ideas, p.ideaIds), literature: links(d.literature, p.literatureIds), milestones: (p.stations || []).map(milestoneOut)}),
       body: (p: ModelProject) => ({lead: p.description || ''})},
     ideas: {folder: FOLDERS.ideas, fm: (i: ModelIdea) => ({stage: i.stage, review: i.review || null, tags: i.tags?.length ? [...new Set([i.tag, ...i.tags].filter(Boolean))] : i.tag ? [i.tag] : [], source: i.source ? link(i.source) : null, created: i.created || null}),
       body: (i: ModelIdea) => ({all: i.body || ''})},
@@ -79,12 +85,45 @@ function libFm(d: Model, kind: string, x: ModelLibraryItem, links: Links): Front
 function libBody(d: Model, kind: string, x: ModelLibraryItem): BodyParts{ const m: Partial<LibraryMeta> = d.libraryMeta?.[kind + '|' + x.id] || {}; return {lead: x.conclusion || '', sections: {'笔记': m.note || ''}}; }
 
 const snap = (v: unknown) => JSON.stringify(v);
+const baseOf = (id: string) => String(id).split('/').pop()!.replace(/\.md$/, '');
+
+// Z1：项目的 ideas / literature 与文献、书籍的 projects 不整表重写，只增删这次变了的那几条链接。
+// 笔记里解析不到的链接（改过名的、指向别处的、已删掉的）、纯文本、别名与路径写法、原有顺序都原样留着；单个字符串的值只在真有增删时才变成数组。
+// 认一条原值是不是指向某个条目：按链接里的名称（去掉 [[ ]]、别名、标题锚点、路径）比对这个条目的标题和文件名（Zotero 文献的文件名是 citekey）。
+// 删掉的原值记下原写法（spelled），5 秒撤销加回来时按原写法、原位置放回。
+function linkMerges(d: Model, kind: EntityKind, path: string, spelled: Map<string, string>): Record<string, Merge>{
+  const keys = LINK_KEYS[kind] || {}, out: Record<string, Merge> = {};
+  for (const [key, target] of Object.entries(keys)) {
+    const arr = (d[target] || []) as Entity[], nameKey = target === 'people' ? 'name' : 'title', memo = path + '\0' + key + '\0';
+    // 指向同一条目的所有名称：链接本身的名称，加上生成这条链接的条目的标题与文件名
+    const names = (l: string) => { const n = linkName(l) || '', s = new Set([n]);
+      for (const x of arr) { const own = x.source === 'zotero' && x.id.includes('/') ? baseOf(x.id) : x[nameKey]; if (own === n) { if (x[nameKey]) s.add(x[nameKey]); if (x.id.includes('/')) s.add(baseOf(x.id)); } }
+      return s; };
+    const hits = (l: string) => { const s = names(l); return (r: unknown) => typeof r === 'string' && s.has(linkName(r) || ''); };
+    out[key] = (cur, want, had) => {
+      const list: unknown[] = Array.isArray(cur) ? [...cur as unknown[]] : cur === undefined || cur === null || cur === '' ? [] : [cur];
+      let changed = false;
+      for (const l of had) if (!want.includes(l)) { const m = hits(l); for (let i = list.length - 1; i >= 0; i--) if (m(list[i])) { if (spelled.size > 500) spelled.clear(); spelled.set(memo + l, String(list[i])); list.splice(i, 1); changed = true; } }
+      want.forEach((l, i) => {
+        if (had.includes(l) || list.some(hits(l))) return;
+        // 放在 want 里它后面第一条已在笔记里的链接之前；都没有就放到最后
+        let at = -1; for (let j = i + 1; j < want.length && at < 0; j++) at = list.findIndex(hits(want[j]));
+        const value = spelled.get(memo + l) ?? l; spelled.delete(memo + l);
+        if (at < 0) list.push(value); else list.splice(at, 0, value);
+        changed = true;
+      });
+      return changed ? list : undefined;
+    };
+  }
+  return out;
+}
 
 /** 写一次可能要做的几件事（按顺序做，失败的记下路径） */
 interface Job { path: string; run(): Promise<unknown> }
 
 export function createPersist(writer: Writer){
   let last: Capture | null = null; // {kind: Map(id → {fm, body, title})}
+  const spelled = new Map<string, string>(); // 差量写回时删掉的链接原写法（见 linkMerges）
   function capture(d: Model): Capture{ const S = specs(d), out = {} as Capture;
     for (const [kind, s] of Object.entries(S) as [EntityKind, Spec<Entity>][]) { out[kind] = new Map(); for (const x of (d[kind] || []) as Entity[]) { const fmObj = s.fm(x), bodyObj = s.body(x); out[kind].set(x.id, {title: x[s.nameKey || 'title'], fm: snap(fmObj), body: snap(bodyObj), fmObj, bodyObj}); } }
     out.config = snap(configOf(d)); out.configObj = configOf(d); out.quarter = snap(quarterOf(d)); out.quarterObj = quarterOf(d);
@@ -122,13 +161,13 @@ export function createPersist(writer: Writer){
             let path = id.includes('/') ? id : `${s.folder}/${clean(a.title)}.md`, n = 2;
             if (!id.includes('/')) while (writer.exists?.(path) || jobs.some(j => j.path === path)) path = `${s.folder}/${clean(a.title)} ${n++}.md`;
             renameRefs(d, id, path); x.id = path;
-            jobs.push({path, run: () => writer.create(path, '---\n---\n').then(() => writer.frontmatter(path, fm => applyFm(fm, a.fmObj, {})).then(() => writeBody(writer, path, a.bodyObj, null)))});
+            jobs.push({path, run: () => writer.create(path, '---\n---\n').then(() => writer.frontmatter(path, fm => applyFm(fm, a.fmObj, {}, linkMerges(d, kind, path, spelled))).then(() => writeBody(writer, path, a.bodyObj, null)))});
             continue;
           }
           // Zotero 导进来的文献不改文件名（Zotero Integration 按 citekey 找回这篇笔记）
           if (a.title !== b.title && id.includes('/') && x.source !== 'zotero') { const to = `${s.folder}/${clean(a.title)}.md`; if (!writer.exists?.(to)) { jobs.push({path: id, run: () => writer.rename(id, to)}); renameRefs(d, id, to); x.id = to; } }
           const path = x.id;
-          if (a.fm !== b.fm) jobs.push({path, run: () => writer.frontmatter(path, fm => applyFm(fm, a.fmObj, b.fmObj))});
+          if (a.fm !== b.fm) jobs.push({path, run: () => writer.frontmatter(path, fm => applyFm(fm, a.fmObj, b.fmObj, linkMerges(d, kind, path, spelled)))});
           if (a.body !== b.body) jobs.push({path, run: () => writeBody(writer, path, a.bodyObj, b.bodyObj)});
         }
         // P2-10：只删显式登记过的（d.trash，见 trash.ts），且不在撤销期（hold）里。只是从数组里消失、没登记的不删笔记，快照里也留着
@@ -156,9 +195,11 @@ export function createPersist(writer: Writer){
     },
   };
 }
-// 只改变了的键：值为 null / 空数组就删掉这个属性
-function applyFm(fm: Frontmatter, want: Frontmatter, had: Frontmatter | null | undefined){
-  for (const [k, v] of Object.entries(want)) { if (snap(v) === snap(had?.[k])) continue; if (v === null || v === undefined || (Array.isArray(v) && !v.length)) delete fm[k]; else fm[k] = v; }
+// 只改变了的键：值为 null / 空数组就删掉这个属性。merge 里的链接列表键按差量合并（linkMerges），合并后一项不剩才删键
+function applyFm(fm: Frontmatter, want: Frontmatter, had: Frontmatter | null | undefined, merge: Record<string, Merge> = {}){
+  for (const [k, v] of Object.entries(want)) { if (snap(v) === snap(had?.[k])) continue;
+    if (merge[k]) { const out = merge[k](fm[k], (v || []) as string[], (had?.[k] || []) as string[]); if (out) { if (out.length) fm[k] = out; else delete fm[k]; } continue; }
+    if (v === null || v === undefined || (Array.isArray(v) && !v.length)) delete fm[k]; else fm[k] = v; }
 }
 async function writeBody(writer: Writer, path: string, want: BodyParts, had: BodyParts | null){
   if (want.all !== undefined && want.all !== had?.all) await writer.body(path, s => setBody(s, want.all!));

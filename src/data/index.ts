@@ -24,6 +24,8 @@ export const linkName = (v: unknown): string | null => typeof v === 'string' ? v
 const links = (v: unknown): string[] => (Array.isArray(v) ? v as unknown[] : v ? [v] : []).map(linkName).filter(Boolean) as string[];
 const date = (v: unknown): string | null => v instanceof Date ? v.toISOString().slice(0, 10) : typeof v === 'string' && /^\d{4}-\d{2}-\d{2}/.test(v) ? v.slice(0, 10) : null;
 const stamp = (v: unknown): string => v instanceof Date ? v.toISOString().slice(0, 16).replace('T', ' ') : typeof v === 'string' ? v : '';
+// 里程碑一站里手写的其余字段（date、note……，title/state 之外的自有键）：原样留给写回，界面不读也不生成
+const ownExtra = (m: unknown): Frontmatter | undefined => { if (!m || typeof m !== 'object' || Array.isArray(m)) return undefined; const out: Frontmatter = {}; for (const [k, v] of Object.entries(m)) if (k !== 'title' && k !== 'state') out[k] = v; return Object.keys(out).length ? out : undefined; };
 const list = (v: unknown): string[] => (Array.isArray(v) ? v as unknown[] : v === undefined || v === null || v === '' ? [] : [v]).map(String);
 // 正文（去掉属性块，换行统一成 LF）；切分规则见 frontmatter.ts
 import {bodyOf, looseString} from './frontmatter.ts';
@@ -133,7 +135,7 @@ export class Index implements IndexLike {
     if (kind === 'project') { const text = await this.source.read(path);
       this.projects.set(path, {path, id: path, title, status: (fm.status || 'active') as string, due: date(fm.due), resume: date(fm.resume), completed: date(fm.completed),
         goals: links(fm.goals), people: links(fm.people), ideas: links(fm.ideas), literature: links(fm.literature),
-        milestones: ((fm.milestones || []) as Frontmatter[]).map(m => ({title: String(m.title), state: (m.state || 'open') as string})), description: firstPara(text)}); return; }
+        milestones: ((fm.milestones || []) as Frontmatter[]).map(m => ({title: String(m.title), state: (m.state || 'open') as string, extra: ownExtra(m)})), description: firstPara(text)}); return; }
     if (kind === 'task') { const text = await this.source.read(path), body = bodyOf(text).trim();
       this.tasks.set(path, {path, id: path, title, status: (fm.status || 'open') as string, date: date(fm.scheduled), completed: date(fm.completed), focus: Number(fm.focus) || 0,
         project: linkName(fm.project), list: fm.list ? looseString(fm.list) : null, people: links(fm.people), priority: (fm.priority || 'medium') as string,
@@ -173,8 +175,9 @@ export class Index implements IndexLike {
     if (kind === 'quarter') { const text = await this.source.read(path); this.quarters.set(title, {path, id: title, ...fm, text: lead(text)}); return; }
     if (kind === 'day') {
       const text = await this.source.read(path), d = title;
+      const plain = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v) && (Object.getPrototypeOf(v) === Object.prototype || Object.getPrototypeOf(v) === null);
       const journal = section(text, '随手记').map((l, i) => { const m = /^(\d{1,2}:\d{2})\s+(.*)$/.exec(l); return {id: d + ':' + i, time: m ? m[1].padStart(5, '0') : '', text: m ? m[2] : l}; });
-      this.days.set(d, {path, date: d, habits: (fm.habits || {}) as Record<string, unknown>, scores: (fm.scores || {}) as Record<string, unknown>, effort: (fm.effort || {}) as Record<string, unknown>, highlight: (fm.highlight || '') as string, quote: (fm.quote || '') as string, journal,
+      this.days.set(d, {path, date: d, habits: plain(fm.habits) ? fm.habits : {}, scores: plain(fm.scores) ? fm.scores : {}, effort: plain(fm.effort) ? fm.effort : {}, highlight: (fm.highlight || '') as string, quote: (fm.quote || '') as string, journal,
         done: section(text, '完成'), achievements: section(text, '成就'), gratitude: section(text, '感恩')});
     }
   }

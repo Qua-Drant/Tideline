@@ -76,8 +76,8 @@ export interface IndexTask {
   time: string | null; remind: string | null; mode: 'checklist' | null; comments: string[];
 }
 
-/** 项目的一个里程碑（state：open / in_progress / done） */
-export interface Milestone { title: string; state: string }
+/** 项目的一个里程碑（state：open / in_progress / done）。extra：这一站在笔记里手写的其余字段（date、note……），写回时原样带上 */
+export interface Milestone { title: string; state: string; extra?: Frontmatter }
 
 /** 项目（项目/ 文件夹）。status：active / planned / paused / completed / archived */
 export interface IndexProject {
@@ -227,8 +227,8 @@ export interface ModelList { id: string; title: string; archived: boolean }
 
 export interface ModelPerson { id: string; name: string; initial: string; cadence: number; history: PersonHistory[] }
 
-/** 项目的一站（里程碑） */
-export interface ModelStation { id: string; title: string; state: string }
+/** 项目的一站（里程碑）。extra 是笔记里这一站手写的其余字段（只来自笔记，不由界面生成），写回时原样保留 */
+export interface ModelStation { id: string; title: string; state: string; extra?: Frontmatter }
 
 export interface ModelProject {
   id: string; title: string; status: string; due?: string; resume?: string; completed?: string;
@@ -310,7 +310,7 @@ export interface ModelReview {
  * 值大多是“选中的 id 或 null”。
  */
 export interface UIState {
-  page: string; lamp: boolean; week: unknown; idea: string | null; ideaDate: string; ideaTag: string | null; draftTags: string[];
+  page: string; lamp: boolean; week: unknown; idea: string | null; ideaDate: string | null; ideaTag: string | null; draftTags: string[];
   tagPicker: boolean; tagNewName: string; tagError: string;
   eventHover: unknown; eventHoverMode: unknown; eventDismissed: unknown; prompt: string | null; query: string; detail: unknown;
   help: boolean; capture: boolean; captureType: string; map: boolean; settings: boolean;

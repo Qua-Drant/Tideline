@@ -41,6 +41,7 @@ export function createLower(view: CompassView){
   //   等写回完成后再重建（本地优先，与原来一样）；若仍没人标记（键盘按下到松开之间），隔一会儿再看，最多等 3 秒，之后照原来的做法重建。
   //   写回完成、索引变化（外部改了笔记）、打字挡下的重画放开后的重画都会再走到这里（与原来一样），页面不会停在旧数据上。
   const stale = () => !!d && version !== plugin.index.version;
+  const holding = () => !!(view.composing || view.taskPlus?.holdRender?.() || view.projectPlus?.holdRender?.() || view.todayEffortHold?.());
   function rebuild(){
     const clock = plugin.clock();
     const m = d!;
@@ -53,8 +54,8 @@ export function createLower(view: CompassView){
     if (!d) { d = buildModel(plugin.index, clock, null); version = plugin.index.version; persist.reset(d); }
     // 有还没写回的改动时先不按笔记重建（否则内存里刚改的会被旧笔记盖掉）；写回之后再重建
     // deferred：这个任务里已经比较过、发现有未标记的修改——后面再读模型（core.data 一次重画要读很多回）就不再逐项比较（大仓库一次约 30ms）
-    else if (stale() && !dirty && !deferred && !persist.pending(d, {hold})) rebuild();
-    else if (stale() && !dirty) { deferred = true; syncSoon(); }
+    else if (stale() && !dirty && !deferred && !holding() && !persist.pending(d, {hold})) rebuild();
+    else if (stale() && !dirty) { deferred = true; syncSoon(holding() ? 300 : 0); }
     Object.assign(d.clock, clock);
     return d;
   }
@@ -64,7 +65,7 @@ export function createLower(view: CompassView){
     syncTimer = window.setTimeout(() => {
       syncTimer = 0; deferred = false;
       // 有未写回的改动：写回完成后（flush 的 finally）再来；打字时（holdRender）：挡下的重画放开时会再走到 model()
-      if (closed || dirty || writing || !stale() || view.taskPlus?.holdRender?.()) return;
+      if (closed || dirty || writing || !stale() || holding()) { if (stale() && !closed && holding()) syncSoon(300); return; }
       if (persist.pending(d!, {hold}) && syncTries < 10) { syncTries++; syncSoon(300); return; }
       rebuild();
       if (view.page !== 'today') view.render(true);

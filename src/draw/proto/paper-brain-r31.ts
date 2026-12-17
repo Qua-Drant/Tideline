@@ -83,16 +83,55 @@ export function brainPage(a: BrainApi){
  for(let g=0;g<70;g++){const x0=cx+(rnd()*2-1)*rx*.9,y0=cy+(rnd()*2-1)*ry*.86;if(!inside(x0,y0))continue;let ang=rnd()*Math.PI*2,x=x0,y=y0;const p: Point[]=[[x,y]],n=6+Math.floor(rnd()*6);for(let i=0;i<n;i++){ang+=(rnd()-.5)*2.2;const step=9+rnd()*9;x+=Math.cos(ang)*step;y+=Math.sin(ang)*step;if(!inside(x,y))break;p.push([x,y]);}if(p.length>3)s.push(curveV(p,g%4?.55:.8,g%4?T:M,{opacity:g%4?.95:.55}));}
  // Neural mesh: scattered points joined to their two nearest neighbours.
  const pts: Point[]=[];for(let i=0;i<90;i++){const x=cx+(rnd()*2-1)*rx*.9,y=cy+(rnd()*2-1)*ry*.86;if(inside(x,y))pts.push([x,y]);}let mesh='';for(const p of pts){const near=pts.filter(q=>q!==p).sort((u,v)=>Math.hypot(u[0]-p[0],u[1]-p[1])-Math.hypot(v[0]-p[0],v[1]-p[1])).slice(0,2);for(const q of near)mesh+=`M${p[0].toFixed(1)},${p[1].toFixed(1)}L${q[0].toFixed(1)},${q[1].toFixed(1)}`;}
- s.push(sh('path',{d:mesh,stroke:M,'stroke-width':'.35',fill:'none',opacity:'.22'}),pts.map(([x,y],i)=>sh('circle',{cx:x.toFixed(1),cy:y.toFixed(1),r:i%5?1.1:1.8,fill:i%5?M:I,opacity:i%5?.45:.6})));return sh('g',{'data-brain-coral':true},s);}
+ s.push(sh('path',{d:mesh,stroke:M,'stroke-width':'.35',fill:'none',opacity:'.22'}),pts.map(([x,y],i)=>sh('circle',{cx:x.toFixed(1),cy:y.toFixed(1),r:i%5?1.1:1.8,fill:i%5?M:I,opacity:i%5?.45:.6})));return sh('g',{'data-brain-coral':true,'data-cx':String(cx),'data-cy':String(cy),'data-rx':String(rx),'data-ry':String(ry)},s);}
  function edgesV(L: BrainLayout){const at: Record<string,Placed>={};for(const o of L.nodes)at[o.n.key]=o;const s: Shape[]=[];const sel=ui.brainSelected;for(const[from,to]of cache.brainEdges||[]){const p=at[from],q=at[to];if(!p||!q)continue;const mx=(p.x+q.x)/2,my=(p.y+q.y)/2,dx=q.x-p.x,dy=q.y-p.y,l=Math.hypot(dx,dy)||1,bow=Math.min(40,l*.16),c=[mx-dy/l*bow,my+dx/l*bow],pts=Array.from({length:17},(_,i): Point=>{const t=i/16,u=1-t;return[u*u*p.x+2*u*t*c[0]+t*t*q.x,u*u*p.y+2*u*t*c[1]+t*t*q.y];});
  s.push(sh('g',{'data-brain-edge':`${from}|${to}`,opacity:sel?(from===sel||to===sel?.9:.06):.34},curveV(pts,.95,I)));}return s;}
- function seabedV(w: number,h: number){const y=h-16;type V=Shape|null|V[];const s: V[]=[curveV(Array.from({length:31},(_,i): Point=>[i*w/30,y+Math.sin(i*.9)*2.4]),1.1,M)];const rock=(x: number,wd: number,ht: number)=>{const p: Point[]=[[x,y],[x+wd*.1,y-ht*.6],[x+wd*.32,y-ht],[x+wd*.64,y-ht*.85],[x+wd*.92,y-ht*.4],[x+wd,y]];const o: V[]=[FV(p),curveV(p,1)];for(let i=0;i<4;i++){const hx=x+wd*(.55+i*.1);o.push(inkV([[hx,y-2],[hx-4,y-ht*.5]],.45,M));}return o;};
- const weed=(x: number,hh: number)=>{const o: V[]=[];for(let j=0;j<3;j++){const p: Point[]=[];for(let i=0;i<=8;i++){const t=i/8;p.push([x+j*4+Math.sin(t*5+j)*3,y-t*hh*(1-j*.18)]);}o.push(curveV(p,.7,j?M:I));}return o;};
- const coral=(x: number,k: number)=>{const o: V[]=[];const br=(x0: number,y0: number,ang: number,len: number,dep: number)=>{const x1=x0+Math.cos(ang)*len,y1=y0+Math.sin(ang)*len;o.push(curveV([[x0,y0],[(x0+x1)/2+Math.sin(ang)*2,(y0+y1)/2],[x1,y1]],Math.max(.5,dep*.35),dep>1?I:M));if(dep>0){br(x1,y1,ang-.45,len*.7,dep-1);br(x1,y1,ang+.4,len*.66,dep-1);}};br(x,y,-Math.PI/2,16*k,3);return o;};
- const fish=(x: number,yy: number,f=1)=>[curveV(Array.from({length:13},(_,i): Point=>{const t=i/12*Math.PI*2;return[x+Math.cos(t)*6*f,yy+Math.sin(t)*2.2];}),.7,M),inkV([[x-6*f,yy],[x-10*f,yy-2.6],[x-9.5*f,yy+2.6],[x-6*f,yy]],.7,M)];
- s.push(rock(10,90,30),weed(70,70),coral(120,1.3),weed(160,48),rock(w*.2,70,22),coral(w*.28,1),fish(w*.22,y-60),fish(w*.24,y-52),fish(w*.26,y-64),rock(w*.6,80,26),weed(w*.68,62),coral(w*.73,1.2),fish(w*.66,y-74,-1),fish(w*.68,y-66,-1),weed(w*.8,52),rock(w*.86,96,30),coral(w*.95,1.1));return sh('g',{'data-brain-seabed':true},s);}
- function scenery(box: DOMRect){const root=$('#brain'),w=box.width,h=Math.min(box.height,HOST.bottom-box.top);if(root&&cache.brainRendered!==root.clientWidth+'x'+root.clientHeight)render();const s: Part[]=[seabedV(w,h)];if(ui.brainList)return s;const L=cache.brainLayout||layout(w,h);
- s.push(brainArtV(L),...edgesV(L),sh('g',{'data-brain-halo':true,opacity:'0',style:'transition:opacity .2s'},circleV(0,0,26,.6,T),circleV(0,0,34,.4,T)));window.setTimeout(applySelection);return s;}
+ function seabedV(w: number,h: number){const y=h-16;type V=Shape|null|V[];const s: V[]=[curveV(Array.from({length:31},(_,i): Point=>[i*w/30,y+Math.sin(i*.9)*2.4]),1.1,M)];
+ const rock=(x: number,wd: number,ht: number)=>{const p: Point[]=[[0,0],[wd*.1,-ht*.6],[wd*.32,-ht],[wd*.64,-ht*.85],[wd*.92,-ht*.4],[wd,0]];const o: V[]=[FV(p),curveV(p,1)];for(let i=0;i<4;i++){const hx=wd*(.55+i*.1);o.push(inkV([[hx,-2],[hx-4,-ht*.5]],.45,M));}return sh('g',{transform:`translate(${x.toFixed(1)} ${y.toFixed(1)})`},o);};
+ const weed=(x: number,hh: number)=>{const o: V[]=[];for(let j=0;j<3;j++){const p: Point[]=[];for(let i=0;i<=8;i++){const t=i/8;p.push([j*4+Math.sin(t*5+j)*3,-t*hh*(1-j*.18)]);}o.push(curveV(p,.7,j?M:I));}return sh('g',{transform:`translate(${x.toFixed(1)} ${y.toFixed(1)})`},o);};
+ const coral=(x: number,k: number)=>{const o: V[]=[];const br=(x0: number,y0: number,ang: number,len: number,dep: number)=>{const x1=x0+Math.cos(ang)*len,y1=y0+Math.sin(ang)*len;o.push(curveV([[x0,y0],[(x0+x1)/2+Math.sin(ang)*2,(y0+y1)/2],[x1,y1]],Math.max(.5,dep*.35),dep>1?I:M));if(dep>0){br(x1,y1,ang-.45,len*.7,dep-1);br(x1,y1,ang+.4,len*.66,dep-1);}};br(0,0,-Math.PI/2,16*k,3);return sh('g',{transform:`translate(${x.toFixed(1)} ${y.toFixed(1)})`},o);};
+ const fish=(x: number,yy: number,f=1)=>sh('g',{transform:`translate(${x.toFixed(1)} ${yy.toFixed(1)})`},curveV(Array.from({length:13},(_,i): Point=>{const t=i/12*Math.PI*2;return[Math.cos(t)*6*f,Math.sin(t)*2.2];}),.7,M),inkV([[-6*f,0],[-10*f,-2.6],[-9.5*f,2.6],[-6*f,0]],.7,M));
+ s.push(rock(10,90,30),weed(70,70),coral(120,1.3),weed(160,48),rock(w*.2,70,22),coral(w*.28,1),fish(w*.22,y-60),fish(w*.24,y-52),fish(w*.26,y-64),rock(w*.6,80,26),weed(w*.68,62),coral(w*.73,1.2),fish(w*.66,y-74,-1),fish(w*.68,y-66,-1),weed(w*.8,52),rock(w*.86,96,30),coral(w*.95,1.1));return sh('g',{'data-brain-seabed':true,'data-bw':String(w),'data-bh':String(h)},s);}
+ let sceneBase: {w: number; h: number; cx: number; cy: number; rx: number; ry: number; list: boolean}|null=null;
+ /** 改尺寸时原地更新大脑节点与分区标签坐标，零 DOM 重建、零跳变 */
+ function resize(){
+  const root=$('#brain');if(!root||!root.clientWidth)return;
+  const w=root.clientWidth,h0=root.clientHeight;
+  cache.brainRendered=w+'x'+h0;
+  if(ui.brainList)return;
+  const L=layout(w,h0);
+  const clusters=[...root.querySelectorAll<HTMLElement>('.brain-cluster')];
+  L.labels.forEach(([,,x,y],i)=>{if(clusters[i]){clusters[i].style.left=x+'px';clusters[i].style.top=y+'px';}});
+  const byKey=new Map<string,HTMLElement>();
+  for(const el of root.querySelectorAll<HTMLElement>('[data-brain-node]'))if(el.dataset.brainNode)byKey.set(el.dataset.brainNode,el);
+  for(const{n,x,y,w:wd,two}of L.nodes){
+   const el=byKey.get(n.key);if(!el)continue;
+   el.style.left=Math.round(x-wd/2)+'px';el.style.top=Math.round(y-15)+'px';el.style.width=wd+'px';
+   el.classList.toggle('is-two',!!two);
+  }
+ }
+ function syncScenery(svgEl: SVGSVGElement,box: DOMRect,exact: boolean): boolean{
+  if(exact)return false;
+  const w=box.width,h=Math.min(box.height,HOST.bottom-box.top);
+  const bed=svgEl.querySelector<SVGGElement>('[data-brain-seabed]');
+  const bw=Number(bed?.dataset.bw)||sceneBase?.w||0,bh=Number(bed?.dataset.bh)||sceneBase?.h||0;
+  if(!bed||!(bw>0&&bh>0))return false;
+  bed.setAttribute('transform',`translate(0 ${(h-bh).toFixed(1)}) scale(${(w/bw).toFixed(4)} 1)`);
+  if(ui.brainList)return true;
+  const coral=svgEl.querySelector<SVGGElement>('[data-brain-coral]'),edges=svgEl.querySelector<SVGGElement>('[data-brain-edges]');
+  const bcx=Number(coral?.dataset.cx ?? sceneBase?.cx ?? 0),bcy=Number(coral?.dataset.cy ?? sceneBase?.cy ?? 0),brx=Number(coral?.dataset.rx ?? sceneBase?.rx ?? 0),bry=Number(coral?.dataset.ry ?? sceneBase?.ry ?? 0);
+  const L=cache.brainLayout||layout(w,h);
+  if(!coral||!(brx>0&&bry>0))return false;
+  const tf=`translate(${L.cx.toFixed(1)} ${L.cy.toFixed(1)}) scale(${(L.rx/brx).toFixed(4)} ${(L.ry/bry).toFixed(4)}) translate(${(-bcx).toFixed(1)} ${(-bcy).toFixed(1)})`;
+  coral.setAttribute('transform',tf);
+  if(edges)edges.setAttribute('transform',tf);
+  const halo=svgEl.querySelector<SVGGElement>('[data-brain-halo]'),at=L.nodes.find(o=>o.n.key===ui.brainSelected);
+  if(halo&&at)halo.setAttribute('transform',`translate(${at.x} ${at.y})`);
+  return true;
+ }
+ function scenery(box: DOMRect){const root=$('#brain'),w=box.width,h=Math.min(box.height,HOST.bottom-box.top);if(root&&cache.brainRendered!==root.clientWidth+'x'+root.clientHeight)render();const s: Part[]=[seabedV(w,h)];if(ui.brainList){sceneBase={w,h,cx:0,cy:0,rx:0,ry:0,list:true};return s;}const L=cache.brainLayout||layout(w,h);
+ sceneBase={w,h,cx:L.cx,cy:L.cy,rx:L.rx,ry:L.ry,list:false};
+ s.push(brainArtV(L),sh('g',{'data-brain-edges':true},...edgesV(L)),sh('g',{'data-brain-halo':true,opacity:'0',style:'transition:opacity .2s'},circleV(0,0,26,.6,T),circleV(0,0,34,.4,T)));window.setTimeout(applySelection);return s;}
  function action(key: string,id: string,b: HTMLElement){if(!key.startsWith('brain-'))return false;
  if(key==='brain-select'){ui.brainSelected=ui.brainSelected===b.dataset.brainNode?null:b.dataset.brainNode!;applySelection();return true;}
  if(key==='brain-rank-pick'){ui.brainList=false;if(!visibleNodes().some(n=>n.key===id)){ui.brainType=null;ui.brainQuery='';d.graphDefault[id.split(':')[0]]?.push(id.split(':').slice(1).join(':'));}ui.brainSelected=ui.brainSelected===id?null:id;a.update();return true;}
@@ -101,5 +140,5 @@ export function brainPage(a: BrainApi){
  else if(key==='brain-band'){ui.brainType=id&&ui.brainType!==id?id:null;ui.brainSelected=null;ui.brainList=false;}
  else if(key==='brain-zoom')ui.brainZoom=Math.max(.8,Math.min(1.2,Math.round(((ui.brainZoom||1)+(id==='+'?.1:-.1))*10)/10));else if(key==='brain-rank')ui.brainRankShut=!ui.brainRankShut;
  a.update();return true;}
- return{render,action,scenery,applySelection,search(){render();a.drawScenery();},key(e: KeyboardEvent){const node=tgt(e).closest<HTMLElement>('[data-brain-node]');if(ui.page==='brain'&&node&&e.shiftKey&&e.key==='Enter'){e.preventDefault();a.go(node.dataset.kind!,node.dataset.id!);return true;}if(ui.page==='brain'&&e.key==='≡'){e.preventDefault();ui.brainList=!ui.brainList;a.update();return true;}return false;}};
+ return{render,resize,syncScenery,action,scenery,applySelection,search(){render();a.drawScenery();},key(e: KeyboardEvent){const node=tgt(e).closest<HTMLElement>('[data-brain-node]');if(ui.page==='brain'&&node&&e.shiftKey&&e.key==='Enter'){e.preventDefault();a.go(node.dataset.kind!,node.dataset.id!);return true;}if(ui.page==='brain'&&e.key==='≡'){e.preventDefault();ui.brainList=!ui.brainList;a.update();return true;}return false;}};
 }

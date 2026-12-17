@@ -167,31 +167,55 @@ export function reviewPage(a: ReviewApi){
  // a hanging lantern and the quill. Line only; the reference's colour and furniture are reduced to these objects.
  // 第 3b 期：风景（船舱、舷窗、书桌、羽毛笔）输出描述（draw/scene.ts），原来的字符串版只在风景里用，删去。画笔 inkV / a.curveV / a.circleV / a.dashV 是描述版
  const inkV=a.inkV;
+ let sceneBase: {w: number; h: number; quarter: boolean}|null=null;
+ function syncScenery(svgEl: SVGSVGElement,box: DOMRect,exact: boolean): boolean{
+  if(exact)return false;
+  const w=box.width,h=Math.min(box.height,HOST.bottom-box.top),quarter=ui.reviewPeriod==='quarter';
+  if(quarter){
+   const q=svgEl.querySelector<SVGGElement>('[data-quarter-sheet]');if(!q)return false;
+   const bw=Number(q.dataset.bw)||sceneBase?.w||0,bh=Number(q.dataset.bh)||sceneBase?.h||0;
+   if(!(bw>0&&bh>0))return false;
+   q.setAttribute('transform',`translate(0 ${(h-bh).toFixed(1)}) scale(${(w/bw).toFixed(4)} 1)`);
+   return true;
+  }
+  const book=svgEl.querySelector<SVGGElement>('[data-review-book]');if(!book)return false;
+  const bw=Number(book.dataset.bw)||sceneBase?.w||0,bh=Number(book.dataset.bh)||sceneBase?.h||0;
+  if(!(bw>0&&bh>0))return false;
+  const sx=w/bw,sy=h/bh;
+  book.setAttribute('transform',`scale(${sx.toFixed(4)} ${sy.toFixed(4)})`);
+  const dx=(w-bw)*.858,dy=h-bh,right=svgEl.querySelector<SVGGElement>('[data-review-right]');
+  if(right)right.setAttribute('transform',`translate(${dx.toFixed(1)} 0)`);
+  const desk=svgEl.querySelector<SVGGElement>('[data-cabin-desk]');
+  if(desk)desk.setAttribute('transform',`translate(${dx.toFixed(1)} ${dy.toFixed(1)})`);
+  return true;
+ }
  function scenery(box: DOMRect): Parts{const w=box.width,h=Math.min(box.height,HOST.bottom-box.top),quarter=ui.reviewPeriod==='quarter',circle=a.circleV;
+ sceneBase={w,h,quarter};
  // R23: the season is one plain sheet again (as in R21), with only a pale water line along its foot.
- if(quarter){const q: Parts[]=[a.curveV([[0,h-12],[w*.18,h-15],[w*.36,h-11],[w*.55,h-14],[w*.74,h-10],[w,h-13]],.7,a.SECONDARY)];for(let i=0;i<9;i++){const x=w*(.05+i*.11)+((i*37)%29),y=h-6+(i%2)*2;q.push(a.curveV([[x,y],[x+14,y-.6],[x+30,y]],.5,a.TICK));}return sh('g',{'data-quarter-sheet':true},q);}
+ if(quarter){const q: Parts[]=[a.curveV([[0,h-12],[w*.18,h-15],[w*.36,h-11],[w*.55,h-14],[w*.74,h-10],[w,h-13]],.7,a.SECONDARY)];for(let i=0;i<9;i++){const x=w*(.05+i*.11)+((i*37)%29),y=h-6+(i%2)*2;q.push(a.curveV([[x,y],[x+14,y-.6],[x+30,y]],.5,a.TICK));}return sh('g',{'data-quarter-sheet':true,'data-bw':String(w),'data-bh':String(h)},q);}
  // R24 cabin: the book takes 82% of the width; the cabin column on the right is narrower and carries the detail —
  // a curtain rod with tied-back drapes round the porthole, the lantern, a small shelf (hourglass, ship in a bottle,
  // two books), and on the desk a brass compass, a tied chart roll and the quill in its inkwell, all in ink.
  const P=a.PAPER,F=(p: Point[],c=P)=>sh('path',{d:`M${p.map(q=>q.map(v=>+v.toFixed(1)).join(',')).join('L')}Z`,fill:c}),desk=h-38,top=14,x0=w*.858,cw=w-x0;const wall: Parts[]=[];
  for(let x=x0+14;x<w;x+=30)wall.push(a.curveV([[x,top+12],[x+.6,desk*.5],[x,desk-2]],.55,a.TICK));for(let x=0;x<x0;x+=46)wall.push(a.curveV([[x,top],[x+.5,top+26]],.5,a.TICK,{opacity:'.7'}));
- wall.push(inkV([[0,top],[w,top]],.8,a.TICK),F([[x0,top],[w,top],[w,top+12],[x0,top+12]]),inkV([[x0,top+12],[w,top+12]],1.1),inkV([[x0,top],[x0,desk]],.9,a.SECONDARY));const s: Parts[]=[sh('g',{'data-cabin-wall':true},wall)];
+ wall.push(inkV([[0,top],[w,top]],.8,a.TICK),F([[x0,top],[w,top],[w,top+12],[x0,top+12]]),inkV([[x0,top+12],[w,top+12]],1.1),inkV([[x0,top],[x0,desk]],.9,a.SECONDARY));const bookS: Parts[]=[sh('g',{'data-cabin-wall':true},wall)];
  const bw=w*.838,x=12,y=46,bottom=h-72,midx=bw*.5;
  // Cover and the page stacks under each page, then the two pages with a curled outer corner.
- s.push(F([[x-8,y+4],[bw+8,y+4],[bw+10,bottom+18],[x-10,bottom+18]]),inkV([[x-8,y+4],[midx,y+14],[bw+8,y+4],[bw+10,bottom+18],[midx,bottom+26],[x-10,bottom+18],[x-8,y+4]],1.5));
- for(let i=1;i<=4;i++){const dy=i*2.6;s.push(inkV([[x+2-i,bottom+dy],[midx-12,bottom+6+dy],[midx,bottom+14+dy]],.55,a.SECONDARY),inkV([[midx,bottom+14+dy],[midx+12,bottom+6+dy],[bw+i-2,bottom+dy]],.55,a.SECONDARY));}
+ bookS.push(F([[x-8,y+4],[bw+8,y+4],[bw+10,bottom+18],[x-10,bottom+18]]),inkV([[x-8,y+4],[midx,y+14],[bw+8,y+4],[bw+10,bottom+18],[midx,bottom+26],[x-10,bottom+18],[x-8,y+4]],1.5));
+ for(let i=1;i<=4;i++){const dy=i*2.6;bookS.push(inkV([[x+2-i,bottom+dy],[midx-12,bottom+6+dy],[midx,bottom+14+dy]],.55,a.SECONDARY),inkV([[midx,bottom+14+dy],[midx+12,bottom+6+dy],[bw+i-2,bottom+dy]],.55,a.SECONDARY));}
  const left: Point[]=[[x+10,y],[midx-12,y+6],[midx,y+15],[midx-2,bottom+10],[midx-12,bottom+6],[x,bottom]],right: Point[]=[[midx,y+15],[midx+12,y+6],[bw-10,y],[bw,bottom],[midx+12,bottom+6],[midx-2,bottom+10]];
- s.push(F(left),F(right),inkV([...left,left[0]],1.4),inkV([...right,right[0]],1.4),inkV([[midx,y+15],[midx-2,bottom+10]],1.1));
- for(let i=0;i<10;i++){const yy=y+40+i*(bottom-y-60)/9;s.push(inkV([[midx-10,yy],[midx-3,yy+2]],.4,a.TICK),inkV([[midx+2,yy+2],[midx+9,yy]],.4,a.TICK));}
- s.push(inkV([[bw-40,y+2],[bw-14,y-1],[bw-24,y+18]],.9,a.SECONDARY));
- s.push(inkV([[0,desk],[w*.5,desk+1],[w,desk]],1.5),inkV([[0,desk+8],[w,desk+8]],.7,a.SECONDARY),a.curveV([[40,desk+4],[300,desk+3.6],[620,desk+4.4]],.45,a.TICK),a.curveV([[w*.55,desk+4],[w*.8,desk+3.4],[w-30,desk+4]],.45,a.TICK));
+ bookS.push(F(left),F(right),inkV([...left,left[0]],1.4),inkV([...right,right[0]],1.4),inkV([[midx,y+15],[midx-2,bottom+10]],1.1));
+ for(let i=0;i<10;i++){const yy=y+40+i*(bottom-y-60)/9;bookS.push(inkV([[midx-10,yy],[midx-3,yy+2]],.4,a.TICK),inkV([[midx+2,yy+2],[midx+9,yy]],.4,a.TICK));}
+ bookS.push(inkV([[bw-40,y+2],[bw-14,y-1],[bw-24,y+18]],.9,a.SECONDARY));
+ bookS.push(inkV([[0,desk],[w*.5,desk+1],[w,desk]],1.5),inkV([[0,desk+8],[w,desk+8]],.7,a.SECONDARY),a.curveV([[40,desk+4],[300,desk+3.6],[620,desk+4.4]],.45,a.TICK),a.curveV([[w*.55,desk+4],[w*.8,desk+3.4],[w-30,desk+4]],.45,a.TICK));
+ const s: Parts[]=[];
  // Porthole: brass ring with bolts, sea, a far island and the sun or moon.
- const r=Math.min(54,cw*.31),cx=x0+cw*.56,cy=top+40+r,port: Parts[]=[circle(cx,cy,r+10,1.6),circle(cx,cy,r,1.3)];for(let i=0;i<10;i++){const t=i*Math.PI/5;port.push(circle(cx+Math.cos(t)*(r+5),cy+Math.sin(t)*(r+5),1.5,.8));}
- const win: Parts[]=[inkV([[cx-r,cy+14],[cx+r,cy+14]],1.1),a.curveV([[cx-r,cy+14],[cx-32,cy+6],[cx-18,cy+1],[cx-4,cy+9],[cx+6,cy+14]],.9,a.SECONDARY)];
- for(let i=0;i<6;i++){const yy=cy+22+i*7,len=12+i*4;for(let k=0;k<3;k++){const xx=cx-r+14+k*r*.66+((i*17)%19);win.push(a.curveV([[xx,yy],[xx+len/2,yy-.6],[xx+len,yy]],.55,i%2?a.TICK:a.SECONDARY));}}
- for(const[xx,yy,k]of [[cx-32,cy-30,.5],[cx+8,cy-40,.4]])win.push(a.curveV([[xx,yy],[xx+10*k,yy-6*k],[xx+24*k,yy-7*k],[xx+36*k,yy-2*k],[xx+50*k,yy]],.6,a.TICK));
+ const r=Math.min(54,cw*.31),cx=x0+cw*.56,cy=top+40+r,r0=54,ps=r>0?r/r0:0,port: Parts[]=[circle(0,0,r0+10,1.6),circle(0,0,r0,1.3)];for(let i=0;i<10;i++){const t=i*Math.PI/5;port.push(circle(Math.cos(t)*(r0+5),Math.sin(t)*(r0+5),1.5,.8));}
+ const win: Parts[]=[inkV([[-r0,14],[r0,14]],1.1),a.curveV([[-r0,14],[-32,6],[-18,1],[-4,9],[6,14]],.9,a.SECONDARY)];
+ for(let i=0;i<6;i++){const yy=22+i*7,len=12+i*4;for(let k=0;k<3;k++){const xx=-r0+14+k*r0*.66+((i*17)%19);win.push(a.curveV([[xx,yy],[xx+len/2,yy-.6],[xx+len,yy]],.55,i%2?a.TICK:a.SECONDARY));}}
+ for(const[xx,yy,k]of [[-32,-30,.5],[8,-40,.4]])win.push(a.curveV([[xx,yy],[xx+10*k,yy-6*k],[xx+24*k,yy-7*k],[xx+36*k,yy-2*k],[xx+50*k,yy]],.6,a.TICK));
  // 疑似问题批 F5：视图不可见时船舱宽 cw = 0，舷窗半径 r = 0，剪裁圆原来写出 r="-1"；夹到 0
- win.push(skyDiscV(cx+22,cy-8));port.push(sh('defs',null,sh('clipPath',{id:'review-window-clip'},sh('circle',{cx,cy,r:Math.max(0,r-1)}))),sh('g',{'clip-path':'url(#review-window-clip)'},win));s.push(sh('g',{'data-morph':'porthole'},port));
+ win.push(skyDiscV(22,-8));port.push(sh('defs',null,sh('clipPath',{id:'review-window-clip'},sh('circle',{cx:'0',cy:'0',r:Math.max(0,r0-1)}))),sh('g',{'clip-path':'url(#review-window-clip)'},win));s.push(sh('g',{'data-morph':'porthole',transform:`translate(${cx.toFixed(1)} ${cy.toFixed(1)}) scale(${ps.toFixed(4)})`},port));
  // Curtain rod over the porthole and one drape on the far side, swept back by a rope tie; the lantern keeps the
  // near side. Folds converge on the tie and fan out again below it.
  const rod=top+24,rl=cx-r-14,rr=w-4,c: Parts[]=[inkV([[rl,rod],[rr,rod]],1.4),circle(rl-2,rod,2.6,1)];
@@ -201,14 +225,13 @@ export function reviewPage(a: ReviewApi){
  for(let k=0;k<5;k++)c.push(circle(ox+(inner-ox)*k/4,rod+1,1.8,.8));}
  s.push(sh('g',{'data-cabin-curtain':true},c));
  // Lantern on a short chain from the ceiling beam, left of the porthole.
- const lx=x0+Math.max(18,cw*.1),ly=rod+52;s.push(sh('g',{'data-cabin-lantern':true},inkV([[lx,top+12],[lx,ly-30]],1),circle(lx,ly-27,3,1),sh('rect',{x:lx-9,y:ly-16,width:'18',height:'32',rx:'3',fill:'#F3E2B8',opacity:'.7'}),a.curveV([[lx-11,ly-18],[lx-9,ly-26],[lx,ly-29],[lx+9,ly-26],[lx+11,ly-18]],1.2),inkV([[lx-12,ly-18],[lx+12,ly-18]],1.3),inkV([[lx-11,ly+16],[lx+11,ly+16]],1.3),inkV([[lx-10,ly-18],[lx-10,ly+16]],1.3),inkV([[lx+10,ly-18],[lx+10,ly+16]],1.3),inkV([[lx-4,ly-17],[lx-4,ly+15]],.5,a.SECONDARY),a.curveV([[lx,ly+8],[lx-2.4,ly+3],[lx,ly-4],[lx+2.4,ly+3],[lx,ly+8]],.8,'#B88A4A'),a.curveV([[lx-8,ly+16],[lx-6,ly+22],[lx+6,ly+22],[lx+8,ly+16]],1.1)));
+ const lx=x0+Math.max(18,cw*.1),ly=rod+52;s.push(sh('g',{'data-cabin-lantern':true,transform:`translate(${lx.toFixed(1)} ${ly.toFixed(1)})`},inkV([[0,top+12-ly],[0,-30]],1),circle(0,-27,3,1),sh('rect',{x:'-9',y:'-16',width:'18',height:'32',rx:'3',fill:'#F3E2B8',opacity:'.7'}),a.curveV([[-11,-18],[-9,-26],[0,-29],[9,-26],[11,-18]],1.2),inkV([[-12,-18],[12,-18]],1.3),inkV([[-11,16],[11,16]],1.3),inkV([[-10,-18],[-10,16]],1.3),inkV([[10,-18],[10,16]],1.3),inkV([[-4,-17],[-4,15]],.5,a.SECONDARY),a.curveV([[0,8],[-2.4,3],[0,-4],[2.4,3],[0,8]],.8,'#B88A4A'),a.curveV([[-8,16],[-6,22],[6,22],[8,16]],1.1)));
  // Shelf under the porthole: plank on two brackets, an hourglass, a ship in a bottle and two leaning books.
  const sy=cy+r+58;if(sy<desk-190){const o: Parts[]=[];const s0=x0+10,s1=w-8;o.push(F([[s0,sy],[s1,sy],[s1,sy+6],[s0,sy+6]]),inkV([[s0,sy],[s1,sy]],1.2),inkV([[s0,sy+6],[s1,sy+6]],1),inkV([[s0,sy],[s0,sy+6]],1));
- for(const bx of [s0+16,s1-16])o.push(inkV([[bx,sy+6],[bx,sy+22],[bx-10,sy+6]],.9));
- const hx=s0+22;o.push(inkV([[hx-9,sy],[hx+9,sy]],1.2),inkV([[hx-9,sy-30],[hx+9,sy-30]],1.2),inkV([[hx-7,sy-29],[hx-7,sy-1]],.7),inkV([[hx+7,sy-29],[hx+7,sy-1]],.7),a.curveV([[hx-5,sy-28],[hx-1,sy-17],[hx-1,sy-13],[hx-5,sy-2]],.9),a.curveV([[hx+5,sy-28],[hx+1,sy-17],[hx+1,sy-13],[hx+5,sy-2]],.9),F([[hx-4,sy-2],[hx,sy-8],[hx+4,sy-2]],'#C9CFCF'));
- const bx=hx+22,by=sy-9,bl=Math.min(64,cw*.33);o.push(F([[bx,by-8],[bx+bl-14,by-8],[bx+bl-6,by-4],[bx+bl,by-4],[bx+bl,by+4],[bx+bl-6,by+4],[bx+bl-14,by+8],[bx,by+8]]),a.curveV([[bx+6,by-8],[bx,by-6],[bx-1,by],[bx,by+6],[bx+6,by+8],[bx+bl-14,by+8],[bx+bl-6,by+4],[bx+bl,by+4],[bx+bl,by-4],[bx+bl-6,by-4],[bx+bl-14,by-8],[bx+6,by-8]],1),F([[bx+bl,by-3],[bx+bl+6,by-3],[bx+bl+6,by+3],[bx+bl,by+3]],'#D9C9A8'),inkV([[bx+bl,by-3],[bx+bl+6,by-3],[bx+bl+6,by+3],[bx+bl,by+3]],.8));
- const k=bx+bl*.38;o.push(inkV([[k-12,by+5],[k+12,by+5],[k+8,by+7],[k-9,by+7],[k-12,by+5]],.8),inkV([[k,by+5],[k,by-6]],.6),inkV([[k-1,by-5],[k-8,by+3],[k-1,by+3]],.6),inkV([[k+1,by-4],[k+7,by+3],[k+1,by+3]],.6),a.curveV([[bx+3,by+6],[bx+bl*.5,by+5],[bx+bl-14,by+6]],.4,a.TICK));
- const ex=s1-30;o.push(F([[ex,sy],[ex+11,sy],[ex+11,sy-34],[ex,sy-34]]),inkV([[ex,sy],[ex+11,sy],[ex+11,sy-34],[ex,sy-34],[ex,sy]],1),inkV([[ex+2,sy-28],[ex+9,sy-28]],.5,a.SECONDARY),F([[ex+12,sy],[ex+22,sy],[ex+30,sy-28],[ex+20,sy-30]]),inkV([[ex+12,sy],[ex+22,sy],[ex+30,sy-28],[ex+20,sy-30],[ex+12,sy]],1),inkV([[ex+19,sy-22],[ex+25,sy-21]],.5,a.SECONDARY));
+ for(const bx of [s0+16,s1-16])o.push(sh('g',{transform:`translate(${bx.toFixed(1)} ${sy.toFixed(1)})`},inkV([[0,6],[0,22],[-10,6]],.9)));
+ const hx=s0+22;o.push(sh('g',{transform:`translate(${hx.toFixed(1)} ${sy.toFixed(1)})`},inkV([[-9,0],[9,0]],1.2),inkV([[-9,-30],[9,-30]],1.2),inkV([[-7,-29],[-7,-1]],.7),inkV([[7,-29],[7,-1]],.7),a.curveV([[-5,-28],[-1,-17],[-1,-13],[-5,-2]],.9),a.curveV([[5,-28],[1,-17],[1,-13],[5,-2]],.9),F([[-4,-2],[0,-8],[4,-2]],'#C9CFCF')));
+ const bx=hx+22,by=sy-9,bl=Math.min(64,cw*.33);o.push(sh('g',{transform:`translate(${bx.toFixed(1)} ${by.toFixed(1)})`},F([[0,-8],[bl-14,-8],[bl-6,-4],[bl,-4],[bl,4],[bl-6,4],[bl-14,8],[0,8]]),a.curveV([[6,-8],[0,-6],[-1,0],[0,6],[6,8],[bl-14,8],[bl-6,4],[bl,4],[bl,-4],[bl-6,-4],[bl-14,-8],[6,-8]],1),F([[bl,-3],[bl+6,-3],[bl+6,3],[bl,3]],'#D9C9A8'),inkV([[bl,-3],[bl+6,-3],[bl+6,3],[bl,3]],.8),inkV([[bl*.38-12,5],[bl*.38+12,5],[bl*.38+8,7],[bl*.38-9,7],[bl*.38-12,5]],.8),inkV([[bl*.38,5],[bl*.38,-6]],.6),inkV([[bl*.38-1,-5],[bl*.38-8,3],[bl*.38-1,3]],.6),inkV([[bl*.38+1,-4],[bl*.38+7,3],[bl*.38+1,3]],.6),a.curveV([[3,6],[bl*.5,5],[bl-14,6]],.4,a.TICK)));
+ const ex=s1-30;o.push(sh('g',{transform:`translate(${ex.toFixed(1)} ${sy.toFixed(1)})`},F([[0,0],[11,0],[11,-34],[0,-34]]),inkV([[0,0],[11,0],[11,-34],[0,-34],[0,0]],1),inkV([[2,-28],[9,-28]],.5,a.SECONDARY),F([[12,0],[22,0],[30,-28],[20,-30]]),inkV([[12,0],[22,0],[30,-28],[20,-30],[12,0]],1),inkV([[19,-22],[25,-21]],.5,a.SECONDARY)));
  s.push(sh('g',{'data-cabin-shelf':true},o));}
  // Between shelf and desk, when there is room: a small pinned chart (coast, dashed course, star) and a rope hank on a peg.
  const my0=sy+44,qk=Math.min(1.15,cw/190),room=desk-250*qk-my0;if(sy<desk-190&&room>96){const o: Parts[]=[];const fw=Math.min(118,cw*.58),fh=Math.min(78,room-14),fx=x0+cw*.36,fy=my0;
@@ -221,33 +244,36 @@ export function reviewPage(a: ReviewApi){
  s.push(sh('g',{'data-cabin-chart':true},o));}
  // R25: what room is left above the quill takes a barometer dial and a spyglass resting on two hooks.
  {const qk=Math.min(1.15,cw/190),from=(sy<desk-190?sy+44:sy+30)+(sy<desk-190&&desk-250*qk-(sy+44)>96?Math.min(78,desk-250*qk-(sy+44)-14)+22:0);const o: Parts[]=[];
- const room=desk-34-from;if(room>56){const br=Math.min(26,cw*.15,room/2-12),bx=x0+cw*.3,by=from+Math.min(br+12,room*.4);o.push(sh('circle',{cx:bx,cy:by,r:br+5,fill:P}),circle(bx,by,br+5,1.3),circle(bx,by,br,.7,a.SECONDARY));for(let i=0;i<=12;i++){const t=Math.PI*(.8+i*1.4/12);o.push(inkV([[bx+Math.cos(t)*br*.8,by+Math.sin(t)*br*.8],[bx+Math.cos(t)*br*.95,by+Math.sin(t)*br*.95]],i%3?.45:.8));}
- o.push(inkV([[bx,by],[bx+br*.55,by-br*.45]],1.1),inkV([[bx,by],[bx-br*.25,by+br*.2]],.8,'#C8206A'),circle(bx,by,2,1),inkV([[bx-br-5,by-br-10],[bx,by-br-5]],.6,a.SECONDARY),circle(bx,by-br-12,1.8,.9),sh('text',{x:bx,y:by+br*.55,'text-anchor':'middle','font-size':'6',fill:a.SECONDARY,style:'font-family:var(--mono)'},'BARO'));
- if(by+br+44<desk-70){const gy=by+br+44,g0=x0+cw*.08,g1=x0+cw*.66;for(const hx of [g0+14,g1-18])o.push(inkV([[hx,gy-14],[hx,gy-4],[hx+5,gy-1]],1));o.push(F([[g0,gy-5],[g1-30,gy-7],[g1-30,gy+3],[g0,gy+4]]),inkV([[g0,gy-5],[g1-30,gy-7]],1),inkV([[g0,gy+4],[g1-30,gy+3]],1),F([[g1-30,gy-8],[g1-6,gy-10],[g1-6,gy+5],[g1-30,gy+4]]),inkV([[g1-30,gy-8],[g1-6,gy-10],[g1-6,gy+5],[g1-30,gy+4],[g1-30,gy-8]],1.1));for(const k of [.3,.55])o.push(inkV([[g0+(g1-30-g0)*k,gy-6],[g0+(g1-30-g0)*k,gy+3.6]],.7));o.push(a.curveV(Array.from({length:9},(_,i): Point=>{const t=i/8*Math.PI*2;return[g0+Math.cos(t)*2.4,gy-.5+Math.sin(t)*4.5];}),.9));
- const lr=Math.min(24,cw*.14),ly2=gy+30+lr;if(ly2+lr<desk-40){const lx2=x0+cw*.3;o.push(sh('circle',{cx:lx2,cy:ly2,r:lr,fill:P}),circle(lx2,ly2,lr,1.3),circle(lx2,ly2,lr*.52,1.1));for(let q=0;q<4;q++){const t0=q*Math.PI/2+Math.PI/4-.28,t1=t0+.56;for(let k=0;k<5;k++){const t=t0+(t1-t0)*k/4;o.push(inkV([[lx2+Math.cos(t)*lr*.55,ly2+Math.sin(t)*lr*.55],[lx2+Math.cos(t)*lr*.97,ly2+Math.sin(t)*lr*.97]],.5,a.SECONDARY));}}o.push(inkV([[lx2,ly2-lr-10],[lx2,ly2-lr]],.8),circle(lx2,ly2-lr-12,1.8,.9),a.curveV([[lx2-lr*.9,ly2-lr*.3],[lx2-lr*1.2,ly2+lr*.4],[lx2-lr*.8,ly2+lr*1.1]],.7,a.SECONDARY));}}}
+ const room=desk-34-from;if(room>56){const br=Math.min(26,cw*.15,room/2-12),bx=x0+cw*.3,by=from+Math.min(br+12,room*.4),br0=26,bs=br>0?br/br0:0;
+ const baro: Parts[]=[sh('circle',{cx:'0',cy:'0',r:br0+5,fill:P}),circle(0,0,br0+5,1.3),circle(0,0,br0,.7,a.SECONDARY)];
+ for(let i=0;i<=12;i++){const t=Math.PI*(.8+i*1.4/12);baro.push(inkV([[Math.cos(t)*br0*.8,Math.sin(t)*br0*.8],[Math.cos(t)*br0*.95,Math.sin(t)*br0*.95]],i%3?.45:.8));}
+ baro.push(inkV([[0,0],[br0*.55,-br0*.45]],1.1),inkV([[0,0],[-br0*.25,br0*.2]],.8,'#C8206A'),circle(0,0,2,1),inkV([[-br0-5,-br0-10],[0,-br0-5]],.6,a.SECONDARY),circle(0,-br0-12,1.8,.9),sh('text',{x:'0',y:(br0*.55).toFixed(1),'text-anchor':'middle','font-size':'6',fill:a.SECONDARY,style:'font-family:var(--mono)'},'BARO'));
+ o.push(sh('g',{transform:`translate(${bx.toFixed(1)} ${by.toFixed(1)}) scale(${bs.toFixed(4)})`},baro));
+ if(by+br+44<desk-70){const gy=by+br+44,g0=x0+cw*.08,g1=x0+cw*.66;for(const hx of [g0+14,g1-18])o.push(sh('g',{transform:`translate(${hx.toFixed(1)} ${gy.toFixed(1)})`},inkV([[0,-14],[0,-4],[5,-1]],1)));o.push(F([[g0,gy-5],[g1-30,gy-7],[g1-30,gy+3],[g0,gy+4]]),inkV([[g0,gy-5],[g1-30,gy-7]],1),inkV([[g0,gy+4],[g1-30,gy+3]],1),F([[g1-30,gy-8],[g1-6,gy-10],[g1-6,gy+5],[g1-30,gy+4]]),inkV([[g1-30,gy-8],[g1-6,gy-10],[g1-6,gy+5],[g1-30,gy+4],[g1-30,gy-8]],1.1));for(const k of [.3,.55])o.push(inkV([[g0+(g1-30-g0)*k,gy-6],[g0+(g1-30-g0)*k,gy+3.6]],.7));o.push(sh('g',{transform:`translate(${g0.toFixed(1)} ${(gy-.5).toFixed(1)})`},a.curveV(Array.from({length:9},(_,i): Point=>{const t=i/8*Math.PI*2;return[Math.cos(t)*2.4,Math.sin(t)*4.5];}),.9)));
+ const lr=Math.min(24,cw*.14),ly2=gy+30+lr;if(ly2+lr<desk-40){const lx2=x0+cw*.3,lr0=24,ls=lr>0?lr/lr0:0,buoy: Parts[]=[sh('circle',{cx:'0',cy:'0',r:lr0,fill:P}),circle(0,0,lr0,1.3),circle(0,0,lr0*.52,1.1)];for(let q=0;q<4;q++){const t0=q*Math.PI/2+Math.PI/4-.28,t1=t0+.56;for(let k=0;k<5;k++){const t=t0+(t1-t0)*k/4;buoy.push(inkV([[Math.cos(t)*lr0*.55,Math.sin(t)*lr0*.55],[Math.cos(t)*lr0*.97,Math.sin(t)*lr0*.97]],.5,a.SECONDARY));}}buoy.push(inkV([[0,-lr0-10],[0,-lr0]],.8),circle(0,-lr0-12,1.8,.9),a.curveV([[-lr0*.9,-lr0*.3],[-lr0*1.2,lr0*.4],[-lr0*.8,lr0*1.1]],.7,a.SECONDARY));o.push(sh('g',{transform:`translate(${lx2.toFixed(1)} ${ly2.toFixed(1)}) scale(${ls.toFixed(4)})`},buoy));}}}
  s.push(sh('g',{'data-cabin-fill':true},o));}
- s.push(deskThingsV(x0,cw,desk));return s;}
+ return [sh('g',{'data-review-book':true,'data-bw':String(w),'data-bh':String(h)},bookS),sh('g',{'data-review-right':true},s),deskThingsV(x0,cw,desk)];}
  // Desk: a brass compass in its box and a tied chart roll at the left, the inkwell and quill at the right.
  function deskThingsV(x0: number,cw: number,desk: number){const P=a.PAPER,F=(p: Point[],c=P)=>sh('path',{d:`M${p.map(q=>q.map(v=>+v.toFixed(1)).join(',')).join('L')}Z`,fill:c}),s: Parts[]=[];
- const mx=x0+24,my=desk-6;s.push(F([[mx-20,my-4],[mx+20,my-4],[mx+20,my+5],[mx-20,my+5]]),inkV([[mx-20,my-4],[mx+20,my-4],[mx+20,my+5],[mx-20,my+5],[mx-20,my-4]],1),F([[mx-20,my-4],[mx-15,my-11],[mx+25,my-11],[mx+20,my-4]]),inkV([[mx-20,my-4],[mx-15,my-11],[mx+25,my-11],[mx+20,my-4]],.9),inkV([[mx+20,my+5],[mx+25,my-2],[mx+25,my-11]],.9));
- s.push(a.curveV(Array.from({length:25},(_,i): Point=>{const t=i/24*Math.PI*2;return[mx+2.5+Math.cos(t)*13,my-7.5+Math.sin(t)*3];}),.8),inkV([[mx-6,my-6.5],[mx+11,my-8.5]],1,'#C8206A'),inkV([[mx-6,my-6.5],[mx+2.5,my-7.5]],1.2));
-if(cw>=190){const rx=mx+40,ry=desk-7;s.push(F([[rx,ry-6],[rx+46,ry-8],[rx+47,ry+5],[rx+1,ry+6]]),inkV([[rx,ry-6],[rx+46,ry-8]],1),inkV([[rx+1,ry+6],[rx+47,ry+5]],1),a.curveV(Array.from({length:13},(_,i): Point=>{const t=i/12*Math.PI*2;return[rx+46.5+Math.cos(t)*3,ry-1.5+Math.sin(t)*6.5];}),.9),a.curveV([[rx,ry-6],[rx-2.5,ry],[rx+1,ry+6]],.9),inkV([[rx+24,ry-7],[rx+24.5,ry+5.5]],1.1),a.curveV([[rx+24,ry+5],[rx+20,ry+12],[rx+16,ry+13]],.7),a.curveV([[rx+25,ry+5],[rx+30,ry+11],[rx+34,ry+12]],.7),a.curveV([[rx+8,ry-3],[rx+40,ry-4]],.4,a.SECONDARY));}
+ const mx=x0+24,my=desk-6;
+ s.push(sh('g',{transform:`translate(${mx.toFixed(1)} ${my.toFixed(1)})`},F([[-20,-4],[20,-4],[20,5],[-20,5]]),inkV([[-20,-4],[20,-4],[20,5],[-20,5],[-20,-4]],1),F([[-20,-4],[-15,-11],[25,-11],[20,-4]]),inkV([[-20,-4],[-15,-11],[25,-11],[20,-4]],.9),inkV([[20,5],[25,-2],[25,-11]],.9),
+  a.curveV(Array.from({length:25},(_,i): Point=>{const t=i/24*Math.PI*2;return[2.5+Math.cos(t)*13,-7.5+Math.sin(t)*3];}),.8),inkV([[-6,-6.5],[11,-8.5]],1,'#C8206A'),inkV([[-6,-6.5],[2.5,-7.5]],1.2)));
+ if(cw>=190){const rx=mx+40,ry=desk-7;s.push(sh('g',{transform:`translate(${rx.toFixed(1)} ${ry.toFixed(1)})`},F([[0,-6],[46,-8],[47,5],[1,6]]),inkV([[0,-6],[46,-8]],1),inkV([[1,6],[47,5]],1),a.curveV(Array.from({length:13},(_,i): Point=>{const t=i/12*Math.PI*2;return[46.5+Math.cos(t)*3,-1.5+Math.sin(t)*6.5];}),.9),a.curveV([[0,-6],[-2.5,0],[1,6]],.9),inkV([[24,-7],[24.5,5.5]],1.1),a.curveV([[24,5],[20,12],[16,13]],.7),a.curveV([[25,5],[30,11],[34,12]],.7),a.curveV([[8,-3],[40,-4]],.4,a.SECONDARY)));}
  s.push(quillV(x0+cw*.74,desk,Math.min(1.15,cw/190)));return sh('g',{'data-cabin-desk':true},s);}
  // Inkwell and quill, drawn here in ink: a squat bottle with hatched shade, a long feather with a fuller left vane,
  // barbs combed towards the tip and two split gaps, the shaft entering the neck.
  function quillV(x: number,y: number,k: number){const P=a.PAPER,F=(p: Point[],c=P)=>sh('path',{d:`M${p.map(q=>q.map(v=>+v.toFixed(1)).join(',')).join('L')}Z`,fill:c}),s: Parts[]=[];
- const Wd=24*k,H=30*k,N=9*k,body: Point[]=[[x-Wd,y],[x-Wd-2*k,y-H*.55],[x-Wd+3*k,y-H],[x-N,y-H-4*k],[x-N,y-H-10*k],[x+N,y-H-10*k],[x+N,y-H-4*k],[x+Wd-3*k,y-H],[x+Wd+2*k,y-H*.55],[x+Wd,y]];
- const Bz=(t: number): Point=>{const u=1-t,c0=[x+2*k,y-H-6*k],c1=[x+10*k,y-150*k],c2=[x+46*k,y-218*k];return[u*u*c0[0]+2*u*t*c1[0]+t*t*c2[0],u*u*c0[1]+2*u*t*c1[1]+t*t*c2[1]];};
- // 疑似问题批 F5：视图不可见时船舱宽 cw = 0，缩放 k = 0，羽杆缩成一点，相邻两点重合 l = 0，原来 0/0 得 NaN（羽片三条路径 “MNaN,NaN…”、羽枝 “M0.0,-38.0QNaN…”）；重合时法线取 0
+ const Wd=24,H=30,N=9,body: Point[]=[[-Wd,0],[-Wd-2,-H*.55],[-Wd+3,-H],[-N,-H-4],[-N,-H-10],[N,-H-10],[N,-H-4],[Wd-3,-H],[Wd+2,-H*.55],[Wd,0]];
+ const Bz=(t: number): Point=>{const u=1-t,c0=[2,-H-6],c1=[10,-150],c2=[46,-218];return[u*u*c0[0]+2*u*t*c1[0]+t*t*c2[0],u*u*c0[1]+2*u*t*c1[1]+t*t*c2[1]];};
  const pts=Array.from({length:41},(_,i)=>Bz(i/40)),nrm=(i: number)=>{const p=pts[Math.max(0,i-1)],q=pts[Math.min(40,i+1)],l=Math.hypot(q[0]-p[0],q[1]-p[1]);return l?[(q[1]-p[1])/l,-(q[0]-p[0])/l]:[0,0];};
- const vane=(side: number,wd: number)=>pts.map((p,i): Point=>{const t=i/40,f=t<.3?0:Math.pow(Math.sin(Math.PI*Math.min(1,(t-.3)/.7)),.75)*(t>.93?.6:1),gap=(side<0&&Math.abs(t-.62)<.02)||(side>0&&Math.abs(t-.48)<.02)?.55:1,[nx,ny]=nrm(i);return[p[0]+nx*wd*k*f*gap*side,p[1]+ny*wd*k*f*gap*side];});
+ const vane=(side: number,wd: number)=>pts.map((p,i): Point=>{const t=i/40,f=t<.3?0:Math.pow(Math.sin(Math.PI*Math.min(1,(t-.3)/.7)),.75)*(t>.93?.6:1),gap=(side<0&&Math.abs(t-.62)<.02)||(side>0&&Math.abs(t-.48)<.02)?.55:1,[nx,ny]=nrm(i);return[p[0]+nx*wd*f*gap*side,p[1]+ny*wd*f*gap*side];});
  const L1=vane(-1,17),R1=vane(1,10);s.push(F([...L1.slice(12),...R1.slice(12).reverse()]),a.curveV(L1.slice(11),1),a.curveV(R1.slice(11),.9));
- let barbs='';for(let i=13;i<39;i++){for(const[side,V]of [[-1,L1],[1,R1]] as [number,Point[]][]){const j=Math.min(40,i+2),p=pts[i],q=V[j];barbs+=`M${p[0].toFixed(1)},${p[1].toFixed(1)}Q${((p[0]+q[0])/2+(side<0?-1:1)*1.2*k).toFixed(1)},${((p[1]+q[1])/2+1.5*k).toFixed(1)} ${q[0].toFixed(1)},${q[1].toFixed(1)}`;}}
- s.push(sh('path',{d:barbs,fill:'none',stroke:a.SECONDARY,'stroke-width':(.45*k+.15).toFixed(2),'stroke-linecap':'round',opacity:'.8'}));
- for(let i=6;i<13;i++){const p=pts[i],[nx,ny]=nrm(i);s.push(inkV([[p[0],p[1]],[p[0]-nx*(4+(i%3))*k,p[1]-ny*(4+(i%3))*k+3*k]],.45,a.SECONDARY));}
+ let barbs='';for(let i=13;i<39;i++){for(const[side,V]of [[-1,L1],[1,R1]] as [number,Point[]][]){const j=Math.min(40,i+2),p=pts[i],q=V[j];barbs+=`M${p[0].toFixed(1)},${p[1].toFixed(1)}Q${((p[0]+q[0])/2+(side<0?-1:1)*1.2).toFixed(1)},${((p[1]+q[1])/2+1.5).toFixed(1)} ${q[0].toFixed(1)},${q[1].toFixed(1)}`;}}
+ s.push(sh('path',{d:barbs,fill:'none',stroke:a.SECONDARY,'stroke-width':'.6','stroke-linecap':'round',opacity:'.8'}));
+ for(let i=6;i<13;i++){const p=pts[i],[nx,ny]=nrm(i);s.push(inkV([[p[0],p[1]],[p[0]-nx*(4+(i%3)),p[1]-ny*(4+(i%3))+3]],.45,a.SECONDARY));}
  s.push(a.curveV(pts,1.3),a.curveV(pts.slice(0,30).map(([px,py]): Point=>[px+.9,py]),.5,a.SECONDARY));
- s.push(F(body),a.curveV([...body,body[0]],1.3),a.curveV(Array.from({length:17},(_,i): Point=>{const t=i/16*Math.PI*2;return[x+Math.cos(t)*N,y-H-10*k+Math.sin(t)*2.6*k];}),1),sh('ellipse',{cx:x.toFixed(1),cy:(y-H-10*k).toFixed(1),rx:(N-2*k).toFixed(1),ry:(1.6*k).toFixed(1),fill:a.INK}));
- for(let i=0;i<7;i++){const hx=x+Wd*.25+i*Wd*.11;s.push(inkV([[hx,y-2*k],[hx+5*k,y-H*.78]],.5,a.SECONDARY));}s.push(a.curveV([[x-Wd+3*k,y-H*.62],[x,y-H*.68],[x+Wd-3*k,y-H*.62]],.5,a.SECONDARY),a.curveV([[x-Wd-8*k,y+1],[x,y+2.5],[x+Wd+14*k,y+1]],.6,a.TICK));
- return sh('g',{'data-cabin-quill':true},s);}
- return{render,action,scenery,pointerdown,pointerover:(e: Event)=>hover(e,true),pointerout:(e: Event)=>hover(e,false),focusin:(e: Event)=>hover(e,true),focusout:(e: Event)=>hover(e,false),submit(f: HTMLFormElement){if(f.dataset.p2Form!=='wheel')return false;const v=Number((f.elements.namedItem('score') as HTMLInputElement).value);if(v>=1&&v<=10)changeScore(ui.wheelMenu!,v);return true;},key(e: KeyboardEvent){if(ui.page!=='review')return false;const node=tgt(e).closest<SVGGElement>('[data-wheel]');if(node){const r=d.review.wheel.find(r=>r.id===node.dataset.wheel)!;if(['ArrowUp','ArrowRight','ArrowDown','ArrowLeft','Home','End','Delete','Backspace'].includes(e.key)){e.preventDefault();const v=e.key==='Home'?1:e.key==='End'?10:['Delete','Backspace'].includes(e.key)?null:Math.max(1,Math.min(10,(r.value||1)+(['ArrowUp','ArrowRight'].includes(e.key)?1:-1)));changeScore(r.id,v);return true;}if(e.key==='Enter'||e.key==='ContextMenu'||e.key==='F10'&&e.shiftKey){e.preventDefault();wheelMenu(r.id);return true;}}if(ui.reviewPeriod==='day'&&['ArrowLeft','ArrowRight'].includes(e.key)&&!e.altKey){e.preventDefault();action(e.key==='ArrowLeft'?'review-prev':'review-next','');return true;}return false;},context(e: Event){const node=tgt(e).closest<SVGGElement>('[data-wheel]');if(node){wheelMenu(node.dataset.wheel!);return true;}return false;}};
+ s.push(F(body),a.curveV([...body,body[0]],1.3),a.curveV(Array.from({length:17},(_,i): Point=>{const t=i/16*Math.PI*2;return[Math.cos(t)*N,-H-10+Math.sin(t)*2.6];}),1),sh('ellipse',{cx:'0',cy:String(-H-10),rx:String(N-2),ry:'1.6',fill:a.INK}));
+ for(let i=0;i<7;i++){const hx=Wd*.25+i*Wd*.11;s.push(inkV([[hx,-2],[hx+5,-H*.78]],.5,a.SECONDARY));}s.push(a.curveV([[-Wd+3,-H*.62],[0,-H*.68],[Wd-3,-H*.62]],.5,a.SECONDARY),a.curveV([[-Wd-8,1],[0,2.5],[Wd+14,1]],.6,a.TICK));
+ return sh('g',{'data-cabin-quill':true,transform:`translate(${x.toFixed(1)} ${y.toFixed(1)}) scale(${k.toFixed(4)})`},s);}
+ return{render,resize(){/* 复盘页 HTML 全靠 CSS 流式排版，改尺寸无需重建 DOM */},syncScenery,action,scenery,pointerdown,pointerover:(e: Event)=>hover(e,true),pointerout:(e: Event)=>hover(e,false),focusin:(e: Event)=>hover(e,true),focusout:(e: Event)=>hover(e,false),submit(f: HTMLFormElement){if(f.dataset.p2Form!=='wheel')return false;const v=Number((f.elements.namedItem('score') as HTMLInputElement).value);if(v>=1&&v<=10)changeScore(ui.wheelMenu!,v);return true;},key(e: KeyboardEvent){if(ui.page!=='review')return false;const node=tgt(e).closest<SVGGElement>('[data-wheel]');if(node){const r=d.review.wheel.find(r=>r.id===node.dataset.wheel)!;if(['ArrowUp','ArrowRight','ArrowDown','ArrowLeft','Home','End','Delete','Backspace'].includes(e.key)){e.preventDefault();const v=e.key==='Home'?1:e.key==='End'?10:['Delete','Backspace'].includes(e.key)?null:Math.max(1,Math.min(10,(r.value||1)+(['ArrowUp','ArrowRight'].includes(e.key)?1:-1)));changeScore(r.id,v);return true;}if(e.key==='Enter'||e.key==='ContextMenu'||e.key==='F10'&&e.shiftKey){e.preventDefault();wheelMenu(r.id);return true;}}if(ui.reviewPeriod==='day'&&['ArrowLeft','ArrowRight'].includes(e.key)&&!e.altKey){e.preventDefault();action(e.key==='ArrowLeft'?'review-prev':'review-next','');return true;}return false;},context(e: Event){const node=tgt(e).closest<SVGGElement>('[data-wheel]');if(node){wheelMenu(node.dataset.wheel!);return true;}return false;}};
 }

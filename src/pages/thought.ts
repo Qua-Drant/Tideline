@@ -11,7 +11,7 @@ import {inkEl, circleEl, iconEl, starEl, randomFor, inkV, circleV, INK, TICK} fr
 import type {Point} from '../draw/ink.ts';
 import {h, svg, setNodes, insertNodes} from '../draw/dom.ts';
 import type {Child} from '../draw/dom.ts';
-import {sh, parts, partNodes} from '../draw/scene.ts';
+import {sh, parts, partNodes, buildParts} from '../draw/scene.ts';
 import type {Part, Parts} from '../draw/scene.ts';
 import {assetShapes} from '../draw/proto/asset-shapes.js';
 import {assetBoxes} from '../draw/proto/assets.js';
@@ -293,24 +293,93 @@ export function createThought({core, r12Art, r14Marine, view}: {core: ThoughtCor
     warmTimer = window.setTimeout(() => (window.requestIdleCallback || ((f: () => void) => window.setTimeout(f, 50)))(() => { if (HOST.root !== view.root || !view.root.isConnected || ui.page !== 'thought' || HOST.transitionApi?.state().running) return; warm = k; const keep = ui.lamp, toggle = $('#lighthouse-toggle'), style = toggle.getAttribute('style');
       ui.lamp = !keep; try { scenery(box, true); } finally { ui.lamp = keep; sky(); toggle.setAttribute('style', style!); } }), soon ? 0 : 2000); }
   // 风景（原型 drawScenery 的 thought 分支）：描述（draw/scene.ts），由视图比较过再建节点
+  let sceneBase: {w: number; sunX: number; cx: number; lamp: boolean; night: boolean} | null = null;
+  function weekArcV(w: number, night: boolean){
+    return inkV(Array.from({length: 13}, (_, i): Point => [90 + i * (w - 370) / 12, 164 - Math.sin(i / 12 * Math.PI) * 49]), 1, night ? '#C0C8CB' : TICK, {'data-thought-arc': true});
+  }
+  function starLinksV(w: number){
+    const groups: Record<string, {n: number; point: Point}[]> = {}; d.ideas.forEach((idea, n) => (groups[String(idea.tag)] ??= []).push({n, point: starPosition(n, w)})); const links: Part[][] = [];
+    const dist = (a: Point, b: Point) => Math.hypot(...a.map((v, n) => v - b[n]));
+    Object.values(groups).forEach(group => group.slice(0, 8).forEach((entry, i) => { if (!i) return; const near = group.slice(0, i).sort((a, b) => dist(a.point, entry.point) - dist(b.point, entry.point))[0]; if (near && dist(near.point, entry.point) < w * .19) links.push(skyLinkV(near.point, entry.point)); }));
+    return sh('g', {'data-star-links': true}, links);
+  }
   function scenery(box: DOMRect, warming = false){
     if (!warming) prewarm(box);
     const w = box.width, phase = sky(), night = phase === 'night', s: Parts[] = [r12Art.thoughtCoastV(w)];
     const ratio = ((minutes() - 360 + 1440) % 1440) / 1080, sunX = w * (.2 + .42 * Math.max(0, Math.min(1, ratio))), sunY = 62 - 34 * Math.sin(Math.max(0, Math.min(1, ratio)) * Math.PI), starColor = r12Art.skyInk(sunX, sunY, w);
     s.push(sh('g', {'data-morph': 'sun'}, circleV(sunX, sunY, 13, 1.4, starColor), night ? inkV([[sunX - 4, sunY - 11], [sunX + 3, sunY - 4], [sunX + 4, sunY + 4], [sunX - 1, sunY + 11]], 1.3, starColor) : null));
     const lx = w - 174, ly = 25, sc = .18, cx = lx + (879 - 780) * sc, cy = ly + (389 - 267) * sc;
-    // 灯塔按天空逐像素着色（几十毫秒）：天空只随时刻、灯的开关变，所以按“宽度 + 时刻 + 灯”记下结果（灯塔素材是 asset-shapes.js 里的描述）
+    // 灯塔按天空逐像素着色：遮罩图已按时刻与灯态缓存，跨宽度零重算
     const lkey = [w, d.clock.time, ui.lamp].join('|'); if (!lighthouses.has(lkey)) { if (lighthouses.size > 4) lighthouses.delete(lighthouses.keys().next().value!); lighthouses.set(lkey, r12Art.lighthouseV(assetShapes['lighthouse-off'] as readonly Part[], `translate(${lx - 780 * sc} ${ly - 267 * sc}) scale(${sc})`, w)); }
     s.push(lighthouses.get(lkey));
-    if (ui.lamp) { const f = cache.skyFrame; s.push(sh('defs', null, sh('clipPath', {id: 'r14-beam-clip'}, sh('rect', {x: f.left, y: f.top, width: f.width, height: f.height}))), sh('g', {'clip-path': 'url(#r14-beam-clip)'}, r14Marine.beamV(cx, cy, w, night))); }
+    if (ui.lamp) { const f = cache.skyFrame; s.push(sh('defs', null, sh('clipPath', {id: 'r14-beam-clip'}, sh('rect', {x: f.left, y: f.top, width: f.width, height: f.height}))), sh('g', {'clip-path': 'url(#r14-beam-clip)'}, sh('g', {'data-thought-beam': true}, r14Marine.beamV(cx, cy, w, night)))); }
     s.push(sh('g', {'data-morph': 'lamp-glow'}, lampGlowV(cx, cy, ui.lamp, night)));
     Object.assign($('#lighthouse-toggle').style, {left: (cx - 24) + 'px', top: (cy - 24) + 'px', right: 'auto', width: '48px', height: '48px'});
-    if (ui.lamp) s.push(inkV(Array.from({length: 13}, (_, i): Point => [90 + i * (w - 370) / 12, 164 - Math.sin(i / 12 * Math.PI) * 49]), 1, night ? '#C0C8CB' : TICK));
-    else { const groups: Record<string, {n: number; point: Point}[]> = {}; d.ideas.forEach((idea, n) => (groups[String(idea.tag)] ??= []).push({n, point: starPosition(n, w)})); const links: Part[][] = [];
-      const dist = (a: Point, b: Point) => Math.hypot(...a.map((v, n) => v - b[n]));
-      Object.values(groups).forEach(group => group.slice(0, 8).forEach((entry, i) => { if (!i) return; const near = group.slice(0, i).sort((a, b) => dist(a.point, entry.point) - dist(b.point, entry.point))[0]; if (near && dist(near.point, entry.point) < w * .19) links.push(skyLinkV(near.point, entry.point)); }));
-      s.push(sh('g', {'data-star-links': true}, links)); }
+    if (ui.lamp) s.push(weekArcV(w, night));
+    else s.push(starLinksV(w));
+    if (!warming) sceneBase = {w, sunX, cx, lamp: ui.lamp, night};
     return parts(s);
+  }
+  /** 改尺寸时原地更新周号节点、星空按钮与灯塔按钮坐标（不重建周规划板、热力图和想法流） */
+  function resize(){
+    const w = $('#sheet')?.clientWidth || 0; if (!w) return;
+    sky();
+    const weeks = [...HOST.querySelectorAll('#weeks .week-node')] as HTMLElement[];
+    weeks.forEach((btn, i) => {
+      const x = 90 + i * (w - 370) / 12, y = 145 - Math.sin(i / 12 * Math.PI) * 49;
+      btn.style.left = x + 'px';
+      btn.style.setProperty('--sky-node-ink', r12Art.skyInk(x, y, w));
+    });
+    const stars = [...HOST.querySelectorAll('#stars .star-button')] as HTMLElement[];
+    stars.forEach((btn, n) => {
+      const [x] = starPosition(n, w);
+      btn.style.left = x + 'px';
+    });
+    const lx = w - 174, ly = 25, sc = .18, cx = lx + (879 - 780) * sc, cy = ly + (389 - 267) * sc;
+    const toggle = HOST.querySelector('#lighthouse-toggle') as HTMLElement | null;
+    if (toggle) { toggle.style.left = (cx - 24) + 'px'; toggle.style.top = (cy - 24) + 'px'; }
+    fitTagSidebar();
+  }
+  /** 改尺寸时原地更新思索页风景：灯塔、灯光、太阳只改矩阵，不重算遮罩与 190 笔光晕 */
+  function syncScenery(svgEl: SVGSVGElement, box: DOMRect, exact: boolean): boolean{
+    if (!sceneBase || sceneBase.lamp !== ui.lamp) return false;
+    const w = box.width; if (!(w > 0)) return false;
+    const f = cache.skyFrame, phase = sky(), night = phase === 'night';
+    const mask = svgEl.querySelector<SVGMaskElement>('#r12-tower-mask'), maskImg = mask?.querySelector<SVGImageElement>('image');
+    const tower = svgEl.querySelector<SVGGElement>('[data-adaptive-lighthouse]'), lightG = svgEl.querySelector<SVGGElement>('[data-contrast-light] > g');
+    const glow = svgEl.querySelector<SVGGElement>('[data-morph="lamp-glow"]'), sun = svgEl.querySelector<SVGGElement>('[data-morph="sun"]');
+    const coast = svgEl.querySelector<SVGGElement>('[data-r12-coast]');
+    if (!tower || !lightG || !glow || !sun || !coast) return false;
+    const lx = w - 174, ly = 25, sc = .18, cx = lx + (879 - 780) * sc, cy = ly + (389 - 267) * sc;
+    const tf = `translate(${lx - 780 * sc} ${ly - 267 * sc}) scale(${sc})`;
+    tower.setAttribute('transform', tf); lightG.setAttribute('transform', tf);
+    if (mask && maskImg && f) {
+      for (const el of [mask, maskImg]) { el.setAttribute('x', String(f.left)); el.setAttribute('y', String(f.top)); el.setAttribute('width', String(f.width)); el.setAttribute('height', String(f.height)); }
+    }
+    const ratio = ((minutes() - 360 + 1440) % 1440) / 1080, sunX = w * (.2 + .42 * Math.max(0, Math.min(1, ratio)));
+    sun.setAttribute('transform', `translate(${(sunX - sceneBase.sunX).toFixed(2)} 0)`);
+    glow.setAttribute('transform', `translate(${(cx - sceneBase.cx).toFixed(2)} 0)`);
+    const beamClip = svgEl.querySelector<SVGRectElement>('#r14-beam-clip rect'), beamG = svgEl.querySelector<SVGGElement>('[data-thought-beam]');
+    if (beamClip && f) { beamClip.setAttribute('x', String(f.left)); beamClip.setAttribute('y', String(f.top)); beamClip.setAttribute('width', String(f.width)); beamClip.setAttribute('height', String(f.height)); }
+    const arc = svgEl.querySelector<SVGElement>('[data-thought-arc]'), starLinks = svgEl.querySelector<SVGGElement>('[data-star-links]');
+    if (exact) {
+      const doc = svgEl.ownerDocument;
+      coast.replaceWith(buildParts([r12Art.thoughtCoastV(w)], doc));
+      if (beamG) beamG.replaceWith(buildParts([sh('g', {'data-thought-beam': true}, r14Marine.beamV(cx, cy, w, night))], doc));
+      if (ui.lamp && arc) { const nextArc = weekArcV(w, night); if (nextArc) arc.replaceWith(buildParts([nextArc], doc)); }
+      else if (!ui.lamp && starLinks) starLinks.replaceWith(buildParts([starLinksV(w)], doc));
+      sceneBase = {...sceneBase, w};
+    } else {
+      const sx = sceneBase.w > 0 ? w / sceneBase.w : 1;
+      coast.setAttribute('transform', `scale(${sx.toFixed(4)} 1)`);
+      if (beamG) beamG.setAttribute('transform', `translate(${(cx - sceneBase.cx).toFixed(2)} 0)`);
+      if (ui.lamp && arc) {
+        // 周号弧从 x=90 到 x=w-280，按同样线性映射实时伸缩，与 13 个 .week-node 严丝合缝
+        const s0 = sceneBase.w - 370, s1 = w - 370;
+        if (s0 > 10 && s1 > 10) arc.setAttribute('transform', `translate(90 0) scale(${(s1 / s0).toFixed(4)} 1) translate(-90 0)`);
+      } else if (!ui.lamp && starLinks) starLinks.setAttribute('transform', `scale(${sx.toFixed(4)} 1)`);
+    }
+    return true;
   }
 
   // 事件（原型 paper.js 里这一页的几处 addEventListener 与 handleAction 的思索分支）
@@ -445,5 +514,5 @@ export function createThought({core, r12Art, r14Marine, view}: {core: ThoughtCor
   });
   HOST.addEventListener('dragend', () => { ui.drag = null; indicateDrop(null); });
 
-  return {render: renderThought, scenery, fit: fitTagSidebar};
+  return {render: renderThought, resize, syncScenery, scenery, fit: fitTagSidebar};
 }

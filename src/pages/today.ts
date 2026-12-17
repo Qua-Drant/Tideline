@@ -329,10 +329,15 @@ export function createToday({root, art, ui, effortProjects}: {root: HTMLElement;
       by.set(k, c ? {left: Math.min(c.left, r.left), right: Math.max(c.right, r.right), bottom: Math.max(c.bottom, r.bottom)} : {left: r.left, right: r.right, bottom: r.bottom}); }
     return [...by.values()].sort((a, b) => a.left - b.left);
   }
+  let sceneBase: {w: number; h: number; x: number; y: number; scroll: boolean; allDone: boolean; dividers: number[]} | null = null;
   function scenery(v: DayView, box: SheetBox): Part[]{
     const tb = $('#timeline')!.getBoundingClientRect(), w = box.width, y = Math.round(tb.top - box.top + 60), x = ratio(v.time) * w;
     const above = $('.above')!.getBoundingClientRect(), focus = $('#focus')!.getBoundingClientRect(), other = $('#other-tasks')!.getBoundingClientRect(), below = $('.below')!.getBoundingClientRect(), cols = columns();
     const side = other.left > focus.right - 1; // 聚焦与其他任务左右并排（窄视图 < 820 时上下排，不画竖线）
+    const divXs: number[] = [];
+    if (!v.allDone && side) divXs.push((focus.right + other.left) / 2 - box.left);
+    for (let i = 1; i < cols.length; i++) divXs.push((cols[i - 1].right + cols[i].left) / 2 - box.left);
+    sceneBase = {w, h: box.height, x, y, scroll: box.scroll, allDone: v.allDone, dividers: divXs};
     const geo = [w, box.height, y, Math.round(focus.right), Math.round(other.left), Math.round(above.top - box.top), Math.round(above.bottom - box.top), Math.round(below.top - box.top), side, ...cols.map(c => Math.round(c.right) + ':' + Math.round(c.bottom))];
     const key = JSON.stringify([geo, v.time, v.journal.map(n => n.time), v.allDone, v.events.length]);
     const mask = obstacles(box, v.allDone); // 遮罩跟着文字走，便宜，不进缓存
@@ -342,9 +347,10 @@ export function createToday({root, art, ui, effortProjects}: {root: HTMLElement;
       const s: Parts[] = [sh('g', {'data-morph': 'horizon'}, inkV(horizon, 1.5, '#A3B4BA'), inkV(horizon.filter(q => q[0] < x).concat([[x, y + Math.sin(x / w * Math.PI * 2) * .6]]), 1.7))];
       for (const n of [0, 1 / 3, 2 / 3, 1]) s.push(inkV([[n * w, y - 3], [n * w, y + 5]], 1.15, TICK));
       for (const n of v.journal) { const xx = ratio(n.time) * w; s.push(inkV([[xx, y - 6], [xx, y + 4]], 1.25)); }
-      const ship = art.shipV(x, y), shore = sh('g', {mask: 'url(#compass-shore-clear)'}, art.waterV(w, y, x, v.allDone));
+      const ship = art.shipV(x, y), shore = sh('g', {'data-today-shore': true, mask: 'url(#compass-shore-clear)'}, art.waterV(w, y, x, v.allDone));
+      const hWrap = sh('g', {'data-today-horizon': true, 'data-bw': String(w), 'data-bx': x.toFixed(2), 'data-by': String(y), 'data-scroll': box.scroll ? '1' : '0', 'data-done': v.allDone ? '1' : '0', 'data-divs': divXs.map(n => n.toFixed(1)).join(',')}, s);
       // 完成风景里有填色的远岸。先画远岸，再画水线、刻度与小船。
-      const all: Parts[] = v.allDone ? [shore, sh('g', {mask: 'url(#compass-shore-clear)'}, marine.completedV(w, y)), s, ship] : [s, ship, shore];
+      const all: Parts[] = v.allDone ? [shore, sh('g', {mask: 'url(#compass-shore-clear)'}, marine.completedV(w, y)), hWrap, ship] : [hWrap, ship, shore];
       if (v.allDone) all.push(sh('g', {'data-morph': 'water'}, inkV([[w * .82, y + 43], [w * .88, y + 42], [w * .97, y + 43]], 1.1, TICK), inkV([[w * .78, y + 55], [w * .84, y + 56], [w * .91, y + 55]], 1.05, TICK), inkV([[w * .89, y + 67], [w * .93, y + 66], [w * .99, y + 67]], 1, TICK)));
       const d: Parts[] = []; if (!v.allDone && side) { const xx = (focus.right + other.left) / 2 - box.left; d.push(art.LV([[xx, above.top - box.top], [xx, above.bottom - box.top - 4]], .8, TICK)); }
       for (let i = 1; i < cols.length; i++) { const xx = (cols[i - 1].right + cols[i].left) / 2 - box.left; d.push(art.LV([[xx, below.top - box.top + 2], [xx, Math.min(box.height - 30, Math.max(cols[i - 1].bottom, cols[i].bottom) - box.top - 3)]], .75, TICK)); }
@@ -353,5 +359,49 @@ export function createToday({root, art, ui, effortProjects}: {root: HTMLElement;
     }
     return parts(sh('defs', null, sh('mask', {id: 'compass-shore-clear', maskUnits: 'userSpaceOnUse', x: '-1', y: '0', width: w + 2, height: box.height}, sh('rect', {x: '-1', width: w + 2, height: box.height, fill: 'white'}), mask)), body);
   }
-  return {el: sec, render, fit, scenery, get events(){ return events; }, stats: () => ({scenes: sceneCache.size, dials: dialCache.size})};
+  /** 改尺寸过渡期超轻量同步今日页风景：小船、倒影、水线、栏分隔线原地改矩阵，零路径重算、零 DOM 重建 */
+  function syncScenery(svgEl: SVGSVGElement, v: DayView, box: SheetBox, exact: boolean): boolean{
+    if (exact) return false;
+    const boat = svgEl.querySelector<SVGGElement>('[data-r12-boat]'), hWrap = svgEl.querySelector<SVGGElement>('[data-today-horizon]'), shore = svgEl.querySelector<SVGGElement>('[data-today-shore]');
+    if (!boat || !hWrap || !shore) return false;
+    const bw = Number(hWrap.dataset.bw) || sceneBase?.w || 0;
+    const bx = Number(hWrap.dataset.bx ?? sceneBase?.x ?? 0), by = Number(hWrap.dataset.by ?? sceneBase?.y ?? 0);
+    const bScroll = hWrap.dataset.scroll ? hWrap.dataset.scroll === '1' : !!sceneBase?.scroll;
+    const bDone = hWrap.dataset.done ? hWrap.dataset.done === '1' : !!sceneBase?.allDone;
+    const bDivs = hWrap.dataset.divs != null ? (hWrap.dataset.divs ? hWrap.dataset.divs.split(',').map(Number) : []) : (sceneBase?.dividers || []);
+    if (!(bw > 0) || bDone !== v.allDone || bScroll !== box.scroll) return false;
+    const tb = $('#timeline')?.getBoundingClientRect(); if (!tb) return false;
+    const w = box.width, y = Math.round(tb.top - box.top + 60), x = ratio(v.time) * w;
+    const focus = $('#focus')!.getBoundingClientRect(), other = $('#other-tasks')!.getBoundingClientRect(), cols = columns();
+    const side = other.left > focus.right - 1;
+    const divXs: number[] = [];
+    if (!v.allDone && side) divXs.push((focus.right + other.left) / 2 - box.left);
+    for (let i = 1; i < cols.length; i++) divXs.push((cols[i - 1].right + cols[i].left) / 2 - box.left);
+    if (divXs.length !== bDivs.length) return false;
+    const sx = w / bw, dy = y - by;
+    const mask = svgEl.querySelector<SVGMaskElement>('#compass-shore-clear');
+    if (mask) {
+      mask.setAttribute('width', String(w + 2)); mask.setAttribute('height', String(box.height));
+      const bg = mask.firstElementChild; if (bg) { bg.setAttribute('width', String(w + 2)); bg.setAttribute('height', String(box.height)); }
+    }
+    boat.setAttribute('transform', `translate(${(x - 29).toFixed(2)} ${(y - 48).toFixed(2)})`);
+    hWrap.setAttribute('transform', `translate(0 ${y}) scale(${sx.toFixed(4)} 1) translate(0 ${-by})`);
+    const refl = shore.querySelector<SVGGElement>('[data-r12-reflection]');
+    if (refl) refl.setAttribute('transform', `translate(${(x - bx).toFixed(2)} ${dy})`);
+    const coast = shore.querySelector<SVGGElement>('[data-today-left-coast]');
+    if (coast) coast.setAttribute('transform', `translate(0 ${dy})`);
+    const ripples = shore.querySelector<SVGGElement>('[data-r12-ripples]');
+    if (ripples) ripples.setAttribute('transform', `translate(0 ${dy}) scale(${sx.toFixed(4)} 1)`);
+    const birds = shore.querySelector<SVGGElement>('[data-r12-birds]');
+    if (birds) birds.setAttribute('transform', `translate(0 ${dy}) scale(${sx.toFixed(4)} 1)`);
+    const doneEl = svgEl.querySelector<SVGGElement>('[data-r14-completed]');
+    if (doneEl) doneEl.setAttribute('transform', `translate(0 ${dy}) scale(${sx.toFixed(4)} 1)`);
+    const divs = svgEl.querySelector<SVGGElement>('[data-r14-dividers]');
+    if (divs) {
+      const children = [...divs.children];
+      for (let i = 0; i < divXs.length && i < children.length; i++) children[i].setAttribute('transform', `translate(${(divXs[i] - bDivs[i]).toFixed(1)} 0)`);
+    }
+    return true;
+  }
+  return {el: sec, render, fit, scenery, syncScenery, get events(){ return events; }, stats: () => ({scenes: sceneCache.size, dials: dialCache.size})};
 }

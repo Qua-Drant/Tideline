@@ -36,7 +36,6 @@ import {createTooltipPreference} from './ui/tooltip-preference.ts';
 import {createTodayReward} from './ui/today-reward.ts';
 import {createResizeSettle} from './ui/resize-settle.ts';
 import {createResizeLive} from './ui/resize-live.ts';
-import type {LiveBox} from './ui/resize-live.ts';
 import {FOLDERS} from './data/index.ts';
 import type {Index} from './data/index.ts';
 import {changesSince} from './changes.ts';
@@ -159,6 +158,8 @@ export class CompassView extends ItemView {
   declare scenes?: Record<string, SceneCache>;
   /** 每页最近一张风景的节点 */
   declare sceneNodes?: Record<string, SceneNodes> | null;
+  /** 每页最多 4 个尺寸的纯净风景模板（侧栏反复开合回到已见宽度时零路径重算、C++ 克隆 < 1ms；数据/主题/滚动变动即自动换键失效） */
+  declare sceneLru?: Record<string, Map<string, {doc: Document; parts: readonly Part[]; frag: DocumentFragment}>> | null;
   /** 设置 / 首次起航开着（它们画完框后要重新找滚动区） */
   declare moreModal: boolean;
   /** frames() 末尾重放“还有 N 项”的次数（性能批：下方各页紧接着不必再放一遍） */
@@ -273,8 +274,8 @@ export class CompassView extends ItemView {
     this.registerDomEvent(this.root, 'pointerdown', e => this.dialDown(e));
     this.registerDomEvent(this.root, 'keydown', e => { void this.dialKey(e); });
     this.unsub = p.index.subscribe(() => this.schedule());
-    this.resizeLive = createResizeLive(this.root, () => this.liveBox(), () => !this.navigating && !this.root.hasAttribute('data-r35-run') && this.plugin.local?.device?.motion !== 'off' && !this.motionPreference.matches);
-    this.resizeSettle = createResizeSettle(() => this.root.win, {live: () => this.resizeLive.track(), run: () => this.renderNow()});
+    this.resizeLive = createResizeLive((w, h, exact) => this.liveResize(w, h, exact));
+    this.resizeSettle = createResizeSettle(() => this.root.win, {live: (w, h) => this.resizeLive.track(w, h), run: () => this.renderResize()});
     this.resize = new ResizeObserver(list => { const r = list[list.length - 1].contentRect; this.resizeSettle.resized(r.width, r.height); }); this.resize.observe(this.root);
     this.registerInterval(window.setInterval(() => { const t = p.clock().time; if (t !== this.lastTime) this.schedule(); }, 15000));
     this.render();
@@ -302,6 +303,7 @@ export class CompassView extends ItemView {
       HOST.detach();
     }
     this.sceneNodes = null;
+    this.sceneLru = null;
   }
 
   // 配色：跟随 Obsidian（明暗主题）或固定纸 / 夜航
@@ -354,8 +356,146 @@ export class CompassView extends ItemView {
   }
   startVoyage(){ this.settingsPage.close(false); this.go('today'); this.onboarding.open(); }
   schedule(){ if (this.raf) return; const win = this.rafWin = this.root.win; this.raf = win.requestAnimationFrame(() => { this.raf = 0; this.render(); }); }
-  // 马上画，排着的那次作废：改尺寸停下（本来就在动画帧回调里，不必再等一帧）、视图刚露出来或藏起来（ResizeObserver 回调里，赶在这一帧画出来之前）
+  // 马上画，排着的那次作废：视图刚露出来或藏起来（ResizeObserver 回调里，赶在这一帧画出来之前）
   renderNow(){ if (this.raf) { this.rafWin?.cancelAnimationFrame(this.raf); this.raf = 0; } this.render(); }
+  // 改尺寸收口补绘：若过渡期已降级为轻量跟手，停下 1 帧后只补精确矢量与滚动标记，不重建整页 DOM
+  renderResize(){
+    if (this.raf) { this.rafWin?.cancelAnimationFrame(this.raf); this.raf = 0; }
+    if (!this.root?.isConnected) return;
+    const width = this.root.clientWidth, height = this.root.clientHeight;
+    if (!(width > 0 && height > 0) || !this.sig || !this.resizeLive?.active) { this.resizeLive?.reset(); this.render(); return; }
+    const t0 = performance.now();
+    const ok = this.liveResize(width, height, true, true);
+    this.resizeLive.reset();
+    if (!ok) { this.render(); return; }
+    const total = +(performance.now() - t0).toFixed(2);
+    this.perf.renders++; this.perf.last = {dom: 0, layout: 0, scenery: total, total, page: this.page};
+  }
+  syncSvgBox(svg: SceneSvg, w: number, h: number){
+    const mh = Math.max(h, 1);
+    if (svg.dataset.w !== String(w) || svg.dataset.h !== String(mh)) {
+      svg.setAttribute('viewBox', `0 0 ${w} ${mh}`); svg.style.width = w + 'px'; svg.style.height = mh + 'px';
+      svg.dataset.w = w as unknown as string; svg.dataset.h = mh as unknown as string;
+    }
+  }
+  sceneCacheKey(page: string, w: number, h: number): string{
+    const p = this.plugin, {date, time} = p.clock(), rw = Math.round(w), rh = Math.round(h);
+    if (page === 'today') {
+      const sheet = this.root.querySelector('#sheet'), journal = this.root.querySelector('#journal'), trail = this.root.querySelector('#trail');
+      return ['today', p.index.version, date, time, this.ui.detail, !!this.ui.effortOpen, this.root.dataset.theme, this.root.dataset.fontScale, rw, rh, Math.round(sheet?.scrollTop || 0), Math.round(journal?.scrollTop || 0), Math.round(trail?.scrollTop || 0)].join('|');
+    }
+    const base = this.lower?.sceneKey(page);
+    if (!base) return '';
+    const extra = page === 'review' ? [...this.root.querySelectorAll('#review .log-scroll')].map(e => Math.round(e.scrollTop)).join(',') : '';
+    return `${base}|${rw}x${rh}|${extra}`;
+  }
+  mountCachedScene(svg: SceneSvg, page: string, key: string): boolean{
+    if (!key) return false;
+    const hit = this.sceneLru?.[page]?.get(key);
+    if (!hit || hit.doc !== svg.ownerDocument) return false;
+    svg.replaceChildren(hit.frag.cloneNode(true));
+    const entry: SceneNodes = {parts: hit.parts, nodes: [...svg.childNodes]};
+    this.sceneNodes ??= {}; this.sceneNodes[page] = entry;
+    svg.__compassScene = entry;
+    return true;
+  }
+  saveCachedScene(svg: SceneSvg, page: string, key: string, partsList: readonly Part[]){
+    if (!key) return;
+    this.sceneLru ??= {};
+    let map = this.sceneLru[page];
+    if (!map) { map = new Map(); this.sceneLru[page] = map; }
+    const frag = svg.ownerDocument.createDocumentFragment();
+    for (const node of svg.childNodes) frag.append(node.cloneNode(true));
+    map.delete(key);
+    map.set(key, {doc: svg.ownerDocument, parts: partsList, frag});
+    if (map.size > 4) map.delete(map.keys().next().value!);
+  }
+  // 改尺寸帧内原地同步（严格先读后写，杜绝 SVG 写后再量按钮/滚动区引发的强制同步重排）：
+  // 返回 true 表示本帧已 100% 精确落地（无需停下后再重画）；false 表示走了轻量跟手，停下 1 帧后补精确矢量
+  liveResize(width: number, height: number, exact: boolean, updateMore = false): boolean{
+    if (!this.root?.isConnected || !(width > 0 && height > 0)) return true;
+    if (this.navigating || this.root.hasAttribute('data-r35-run')) { this.redrawAtRest = true; return true; }
+    if (!this.sig) return false;
+    const p = this.plugin, {date, time} = p.clock();
+    const nextSig = [p.index.version, date, time, this.page, this.ui.detail, width, height, this.root.dataset.theme].join('|');
+    if (nextSig === this.sig) return true;
+    const svg = this.root.querySelector<SceneSvg>('#scenery');
+    if (!svg) return false;
+    if (this.page === 'today') {
+      if (!this.view) return false;
+      const box = this.sheetBox(), rootBox = this.root.getBoundingClientRect();
+      this.today.fit({...box, bottom: box.scroll ? Infinity : rootBox.bottom});
+      const todo = this.measureFrames(exact);
+      if (updateMore) this.more.update(); else this.more.reposition();
+      if (this.eventMist?.open) this.eventMist.position();
+      const fastOk = !exact && this.today.syncScenery(svg, this.view, box, false);
+      if (fastOk) {
+        this.syncSvgBox(svg, box.width, box.height);
+        delete this.sceneNodes?.today;
+        svg.__compassScene = {parts: [], nodes: [...svg.childNodes]};
+        this.applyFrames(todo);
+        return false;
+      }
+      const ckey = this.sceneCacheKey('today', box.width, box.height);
+      if (this.mountCachedScene(svg, 'today', ckey)) {
+        this.syncSvgBox(svg, box.width, box.height);
+        this.todayReward.show(svg, this.view, p.local?.device?.motion !== 'off' && !this.motionPreference.matches);
+        this.applyFrames(todo);
+        this.sig = nextSig;
+        return true;
+      }
+      const scene = this.today.scenery(this.view, box);
+      this.syncSvgBox(svg, box.width, box.height);
+      this.showScene(svg, scene, false);
+      this.saveCachedScene(svg, 'today', ckey, scene);
+      this.todayReward.show(svg, this.view, p.local?.device?.motion !== 'off' && !this.motionPreference.matches);
+      this.applyFrames(todo);
+      this.sig = nextSig;
+      return true;
+    }
+    if (!this.lower) return false;
+    const sheet = this.root.querySelector('#sheet');
+    if (!sheet) return false;
+    // 1. 先更新当前页 HTML 定位（不重建 DOM），再一次性完成所有布局读取（sheetBox / 手绘框 / “还有 N 项”）
+    this.lower.resize(this.page, width, height, exact);
+    if (this.page === 'projects' && this.root.hasAttribute('data-link-picker')) this.projectPlus?.layout();
+    if (this.page === 'tasks') this.taskOverlays?.layout();
+    const box = sheet.getBoundingClientRect();
+    const todo = this.measureFrames(exact);
+    if (updateMore) this.more.update(); else this.more.reposition();
+    // 2. 尝试在原 #scenery 上增量同步（ai 始终精确、thought/tasks 精确与轻量皆原地、其余页轻量原地）
+    if (this.lower.syncScenery(this.page, svg, box, exact)) {
+      this.syncSvgBox(svg, box.width, box.height);
+      delete this.scenes?.[this.page];
+      delete this.sceneNodes?.[this.page];
+      svg.__compassScene = {parts: [], nodes: [...svg.childNodes]};
+      this.applyFrames(todo);
+      if (exact || this.page === 'ai') { this.sig = nextSig; return true; }
+      return false;
+    }
+    // 3. 需重建精确风景描述时：优先复用该尺寸的纯净模板（< 1ms），未命中时在 SVG 改动前算完再一次性写 DOM
+    if (exact) {
+      const ckey = this.sceneCacheKey(this.page, box.width, box.height);
+      if (this.mountCachedScene(svg, this.page, ckey)) {
+        this.syncSvgBox(svg, box.width, box.height);
+        this.scenes ??= {}; this.scenes[this.page] = {w: box.width, h: Math.max(box.height, 1), scene: this.sceneNodes![this.page].parts};
+        this.applyFrames(todo);
+        this.sig = nextSig;
+        return true;
+      }
+      const scene = this.lower.scenery(box);
+      this.syncSvgBox(svg, box.width, box.height);
+      this.scenes ??= {}; this.scenes[this.page] = {w: box.width, h: Math.max(box.height, 1), scene};
+      this.showScene(svg, scene, false);
+      this.saveCachedScene(svg, this.page, ckey, scene);
+      this.applyFrames(todo);
+      this.sig = nextSig;
+      return true;
+    }
+    this.syncSvgBox(svg, box.width, box.height);
+    this.applyFrames(todo);
+    return false;
+  }
 
   // force：界面状态在别处改过（例如展开详情）；不给就按“数据版本 + 时刻 + 尺寸 + 当前页 + 展开的详情 + 配色”判断要不要重画
   // 被挡下的重画：组字结束或停手后补一次
@@ -395,6 +535,7 @@ export class CompassView extends ItemView {
     const scene = this.today.scenery(v, box);
     if (svg.dataset.w !== String(w) || svg.dataset.h !== String(h)) { svg.setAttribute('viewBox', `0 0 ${w} ${h}`); svg.style.width = w + 'px'; svg.style.height = h + 'px'; svg.dataset.w = w as unknown as string; svg.dataset.h = h as unknown as string; }
     this.showScene(svg, scene);
+    this.saveCachedScene(svg, 'today', this.sceneCacheKey('today', w, h), scene);
     this.todayReward.show(svg, v, p.local?.device?.motion !== 'off' && !this.motionPreference.matches);
     this.frames();
     if (this.eventMist?.open) this.eventMist.position(); // 尺寸、上方文字变了，详情重新找位置
@@ -432,13 +573,14 @@ export class CompassView extends ItemView {
     const scene = cached ? cached.scene : this.lower!.scenery(box);
     if (!cached) this.scenes[this.page] = {w, h, scene};
     this.showScene(svg, scene);
+    if (!cached) this.saveCachedScene(svg, this.page, this.sceneCacheKey(this.page, w, h), scene);
     if (!cached || this.plugin.index.examples?.size) this.frames();
   }
   // 每页保留最近一张风景的节点；露出来时只换这一组，同名的 SVG 定义始终只挂一份。
   // 风景每次都重新算出描述；与这一页上次的描述逐项相同（sameParts）就复用上次的节点，不同才按描述建新的。
   // 节点属于建它的那个 document：视图搬进弹出窗口（或搬回来）后，上次的节点在另一个 document 里，这时按描述在当前 document 里重建一份（内容不变，记录不换）。
-  showScene(svg: SceneSvg, list: readonly Part[]){
-    this.resizeLive?.reset(); // 风景按此刻的纸面重新挂上：改尺寸过渡中的临时伸缩到此为止
+  showScene(svg: SceneSvg, list: readonly Part[], resetLive = true){
+    if (resetLive) this.resizeLive?.reset();
     this.sceneNodes ??= {};
     let scene = this.sceneNodes[this.page];
     if (scene && sameParts(scene.parts, list)) {
@@ -488,15 +630,35 @@ export class CompassView extends ItemView {
     return {x: r.left, y: top, left: r.left, top, width: w, height: h, right: r.left + w, bottom: top + h, scroll: true};
   }
 
-  // 改尺寸过渡中风景要伸缩到的纸面：今日页与 render() 量的相同（sheetBox），下方各页与 drawScenery() 相同（#sheet 的框）
-  liveBox(): LiveBox{
-    if (this.page === 'today') return this.sheetBox();
-    const r = this.root.querySelector('#sheet')!.getBoundingClientRect();
-    return {width: r.width, height: r.height, scroll: false};
-  }
-
   // 手绘框：按钮（.outline）与面板（.hand-panel / .hand-pill），尺寸没变就不重画
-  // 先把所有要画的框量完，再一起写：边量边写会让每个元素都触发一次重新排版（几十上百个框时要几十毫秒）
+  // 先把所有要画的框量完（measureFrames），再一起写（applyFrames）：边量边写或 SVG 写后再量都会触发强制同步重排
+  measureFrames(exact = true){
+    const todo: {el: HTMLElement; w: number; h: number; btn: boolean; cls: string; key: string}[] = [], SEL = 'button.outline, .hand-panel, .hand-pill, .hand-popup, #capture, #map';
+    // 只看露在外面的：侧栏、顶部条、当前这一页、盖在纸上的几层（隐藏的页里几百个按钮不必一个个看）
+    const scopes = [this.root.querySelector('.rail'), this.root.querySelector('.page-head'), this.root.querySelector('#feedback'), this.root.querySelector('#capture:not([hidden])'), this.root.querySelector('#map:not([hidden])'), this.root.querySelector('#search:not([hidden])'),
+      ...this.root.querySelectorAll('#sheet > section.page:not([hidden]), #sheet > :not(section):not(#scenery):not(#sky), .compass-root > .tour-card')].filter(Boolean) as HTMLElement[];
+    for (const scope of scopes) for (const el of [...(scope.matches(SEL) ? [scope] : []), ...scope.querySelectorAll<HTMLElement>(SEL)]) {
+      const btn = el.matches('button.outline') && !el.matches('.hand-panel'), cls = btn ? 'hand-button-frame' : 'hand-popup-frame', first = el.firstElementChild, svg = first?.classList.contains(cls) ? first as SVGSVGElement : null;
+      // 过渡中已画好的 .hand-pill（如大脑页 25 个节点胶囊）留到收口那帧统一刷新描边，避免每帧重算 25 份路径
+      if (!exact && svg && el.classList.contains('hand-pill')) continue;
+      const w = el.offsetWidth, h = el.offsetHeight; if (!w && !h) continue;
+      const key = w + ',' + h;
+      if (svg?.dataset.size === key) continue;
+      todo.push({el, w, h, btn, cls, key});
+    }
+    return todo;
+  }
+  applyFrames(todo: {el: HTMLElement; w: number; h: number; btn: boolean; cls: string; key: string}[]){
+    for (const {el, w, h, btn, cls, key} of todo) {
+      let svg = (el.firstElementChild?.classList.contains(cls) ? el.firstElementChild : el.querySelector(':scope > .' + cls)) as SVGSVGElement | null;
+      svg ??= el.createSvg('svg', {cls, attr: {'aria-hidden': 'true'}, prepend: true});
+      svg.dataset.size = key; svg.setAttribute('viewBox', `0 0 ${w} ${h}`);
+      setNodes(svg, () => btn ? buttonFrameEl(w, h) : el.classList.contains('hand-pill') ? pillFrameEl(w, h) : popupFrameEl(w, h));
+    }
+  }
+  updateFrames(){
+    this.applyFrames(this.measureFrames());
+  }
   frames(){
     this.taskPlus?.layout();
     this.projectPlus?.layout();
@@ -504,22 +666,7 @@ export class CompassView extends ItemView {
     this.zoteroUi?.layout();
     this.emptyStates?.layout();
     this.exampleMarks?.apply(); // 示例笔记的淡墨与“例”字印（先加印，手绘框量到的才是加印后的尺寸）
-    const todo: {el: HTMLElement; w: number; h: number; btn: boolean; cls: string; key: string}[] = [], SEL = 'button.outline, .hand-panel, .hand-pill, .hand-popup, #capture, #map';
-    // 只看露在外面的：侧栏、顶部条、当前这一页、盖在纸上的几层（隐藏的页里几百个按钮不必一个个看）
-    const scopes = [this.root.querySelector('.rail'), this.root.querySelector('.page-head'), this.root.querySelector('#feedback'), this.root.querySelector('#capture:not([hidden])'), this.root.querySelector('#map:not([hidden])'), this.root.querySelector('#search:not([hidden])'),
-      ...this.root.querySelectorAll('#sheet > section.page:not([hidden]), #sheet > :not(section):not(#scenery):not(#sky), .compass-root > .tour-card')].filter(Boolean) as HTMLElement[];
-    for (const scope of scopes) for (const el of [...(scope.matches(SEL) ? [scope] : []), ...scope.querySelectorAll<HTMLElement>(SEL)]) {
-      const w = el.offsetWidth, h = el.offsetHeight; if (!w && !h) continue;
-      const btn = el.matches('button.outline') && !el.matches('.hand-panel'), cls = btn ? 'hand-button-frame' : 'hand-popup-frame', key = w + ',' + h, first = el.firstElementChild, svg = first?.classList.contains(cls) ? first as SVGSVGElement : null;
-      if (svg?.dataset.size === key) continue;
-      todo.push({el, w, h, btn, cls, key});
-    }
-    for (const {el, w, h, btn, cls, key} of todo) {
-      let svg = (el.firstElementChild?.classList.contains(cls) ? el.firstElementChild : el.querySelector(':scope > .' + cls)) as SVGSVGElement | null;
-      svg ??= el.createSvg('svg', {cls, attr: {'aria-hidden': 'true'}, prepend: true});
-      svg.dataset.size = key; svg.setAttribute('viewBox', `0 0 ${w} ${h}`);
-      setNodes(svg, () => btn ? buttonFrameEl(w, h) : el.classList.contains('hand-pill') ? pillFrameEl(w, h) : popupFrameEl(w, h));
-    }
+    this.updateFrames();
     // 设置、首次起航和纸条不经过页面渲染：它们画完框后重新找滚动区，好画手绘小三角
     if (this.root.querySelector('.settings-view, .onboarding, .hand-popup, #search:not([hidden])') || this.moreModal) { this.moreModal = !!this.root.querySelector('.settings-view, .onboarding'); this.moreRuns = (this.moreRuns || 0) + 1; this.more?.update(); }
   }

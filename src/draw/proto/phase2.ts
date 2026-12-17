@@ -1,5 +1,5 @@
 import {HOST} from '../../host.ts';
-import {sh, parts} from '../scene.ts';
+import {sh, parts, buildParts} from '../scene.ts';
 import type {Part,Parts,Shape} from '../scene.ts';
 import {h,insertNodes} from '../dom.ts';
 import type {Attrs} from '../dom.ts';
@@ -32,6 +32,8 @@ export interface P2Core {
 /** 一页（任务、项目、复盘、知识库、大脑）交回来的接口：都可选，按名字分派事件 */
 interface P2Page {
  render(): void;
+ resize?(w: number, h: number, exact?: boolean): void;
+ syncScenery?(svg: SVGSVGElement, box: DOMRect, exact: boolean): boolean;
  scenery(box: DOMRect): Parts;
  action?(key: string, id: string, b: HTMLElement, e: Event): boolean | undefined;
  blank?(e: Event): void;
@@ -82,21 +84,64 @@ export function createPhase2(core: P2Core){
  // rawObstacles 给出未加边距的矩形（文字、控件分开），textObstacles 按边距换算；风景里两次调用（16 带控件、8 不带）共用一次量的结果
  type Box={top: number; bottom: number; left: number; right: number};
  const OPEN: Box={top:-Infinity,bottom:Infinity,left:-Infinity,right:Infinity},CLIPS=/auto|scroll|hidden|clip/;
- function rawObstacles(root: Element|null,base: DOMRect,controls: boolean){const text: Box[]=[],ctrl: Box[]=[];const doc=root!.doc,walk=doc.createTreeWalker(root!,NodeFilter.SHOW_TEXT),memo=new Map<Element,Box>();
- const clipOf=(a: Element|null): Box=>{if(!a||a===root)return OPEN;let c=memo.get(a);if(c)return c;const up=clipOf(a.parentElement),st=getComputedStyle(a),r=a.getBoundingClientRect(),y=CLIPS.test(st.overflowY),x=CLIPS.test(st.overflowX);
-  c=x||y?{top:y?Math.max(up.top,r.top):up.top,bottom:y?Math.min(up.bottom,r.bottom):up.bottom,left:x?Math.max(up.left,r.left):up.left,right:x?Math.min(up.right,r.right):up.right}:up;memo.set(a,c);return c;};
- while(walk.nextNode()){const n=walk.currentNode,el=n.parentElement!;if(!n.textContent!.trim()||el.closest('[hidden],script,style')||getComputedStyle(el).visibility==='hidden')continue;const range=doc.createRange();range.selectNode(n);const c=clipOf(el);for(const b of range.getClientRects()){const top=Math.max(b.top,c.top),bottom=Math.min(b.bottom,c.bottom),left=Math.max(b.left,c.left),right=Math.min(b.right,c.right);if(right>left&&bottom>top&&bottom>base.top&&top<HOST.innerHeight)text.push({top,bottom,left,right});}}
- if(controls)for(const el of root!.querySelectorAll('button,input,[role="slider"]')){if(el.closest('[hidden]')||el.classList.contains('p2-background-hit'))continue;const b=el.getBoundingClientRect(),c=clipOf(el.parentElement),left=Math.max(b.left,c.left),right=Math.min(b.right,c.right),top=Math.max(b.top,c.top),bottom=Math.min(b.bottom,c.bottom);if(right>left&&bottom>top&&top<HOST.innerHeight)ctrl.push({top,bottom,left,right});}
+ function rawObstacles(root: Element|null,base: DOMRect,controls: boolean){const text: Box[]=[],ctrl: Box[]=[];if(!root)return {text,ctrl};const doc=root.doc,memo=new Map<Element,Box>(),styles=new Map<Element,CSSStyleDeclaration>(),range=doc.createRange();
+ const styleOf=(a: Element)=>{let st=styles.get(a);if(!st){st=getComputedStyle(a);styles.set(a,st);}return st;};
+ const clipOf=(a: Element|null): Box=>{if(!a||a===root)return OPEN;let c=memo.get(a);if(c)return c;const up=clipOf(a.parentElement),st=styleOf(a),y=CLIPS.test(st.overflowY),x=CLIPS.test(st.overflowX);
+  if(x||y){const r=a.getBoundingClientRect();c={top:y?Math.max(up.top,r.top):up.top,bottom:y?Math.min(up.bottom,r.bottom):up.bottom,left:x?Math.max(up.left,r.left):up.left,right:x?Math.min(up.right,r.right):up.right};}else c=up;memo.set(a,c);return c;};
+ const visit=(el: Element,parentClip: Box)=>{
+  const elClip=el===root?OPEN:clipOf(el);
+  const monotonic=elClip!==OPEN&&el.classList.contains('cargo-manifest');
+  for(let child=el.firstChild;child;child=child.nextSibling){
+   if(child.nodeType===3){
+    if(!child.textContent!.trim())continue;
+    if(styleOf(el).visibility==='hidden')continue;
+    range.selectNode(child);
+    for(const b of range.getClientRects()){const top=Math.max(b.top,elClip.top),bottom=Math.min(b.bottom,elClip.bottom),left=Math.max(b.left,elClip.left),right=Math.min(b.right,elClip.right);if(right>left&&bottom>top&&bottom>base.top&&top<HOST.innerHeight)text.push({top,bottom,left,right});}
+   }else if(child.nodeType===1){
+    const ce=child as Element&{hidden?: boolean};
+    if(ce.hidden||ce.tagName==='SCRIPT'||ce.tagName==='STYLE'||ce.tagName==='svg')continue;
+    if(elClip!==OPEN){
+     const r=ce.getBoundingClientRect();
+     if(monotonic&&r.top>=elClip.bottom)break;
+     if(r.bottom<=elClip.top||r.top>=elClip.bottom||r.right<=elClip.left||r.left>=elClip.right)continue;
+    }
+    visit(ce,elClip);
+   }
+  }
+  void parentClip;
+ };
+ visit(root,OPEN);
+ range.collapse(true);
+ if(controls)for(const el of root.querySelectorAll('button,input,[role="slider"]')){if(el.closest('[hidden]')||el.classList.contains('p2-background-hit'))continue;const b=el.getBoundingClientRect(),c=clipOf(el.parentElement),left=Math.max(b.left,c.left),right=Math.min(b.right,c.right),top=Math.max(b.top,c.top),bottom=Math.min(b.bottom,c.bottom);if(right>left&&bottom>top&&top<HOST.innerHeight)ctrl.push({top,bottom,left,right});}
  return {text,ctrl};}
  const padded=(list: Box[],base: DOMRect,margin: number)=>list.map(({top,bottom,left,right})=>({x:left-base.left-margin,y:top-base.top-margin,width:right-left+margin*2,height:bottom-top+margin*2}));
  function textObstacles(root: Element|null,base: DOMRect,margin=16,controls=true){const raw=rawObstacles(root,base,controls);return [...padded(raw.text,base,margin),...padded(raw.ctrl,base,margin)];}
  function flowV(w: number,h: number,depth: number,obstacles: {x: number; y: number; width: number; height: number}[]){const s: (Shape|null)[]=[];const rows=5+depth*3;for(let i=0;i<rows;i++){const t=i/rows,y=40+(h-75)*Math.pow(t,.8),start=(i%3)*w*.09,end=w*(.68+(i%4)*.08);let ranges=[[start,end]];for(const b of obstacles)if(y>=b.y&&y<=b.y+b.height)ranges=ranges.flatMap(([a,z])=>z<b.x||a>b.x+b.width?[[a,z]]:[[a,Math.min(z,b.x-2)],[Math.max(a,b.x+b.width+2),z]].filter(([a,z])=>z-a>30));for(const[a,z]of ranges)if(z-a>45)s.push(inkV([[a,y],[a+(z-a)*.5,y-.4],[z,y]],.72,TICK,{opacity:'.42'}));}return sh('g',{'data-flow-lines':true},s);}
+ const isFlat=()=>['tasks','projects'].includes(ui.page)||ui.page==='library'&&ui.libraryView==='shelf'||ui.page==='brain';
  // 下方五页的风景：描述（draw/scene.ts）。文字下面挖空的遮罩、几页共用的水流线，加上那一页自己的风景（各页的 scenery 也输出描述）
  // 疑似问题批 F4：纸的顶端在视图底边之下（高度为 0 或视图被盖住）时 h 原来是负的，遮罩写出 height="-24" 一类的负值；夹到 0
- function scenery(box: DOMRect): Part[]{const p=pages[ui.page];if(!p)return [];const root=$('#'+ui.page),raw=rawObstacles(root,box,true),obstacles=[...padded(raw.text,box,16),...padded(raw.ctrl,box,16)],text=padded(raw.text,box,8),h=Math.max(0,Math.min(box.height,HOST.bottom-box.top));
- const flat=['tasks','projects'].includes(ui.page)||ui.page==='library'&&ui.libraryView==='shelf'||ui.page==='brain';
+ function scenery(box: DOMRect): Part[]{const p=pages[ui.page];if(!p)return [];const flat=isFlat(),root=$('#'+ui.page),raw=rawObstacles(root,box,!flat),obstacles=flat?[]:[...padded(raw.text,box,16),...padded(raw.ctrl,box,16)],text=padded(raw.text,box,8),h=Math.max(0,Math.min(box.height,HOST.bottom-box.top));
  const mask=sh('defs',null,sh('mask',{id:'p2-ink-mask',maskUnits:'userSpaceOnUse',x:'0',y:'0',width:box.width,height:h},sh('rect',{width:box.width,height:h,fill:'white'}),text.map(r=>sh('rect',{x:r.x,y:r.y,width:r.width,height:r.height,fill:'black'}))));
  const flow=flat?null:flowV(box.width,h,['tasks','projects','review','library','brain'].indexOf(ui.page)+1,obstacles),own=p.scenery(box);
  return parts(mask,sh('g',{mask:'url(#p2-ink-mask)'},flow,own));}
- return {sync,render(){pages[ui.page]?.render();},scenery,openObject,newProject:api.newProject,brainSearch(q: string){ui.brainQuery=q;if(q){ui.brainSelected=null;ui.brainType=null;}pages.brain.search!();}};
+ function updateMask(svg: SVGSVGElement,box: DOMRect,exact: boolean,raw?: {text: Box[]; ctrl: Box[]}){
+  const mask=svg.querySelector<SVGMaskElement>('#p2-ink-mask');if(!mask)return false;
+  const h=Math.max(0,Math.min(box.height,HOST.bottom-box.top));
+  mask.setAttribute('width',String(box.width));mask.setAttribute('height',String(h));
+  if(!exact){const bg=mask.firstElementChild;if(bg){bg.setAttribute('width',String(box.width));bg.setAttribute('height',String(h));}return true;}
+  const flat=isFlat(),root=$('#'+ui.page),obs=raw??rawObstacles(root,box,!flat),text=padded(obs.text,box,8);
+  mask.replaceChildren(buildParts([sh('rect',{width:box.width,height:h,fill:'white'}),...text.map(r=>sh('rect',{x:r.x,y:r.y,width:r.width,height:r.height,fill:'black'}))],svg.ownerDocument));
+  if(!flat){const flowEl=svg.querySelector('[data-flow-lines]');if(flowEl){const obstacles=[...padded(obs.text,box,16),...padded(obs.ctrl,box,16)],next=flowV(box.width,h,['tasks','projects','review','library','brain'].indexOf(ui.page)+1,obstacles);flowEl.replaceWith(buildParts([next],svg.ownerDocument));}}
+  return true;
+ }
+ function resize(w: number,h: number,exact=false){pages[ui.page]?.resize?.(w,h,exact);}
+ function syncScenery(svg: SVGSVGElement,box: DOMRect,exact: boolean): boolean{
+  const p=pages[ui.page];if(!p?.syncScenery)return false;
+  // 仅任务页支持 exact=true 原地更新，先读避让框再改 SVG 属性；其它页 exact=true 返回 false 交由 scenery()，不重复读取
+  const raw=exact&&ui.page==='tasks'&&svg.querySelector('#p2-ink-mask')?rawObstacles($('#'+ui.page),box,!isFlat()):undefined;
+  if(!p.syncScenery(svg,box,exact))return false;
+  updateMask(svg,box,exact,raw);
+  return true;
+ }
+ return {sync,render(){pages[ui.page]?.render();},resize,syncScenery,scenery,openObject,newProject:api.newProject,brainSearch(q: string){ui.brainQuery=q;if(q){ui.brainSelected=null;ui.brainType=null;}pages.brain.search!();}};
 }

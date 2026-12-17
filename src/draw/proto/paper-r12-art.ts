@@ -59,12 +59,24 @@ export function createR12Art(a: R12Args){
  // R19: the plane fills the box height and is centred on the box; the 600-unit core (mast to last flag) always fits.
  function geometry(){const el=HOST.querySelector('.mast-scene')!,b=el.getBoundingClientRect(),w=b.width||570,h=b.height||750,scale=Math.min(h/GUIDANCE_H,w/GUIDANCE_SPAN),tx=w/2-GUIDANCE_CENTER*scale,ty=h-GUIDANCE_H*scale,{start,end}=flagPageRange(d.prompts?.length||0,d.ui.flagPage),stations=flagStations(end-start);return{w,h,scale,tx,ty,stations,anchors:stations.map(f=>{const k=f.k,x=f.x-5*k,y=f.y-14*k;return{x,y,k,width:80*k,height:124*k,left:tx+x*scale,top:ty+y*scale,screenWidth:80*k*scale,screenHeight:124*k*scale};})};}
  const fineGuidance=createGuidanceArt({LV,CV,circleV});
- /** 指引页的桅杆风景（描述）；桅杆区还没有尺寸时没有内容。顺带把旗子按钮摆到画上的位置，记下几何（d.cache.aiGeometry） */
- function guidanceV(box: {left: number; top: number}): Part[]{const b=HOST.querySelector('.mast-scene')!.getBoundingClientRect();if(!b.width||!b.height)return [];const g=geometry();for(const[ i,button]of ([...HOST.querySelectorAll('.flag-button')] as HTMLElement[]).entries()){const f=g.anchors[i];if(f)Object.assign(button.style,{left:f.left+'px',top:f.top+'px',width:f.screenWidth+'px',height:(f.screenHeight+38)+'px'});}
+ function placeGuidance(g: ReturnType<typeof geometry>){for(const[ i,button]of ([...HOST.querySelectorAll('.flag-button')] as HTMLElement[]).entries()){const f=g.anchors[i];if(f)Object.assign(button.style,{left:f.left+'px',top:f.top+'px',width:f.screenWidth+'px',height:(f.screenHeight+38)+'px'});}
   // 翻页（超过 5 篇才有）：放在整排 5 个挂点的正中、最低一面旗下面（再让出 38px 标签与 8px 间隙），换页时不跟着动
   const pager=HOST.querySelector('.flag-pager') as HTMLElement|null;if(pager)Object.assign(pager.style,{left:g.tx+FLAG_PAGER.x*g.scale+'px',top:g.ty+FLAG_PAGER.y*g.scale+46+'px'});
-  d.cache.aiGeometry={...g,yard:undefined,horizonY:g.ty+GUIDANCE_HORIZON*g.scale,native:true,source:'paper-guidance-art-r19.js',viewpoint:'deck-upward',anchors:g.anchors};
-  return parts(sh('g',{'data-guidance-scene':true,'data-native-svg':true,transform:`translate(${b.left-box.left} ${b.top-box.top})`},sh('defs',null,sh('clipPath',{id:'r17-guidance-clip'},sh('rect',{width:b.width,height:b.height}))),sh('g',{'clip-path':'url(#r17-guidance-clip)'},sh('g',{transform:`translate(${g.tx} ${g.ty}) scale(${g.scale})`},fineGuidance.bodyV(g.stations)))));}
+  d.cache.aiGeometry={...g,yard:undefined,horizonY:g.ty+GUIDANCE_HORIZON*g.scale,native:true,source:'paper-guidance-art-r19.js',viewpoint:'deck-upward',anchors:g.anchors};}
+ /** 指引页的桅杆风景（描述）；桅杆区还没有尺寸时没有内容。顺带把旗子按钮摆到画上的位置，记下几何（d.cache.aiGeometry） */
+ function guidanceV(box: {left: number; top: number}): Part[]{const b=HOST.querySelector('.mast-scene')!.getBoundingClientRect();if(!b.width||!b.height)return [];const g=geometry();placeGuidance(g);
+  return parts(sh('g',{'data-guidance-scene':true,'data-native-svg':true,transform:`translate(${b.left-box.left} ${b.top-box.top})`},sh('defs',null,sh('clipPath',{id:'r17-guidance-clip'},sh('rect',{width:b.width,height:b.height}))),sh('g',{'clip-path':'url(#r17-guidance-clip)'},sh('g',{'data-guidance-stage':true,transform:`translate(${g.tx} ${g.ty}) scale(${g.scale})`},fineGuidance.bodyV(g.stations)))));}
+ /** 指引页改尺寸时原地更新旗子位置与桅杆缩放矩阵（717 个 SVG 节点全部复用，零重建、零跳变） */
+ function guidanceResize(svgEl: SVGSVGElement,box: {left: number; top: number}): boolean{
+  const sceneG=svgEl.querySelector<SVGGElement>('[data-guidance-scene]'),stageG=sceneG?.querySelector<SVGGElement>('[data-guidance-stage]'),clipRect=sceneG?.querySelector<SVGRectElement>('#r17-guidance-clip rect');
+  const mast=HOST.querySelector('.mast-scene');if(!sceneG||!stageG||!clipRect||!mast)return false;
+  const b=mast.getBoundingClientRect();if(!b.width||!b.height)return false;
+  const g=geometry();placeGuidance(g);
+  sceneG.setAttribute('transform',`translate(${b.left-box.left} ${b.top-box.top})`);
+  clipRect.setAttribute('width',String(b.width));clipRect.setAttribute('height',String(b.height));
+  stageG.setAttribute('transform',`translate(${g.tx} ${g.ty}) scale(${g.scale})`);
+  return true;
+ }
  const stops: [number,Rgb,Rgb][]=[[0,[18,38,53],[113,139,149]],[300,[24,46,62],[172,184,180]],[390,[95,121,142],[238,209,171]],[510,[151,182,194],[235,238,226]],[840,[139,174,191],[235,239,231]],[1020,[91,117,140],[236,205,170]],[1110,[44,68,88],[192,164,151]],[1200,[18,38,53],[113,139,149]],[1440,[18,38,53],[113,139,149]]];
  const minutes=()=>Number(d.clock.time.slice(0,2))*60+Number(d.clock.time.slice(3));
  function palette(){const m=minutes(),i=Math.max(0,stops.findIndex((s,j)=>j<stops.length-1&&m>=s[0]&&m<stops[j+1][0])),s=stops[i],e=stops[i+1],t=(m-s[0])/(e[0]-s[0]);return {top:s[1].map((v,k)=>v+(e[1][k]-v)*t),bottom:s[2].map((v,k)=>v+(e[2][k]-v)*t),dim:d.ui.lamp?1:.91};}
@@ -99,11 +111,41 @@ ctx.putImageData(im,0,0);d.cache.r12Sky={key,canvas:c,width,height,pixels:im.dat
  function skyInk(x: number,y: number,w?: number){const b=luminance(skyPixel(x,y,w));return (light+.05)/(b+.05)>=(b+.05)/(dark+.05)?PAPER:INK;}
  // 灯塔：素材的描述（asset-shapes.js）里的 #1c2a35 换成 currentColor（原来在字符串上 replace，素材里它只出现在属性值里）
  const recolor=(list: readonly Part[]): Part[]=>list.map(p=>typeof p==='string'?p:{t:p.t,a:p.a&&(Object.fromEntries(Object.entries(p.a).map(([k,v])=>[k,typeof v==='string'?v.replace(/#1c2a35/ig,'currentColor'):v])) as Attrs),k:recolor(p.k)});
- function lighthouseV(body: readonly Part[],transform: string,w: number): Part[]{const content=recolor(body),c=createEl('canvas');c.width=800;c.height=160;const ctx=c.getContext('2d')!,im=ctx.createImageData(800,160);for(let y=0;y<160;y++)for(let x=0;x<800;x++){const i=(y*800+x)*4;im.data[i]=im.data[i+1]=im.data[i+2]=255;im.data[i+3]=skyInk(x/800*w,y/160*243-5,w)===PAPER?255:0;}ctx.putImageData(im,0,0);d.cache.towerContrast={source:'r12-colour-grain',lightInk:PAPER,darkInk:INK};
-  return parts(sh('defs',null,sh('mask',{id:'r12-tower-mask',maskUnits:'userSpaceOnUse',x:'0',y:'-5',width:w,height:'243',style:'mask-type:alpha'},sh('image',{href:c.toDataURL(),x:'0',y:'-5',width:w,height:'243',preserveAspectRatio:'none'}))),
+ const recolorCache=new WeakMap<readonly Part[],Part[]>(),towerMaskCache=new Map<string,string>();
+ function towerMaskUrl(): string{
+  if(!d.cache.r12Sky||!d.cache.skyFrame)sky();
+  const s=d.cache.r12Sky!,hit=towerMaskCache.get(s.key);if(hit)return hit;
+  const c=createEl('canvas');c.width=800;c.height=160;const ctx=c.getContext('2d')!,im=ctx.createImageData(800,160);
+  for(let y=0;y<160;y++){
+   const py=Math.min(s.height-1,Math.round(y/160*s.height))*s.width;
+   for(let x=0;x<800;x++){
+    const px=Math.min(s.width-1,Math.round(x/800*s.width)),si=(py+px)*4,alpha=s.pixels[si+3]/255,clear=1-alpha;
+    const b=luminance([244*clear+s.pixels[si]*alpha,245*clear+s.pixels[si+1]*alpha,242*clear+s.pixels[si+2]*alpha]);
+    const i=(y*800+x)*4;im.data[i]=im.data[i+1]=im.data[i+2]=255;im.data[i+3]=(light+.05)/(b+.05)>=(b+.05)/(dark+.05)?255:0;
+   }
+  }
+  ctx.putImageData(im,0,0);const url=c.toDataURL();
+  if(towerMaskCache.size>6)towerMaskCache.delete(towerMaskCache.keys().next().value!);
+  towerMaskCache.set(s.key,url);return url;
+ }
+ function lighthouseV(body: readonly Part[],transform: string,w: number): Part[]{let content=recolorCache.get(body);if(!content){content=recolor(body);recolorCache.set(body,content);}const url=towerMaskUrl(),f=d.cache.skyFrame||{left:0,top:-5,width:w,height:243};d.cache.towerContrast={source:'r12-colour-grain',lightInk:PAPER,darkInk:INK};
+  return parts(sh('defs',null,sh('mask',{id:'r12-tower-mask',maskUnits:'userSpaceOnUse',x:f.left,y:f.top,width:f.width,height:f.height,style:'mask-type:alpha'},sh('image',{href:url,x:f.left,y:f.top,width:f.width,height:f.height,preserveAspectRatio:'none'}))),
    sh('g',{'data-morph':'lighthouse','data-adaptive-lighthouse':true,transform,color:INK},content),sh('g',{'data-contrast-light':true,mask:'url(#r12-tower-mask)'},sh('g',{transform,color:PAPER},content)));}
  function thoughtCoastV(w: number): Shape{const ridge: Point[]=[[0,220],[w*.025,217],[w*.055,212],[w*.075,213],[w*.102,208],[w*.135,216],[w*.17,215],[w*.21,221],[w*.3,224],[w*.53,224],[w*.62,220],[w*.665,214],[w*.69,213],[w*.73,218],[w*.77,211],[w*.795,207],[w*.83,211],[w*.875,204],[w*.9,203],[w*.94,211],[w,214]];const s: Parts[]=[CV(ridge,.95,INK),CV([[0,225],[w*.16,223],[w*.35,226],[w*.6,224],[w*.79,221],[w,221]],1.1)];for(const p of [[[.02,219],[.065,220],[.105,218]],[[.08,215],[.11,217],[.15,217]],[[.16,218],[.19,221],[.235,222]],[[.66,220],[.7,217],[.735,221]],[[.77,215],[.8,212],[.825,214]],[[.87,214],[.91,209],[.95,216]]])s.push(CV(p.map(([x,y]): Point=>[x*w,y]),.45,SECONDARY));for(let i=0;i<9;i++)s.push(CV([[w*(.025+i*.095),230+i%2*3],[w*(.06+i*.095),229+i%2*3],[w*(.105+i*.095),230+i%2*3]],.5,TICK));return sh('g',{'data-morph':'horizon','data-r12-coast':true},s);}
  function shipV(x: number,y: number): Shape{const p: Point[]=[[4,44],[11,50],[44,50],[54,44],[4,44]],left: Point[]=[[28,6],[10,40],[28,40],[28,6]],right: Point[]=[[32,14],[46,40],[32,40],[32,14]];return sh('g',{'data-morph':'boat','data-r12-boat':true,transform:`translate(${x-29} ${y-48})`},FV(p,NOW,.95),FV(left,NOW,.9),FV(right,NOW,.74),LV(p,1.4,NOW),LV(left,1.15,NOW),LV(right,1.05,NOW),LV([[30,2],[30,44]],1.4,NOW),LV([[15,40],[27,11]],.8,PAPER),LV([[33,17],[43,38]],.65,PAPER));}
- function waterV(w: number,y: number,x: number,done: boolean): Part[]{const s: Parts[]=[marine.leftCoastV(w,y)];for(const[xx,yy,k]of [[w*.18,y-42,1],[w*.25,y-61,.8],[w*.7,y-45,.65]])s.push(CV([[xx-12*k,yy],[xx-5*k,yy-4*k],[xx,yy],[xx+7*k,yy-4*k],[xx+15*k,yy]],1,SECONDARY));const reflection: Parts[]=[];for(let i=0;i<10;i++){const yy=y+5+i*3.7,span=12+(i%4)*3.5,cx=x+Math.sin(i*1.7)*4;reflection.push(CV([[cx-span,yy],[cx,yy-.7],[cx+span*.7,yy]],i%3?1:1.6,i<6?NOW:SECONDARY,{opacity:i<6?.24:.25}));}s.push(sh('g',{'data-r12-reflection':true},reflection));for(let i=0;i<16;i++){const start=(i*89+17)%(w*.68),yy=y+11+(i%5)*8.1;s.push(CV([[start,yy],[start+19+(i%3)*8,yy-.5],[start+43+(i%4)*8,yy+.3]],.65,TICK,{opacity:'.72'}));}if(done)for(let i=0;i<9;i++){const xx=w*.82+Math.sin(i*.9)*w*.035,yy=y+8+i*6;s.push(CV([[xx-15-i*3,yy],[xx+5,yy-1],[xx+36+i*2,yy]],.9,SECONDARY,{opacity:'.5'}));}return parts(s);}
- return{L,C,LV,CV,symbolEl,flagEl,geometry,guidanceV,sky,skyPixel,skyInk,lighthouseV,thoughtCoastV,shipV,waterV};
+ function waterV(w: number,y: number,x: number,done: boolean): Part[]{
+  const s: Parts[]=[marine.leftCoastV(w,y)];
+  const birds: Parts[]=[];
+  for(const[xx,yy,k]of [[w*.18,y-42,1],[w*.25,y-61,.8],[w*.7,y-45,.65]])birds.push(sh('g',{transform:`translate(${xx.toFixed(1)} ${yy.toFixed(1)})`},CV([[-12*k,0],[-5*k,-4*k],[0,0],[7*k,-4*k],[15*k,0]],1,SECONDARY)));
+  s.push(sh('g',{'data-r12-birds':true},birds));
+  const reflection: Parts[]=[];
+  for(let i=0;i<10;i++){const dy=5+i*3.7,span=12+(i%4)*3.5,dx=Math.sin(i*1.7)*4;reflection.push(sh('g',{transform:`translate(${dx.toFixed(2)} ${dy.toFixed(2)})`},CV([[-span,0],[0,-.7],[span*.7,0]],i%3?1:1.6,i<6?NOW:SECONDARY,{opacity:i<6?.24:.25})));}
+  s.push(sh('g',{'data-r12-reflection':true},sh('g',{transform:`translate(${x.toFixed(2)} ${y})`},reflection)));
+  const ripples: Parts[]=[];
+  for(let i=0;i<16;i++){const start=(i*89+17)%(w*.68),yy=y+11+(i%5)*8.1;ripples.push(sh('g',{transform:`translate(${start.toFixed(1)} ${yy.toFixed(1)})`},CV([[0,0],[19+(i%3)*8,-.5],[43+(i%4)*8,.3]],.65,TICK,{opacity:'.72'})));}
+  if(done)for(let i=0;i<9;i++){const xx=w*.82+Math.sin(i*.9)*w*.035,yy=y+8+i*6;ripples.push(sh('g',{transform:`translate(${xx.toFixed(1)} ${yy.toFixed(1)})`},CV([[-15-i*3,0],[5,-1],[36+i*2,0]],.9,SECONDARY,{opacity:'.5'})));}
+  s.push(sh('g',{'data-r12-ripples':true},ripples));
+  return parts(s);
+ }
+ return{L,C,LV,CV,symbolEl,flagEl,geometry,guidanceV,guidanceResize,sky,skyPixel,skyInk,lighthouseV,thoughtCoastV,shipV,waterV};
 }

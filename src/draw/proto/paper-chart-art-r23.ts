@@ -17,16 +17,16 @@ export function chartArtR23(a: ChartApi){
  function point(cx: number,cy: number,ang: number,len: number,half: number,lines: number,n: number): Parts[]{const at=(r: number,t: number): Point=>[cx+Math.cos(t)*r,cy+Math.sin(t)*r],A=at(len,ang),Bl=at(half,ang-Math.PI/4),Br=at(half,ang+Math.PI/4),O: Point=[cx,cy];
  let hd='';for(let j=1;j<=lines;j++){const u=j/(lines+1),p0=[O[0]+(A[0]-O[0])*u,O[1]+(A[1]-O[1])*u],p1=[A[0]*u+Br[0]*(1-u),A[1]*u+Br[1]*(1-u)];hd+=`M${p0.map(q).join(',')}L${p1.map(q).join(',')}`;}
  return [F([O,Bl,A,Br]),sh('path',{d:hd,fill:'none',stroke:M,'stroke-width':'.5','stroke-linecap':'round'}),C([O,Bl,A],n),C([A,Br,O],n),L([O,A],n*.7)];}
- function rose(x: number,y: number,w: number,h: number){const cx=x+w/2,cy=y+h/2+2,R=Math.min(w,h)/2-4;const s: Parts[]=[sh('circle',{cx:q(cx),cy:q(cy),r:q(R*.66),fill:P})];
- s.push(ring(cx,cy,R*.64,.85,I,.4),ring(cx,cy,R*.56,.5,M,1.9),ring(cx,cy,R*.7,.45,T,2.6));
+ function rose(x: number,y: number,w: number,h: number){const cx=x+w/2,cy=y+h/2+2,R0=48,sc=Math.max(.1,(Math.min(w,h)/2-4)/R0);const s: Parts[]=[sh('circle',{cx:'0',cy:'0',r:q(R0*.66),fill:P})];
+ s.push(ring(0,0,R0*.64,.85,I,.4),ring(0,0,R0*.56,.5,M,1.9),ring(0,0,R0*.7,.45,T,2.6));
  // Ticks are plain hairlines (an inked stroke this short would read as an arrowhead).
- let ticks='';for(let i=0;i<32;i++){const t=i/32*Math.PI*2,k=i%4===0?.075:.035,r0=R*.635,r1=r0-R*k;ticks+=`M${q(cx+Math.cos(t)*r0)},${q(cy+Math.sin(t)*r0)}L${q(cx+Math.cos(t)*r1)},${q(cy+Math.sin(t)*r1)}`;}
+ let ticks='';for(let i=0;i<32;i++){const t=i/32*Math.PI*2,k=i%4===0?.075:.035,r0=R0*.635,r1=r0-R0*k;ticks+=`M${q(Math.cos(t)*r0)},${q(Math.sin(t)*r0)}L${q(Math.cos(t)*r1)},${q(Math.sin(t)*r1)}`;}
  s.push(sh('path',{d:ticks,fill:'none',stroke:M,'stroke-width':'.6','stroke-linecap':'round'}));
- for(let i=0;i<4;i++)s.push(point(cx,cy,-Math.PI/4+i*Math.PI/2,R*.5,R*.12,4,.5));
- for(let i=0;i<4;i++)s.push(point(cx,cy,-Math.PI/2+i*Math.PI/2,i===0?R*.86:R*.8,R*.16,7,.8));
- s.push(sh('circle',{cx:q(cx),cy:q(cy),r:q(R*.06),fill:P}),a.circleV(cx,cy,R*.06,.7));
- s.push(sh('text',{x:q(cx),y:q(cy-R*.9),'font-size':q(Math.max(10,R*.26)),'text-anchor':'middle',fill:I,style:'font-family:var(--serif)'},'N'));
- return s;}
+ for(let i=0;i<4;i++)s.push(point(0,0,-Math.PI/4+i*Math.PI/2,R0*.5,R0*.12,4,.5));
+ for(let i=0;i<4;i++)s.push(point(0,0,-Math.PI/2+i*Math.PI/2,i===0?R0*.86:R0*.8,R0*.16,7,.8));
+ s.push(sh('circle',{cx:'0',cy:'0',r:q(R0*.06),fill:P}),a.circleV(0,0,R0*.06,.7));
+ s.push(sh('text',{x:'0',y:q(-R0*.9),'font-size':q(Math.max(10/sc,R0*.26)),'text-anchor':'middle',fill:I,style:'font-family:var(--serif)'},'N'));
+ return sh('g',{transform:`translate(${q(cx)} ${q(cy)}) scale(${sc.toFixed(4)})`},s);}
  // R24: soundings count as solid for the drawn lines, so currents and dashed zone limits break around the figures.
  function sceneV(lay: ChartLayout){return r22.sceneV({...lay,R:lay.R.map(q=>q.tag==='sounding'?{...q,tag:'rock'}:q)});}
  function hudV(lay: ChartLayout){const c=lay.compass;return c?sh('g',{'data-chart-hud':true,'data-chart-compass':true},rose(c.x,c.y,c.w,c.h)):null;}

@@ -28,9 +28,10 @@ export function createMore(root: HTMLElement){
   // 只在渲染后重新找滚动区（滚动时只重量位置）
   let sheet: HTMLElement | null = null; // 窄视图里整张纸也会滚动：标记只画在纸的可见范围里
   const scrolls = (e: Element) => /(auto|scroll)/.test(getComputedStyle(e).overflowY);
+  const sheetScrolls = () => { const s = root.querySelector<HTMLElement>('#sheet'); return s && getComputedStyle(s).overflowY === 'auto' && s.scrollHeight > s.clientHeight + 1 ? s : null; };
   function find(){
     list = []; plain = [];
-    const s = root.querySelector<HTMLElement>('#sheet'); sheet = s && getComputedStyle(s).overflowY === 'auto' && s.scrollHeight > s.clientHeight + 1 ? s : null; // 纸真的在滚动时才按纸的可见范围收
+    sheet = sheetScrolls(); // 纸真的在滚动时才按纸的可见范围收
     const modal = [...root.querySelectorAll(MODAL)].find(m => m.getClientRects().length);
     for (const e of (modal || root).querySelectorAll<HTMLElement>(OVERLAY)) if (!e.closest('[hidden]') && e.clientHeight >= 40 && scrolls(e)) plain.push(e);
     if (modal) return;
@@ -38,24 +39,35 @@ export function createMore(root: HTMLElement){
     // 只找当前那一页（其余页的 section 是 hidden 的，里面几千个元素不必一个个看）
     const page = [...root.querySelectorAll<HTMLElement>('#sheet > section.page')].find(x => !x.hidden);
     for (const e of page ? page.querySelectorAll<HTMLElement>(':is(div,section,ul,ol,aside,article,main,nav,form)') : []) {
+      if (e.classList.contains('cargo-row-wrap') || e.classList.contains('cargo-row') || e.classList.contains('cargo-group-wrap')) continue;
       if (e.closest('[hidden], .hand-popup') || e.matches(SKIP) || e.clientHeight < 80 || plain.includes(e)) continue;
       if (e.scrollHeight - e.clientHeight <= 6 && !e.dataset.r33More && !(e.scrollTop > 0)) continue;
       if (scrolls(e)) list.push(e);
     }
   }
-  function cut(e: HTMLElement, top: number, bottom: number){
+  const cutCache = new WeakMap<HTMLElement, {key: string; rel: number; hidden: number}>();
+  function cut(e: HTMLElement, top: number, bottom: number, width: number, reuse: boolean){
+    // 过渡中（reuse=true）若可视高度、总内容高度与滚动位置都没变（单行截断列表宽度变化不影响行高），直接复用收尾线，避免每帧扫描 500 行；收口 paint(false) 始终精确重算
+    const ckey = reuse ? `${e.clientHeight}|${e.scrollHeight}|${Math.round(e.scrollTop)}` : `${Math.round(width)}|${e.clientHeight}|${e.scrollHeight}|${Math.round(e.scrollTop)}`;
+    if (reuse) {
+      const hit = cutCache.get(e);
+      if (hit && hit.key === ckey) return {line: top + hit.rel, hidden: hit.hidden};
+    }
     let y = Infinity; const take = (t: number) => { if (t > top + 16) y = Math.min(y, t); };
     for (const i of e.querySelectorAll(ITEM)) { const b = i.getBoundingClientRect(); if (b.top > bottom + 2) break; if (b.height && b.height <= 80 && b.top < bottom - 2 && b.bottom > bottom + 2) take(b.top); }
     const range = doc.createRange();
     walkVisible(e, (n: Text) => { range.selectNodeContents(n);
       for (const r of range.getClientRects()) if (r.top < bottom - 1 && r.bottom > bottom - 8) { const item = n.parentElement!.closest(ITEM), b = item && e.contains(item) ? item.getBoundingClientRect() : null; take(b && b.height <= 80 ? b.top : r.top - 2); } });
+    range.collapse(true);
     const line = y === Infinity ? bottom : y, items = [...e.querySelectorAll(COUNT)].filter(i => !i.parentElement!.closest(COUNT));
     // 条目按文档顺序从上往下排：二分找第一个在收尾线以下的，后面的都藏着（长清单只量 log n 次）
     let lo = 0, hi = items.length; while (lo < hi) { const mid = (lo + hi) >> 1; if (items[mid].getBoundingClientRect().top >= line - 1) hi = mid; else lo = mid + 1; }
-    return {line, hidden: items.length - lo};
+    const hidden = items.length - lo;
+    cutCache.set(e, {key: ckey, rel: line - top, hidden});
+    return {line, hidden};
   }
   let targets: HTMLElement[] = [];
-  function paint(){
+  function paint(reuseCut = false){
     const R = root.getBoundingClientRect(), want: Mark[] = [], S = sheet?.getBoundingClientRect(), top = S ? Math.max(R.top, S.top + 18) : R.top, end = S ? Math.min(R.bottom, S.bottom) : R.bottom;
     const inView = (r: DOMRect, e: HTMLElement) => e === sheet || (r.bottom > top && r.top < end);
     for (const e of list) {
@@ -65,7 +77,7 @@ export function createMore(root: HTMLElement){
       // 朝上的三角放在上边缘外（和“还有 N 项”放在下边缘外对称），贴着纸顶时才放进边缘里
       if (e.scrollTop > 6 && r.top + 4 > top - 18 && r.top < end) want.push([x, Math.round(r.top - 13 > top ? r.top - R.top - 13 : r.top - R.top + 2), '', 'up', e]);
       if (!more) { e.style.removeProperty('--r34-cut'); continue; }
-      const bottom = r.top + e.clientTop + e.clientHeight, c = cut(e, r.top, bottom), px = Math.round(c.line - r.top) + 'px';
+      const bottom = r.top + e.clientTop + e.clientHeight, c = cut(e, r.top, bottom, r.width, reuseCut), px = Math.round(c.line - r.top) + 'px';
       if (e.style.getPropertyValue('--r34-cut') !== px) e.style.setProperty('--r34-cut', px);
       if (inView(r, e)) want.push([x, Math.round(r.bottom + 16 < end ? r.bottom - R.top + 3 : Math.min(r.bottom, end) - R.top - 15), c.hidden > 0 ? `还有 ${c.hidden} 项` : '', 'down', e]);
     }
@@ -86,6 +98,12 @@ export function createMore(root: HTMLElement){
       m.dataset.k = String(i);
       if (m.firstElementChild!.textContent !== t) m.firstElementChild!.textContent = t; if (m.style.transform !== v) m.style.transform = v; });
   }
+  // 改尺寸过渡中直接同步现有标记位置，不隐藏不闪烁；跨窄视图断点（纸面滚动切换）时重找一次滚动区
+  function reposition(){
+    const nextSheet = sheetScrolls();
+    if (nextSheet !== sheet) { find(); paint(false); return; }
+    paint(true);
+  }
   // 点三角：朝那个方向滚大半屏（减少动态效果时直接跳）
   layer.addEventListener('pointerdown', e => {
     const m = (e.target as Element).closest<HTMLElement>('i'), el = m && targets[Number(m.dataset.k)]; if (!m || !el) return;
@@ -93,5 +111,5 @@ export function createMore(root: HTMLElement){
     const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches || root.dataset.motion === 'off';
     el.scrollBy({top: (m.dataset.dir === 'up' ? -1 : 1) * Math.max(60, el.clientHeight * .7), behavior: reduce ? 'auto' : 'smooth'});
   });
-  return {update(){ find(); paint(); }, paint};
+  return {update(){ find(); paint(false); }, paint: () => paint(false), reposition};
 }

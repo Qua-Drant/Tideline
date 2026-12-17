@@ -1,6 +1,6 @@
 // 潮线的主视图：一整张纸。
 // 一次渲染分三步，都在同一帧里：①数据 → 各区域 DOM（没变的区域不动）②量版式、补随手记窗口和航迹 ③风景（按版式缓存）与手绘框。
-// 索引改动、时钟走到下一分钟、窗口改尺寸，都只排一次渲染（requestAnimationFrame 合并）。
+// 索引改动、时钟走到下一分钟、窗口改尺寸，都只排一次渲染（requestAnimationFrame 合并）；尺寸连续变化（侧栏展开收起）时等它停下再排（ui/resize-settle.ts）。
 // 第 4b 期：不再给 createR12Art 传 esc（ink.ts 已删去）；下方各页的 ai（指引页）按 pages/ai.ts 的 createAI 看（原来只写了 refresh）。
 import {ItemView} from 'obsidian';
 import type {WorkspaceLeaf} from 'obsidian';
@@ -34,6 +34,7 @@ import {createProjectPlus} from './ui/project-plus.ts';
 import {createZoteroUi} from './ui/zotero-ui.ts';
 import {createTooltipPreference} from './ui/tooltip-preference.ts';
 import {createTodayReward} from './ui/today-reward.ts';
+import {createResizeSettle} from './ui/resize-settle.ts';
 import {FOLDERS} from './data/index.ts';
 import type {Index} from './data/index.ts';
 import {changesSince} from './changes.ts';
@@ -133,6 +134,8 @@ export class CompassView extends ItemView {
   /** 取消订阅索引改动 */
   declare unsub: ReturnType<Index['subscribe']>;
   declare resize: ResizeObserver;
+  /** 改尺寸后的重画：尺寸停下来再排 */
+  declare resizeSettle: ReturnType<typeof createResizeSettle>;
   /** 排着的那一帧（0 = 没排）与它所在的窗口（视图在弹出窗口里时是那个窗口：主窗口最小化或被挡住时它的动画帧会停） */
   declare raf: number;
   declare rafWin?: Window;
@@ -267,7 +270,8 @@ export class CompassView extends ItemView {
     this.registerDomEvent(this.root, 'pointerdown', e => this.dialDown(e));
     this.registerDomEvent(this.root, 'keydown', e => { void this.dialKey(e); });
     this.unsub = p.index.subscribe(() => this.schedule());
-    this.resize = new ResizeObserver(() => this.schedule()); this.resize.observe(this.root);
+    this.resizeSettle = createResizeSettle(() => this.root.win, () => this.schedule());
+    this.resize = new ResizeObserver(list => { const r = list[list.length - 1].contentRect; this.resizeSettle.resized(r.width, r.height); }); this.resize.observe(this.root);
     this.registerInterval(window.setInterval(() => { const t = p.clock().time; if (t !== this.lastTime) this.schedule(); }, 15000));
     this.render();
     if (p.local && !p.local.onboarded) window.setTimeout(() => this.startVoyage(), 400);
@@ -285,7 +289,7 @@ export class CompassView extends ItemView {
   }
   async onClose(){
     this.todayReward?.leave(); this.projectPlus?.close(); this.taskPlus?.leave(); this.taskPlus?.destroy?.(); window.clearTimeout(this.holdTimer);
-    await this.lower?.close(); this.unsub?.(); this.resize?.disconnect(); this.rafWin?.cancelAnimationFrame(this.raf);
+    await this.lower?.close(); this.unsub?.(); this.resize?.disconnect(); this.resizeSettle?.cancel(); this.rafWin?.cancelAnimationFrame(this.raf);
     if (HOST.root === this.root) {
       HOST.transition?.finish();
       HOST.onTransitionEnd = null;

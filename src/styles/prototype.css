@@ -1881,14 +1881,14 @@
 .compass-root .ob-head{margin-top:14px}
 .compass-root .ob-point small{white-space:nowrap}
 .compass-root #ai.ai-off #handoff-form, .compass-root #ai.ai-off #native-error{display:none!important}
-.compass-root #connection .g28-off{font-size:13px;color:var(--secondary)}
+.compass-root #connection .g28-off{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:13px;color:var(--secondary)}
 .compass-root #connection .g28-connect{margin-left:auto;display:inline-flex;align-items:center;gap:6px;height:32px;padding:0 14px;font-size:13px}
 .compass-root #connection .g28-connect svg{width:16px!important;height:16px!important}
 .compass-root #privacy{display:flex;align-items:center;gap:22px}
 .compass-root .native-permission{display:inline-flex;align-items:baseline;gap:6px;font-size:13px;color:var(--ink)}
 .compass-root .native-permission small{font-size:11.5px;color:var(--secondary)}
 .compass-root .native-permission:hover span{text-decoration:underline;text-underline-offset:4px}
-.compass-root #connection > button.g28-connect{display:inline-flex;width:auto;height:32px;padding:0 14px;place-items:normal}
+.compass-root #connection > button.g28-connect{display:inline-flex;width:auto;height:32px;padding:0 14px;align-items:center;flex:none;white-space:nowrap}
 .compass-root #connection .g28-connect > svg.hand-popup-frame{position:absolute!important;inset:0!important;width:100%!important;height:100%!important}
 .compass-root #connection .g28-connect > :not(.hand-popup-frame){position:relative}
 .compass-root .ob-step{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(260px,.8fr);gap:36px;align-items:center}

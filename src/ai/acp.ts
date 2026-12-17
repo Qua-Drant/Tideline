@@ -9,7 +9,7 @@
 //   代理若请插件读写文件（fs/read_text_file、fs/write_text_file），同样先过 policy.ts，写入经 Obsidian 的接口。
 //   Claude Code 自己读写文件、读文件默认不问：所以给它传 Claude Code 的权限规则（读取前先问 → ask，不能改 → deny）。
 // 只在电脑上用（插件本身 isDesktopOnly）。测试工具里换成 harness/fake-claude.js。
-import {decide, relPath} from './policy.ts';
+import {absPath, decide, relPath} from './policy.ts';
 import type {PolicyLists} from '../data/types.ts';
 import type {
   AcpConfigOption, AcpContentItem, AcpInitResult, AcpLegacyModels, AcpPermissionOption, AcpSession, AcpSessionOptions, AcpSessionResult, AcpSessionUpdate,
@@ -200,12 +200,16 @@ export function createAcpSession({provider, cwd, model, effort, mode, lists, api
     } finally { pendingPerm.delete(token); }
   }
   // 代理请插件读写文件：同样先过保护名单；写入经 Obsidian 的接口（files.read / files.write 由 controller 传进来）
+  // 用 Node 读只认 absPath 解析出的位置：原样的路径会按 Obsidian 进程的当前目录解析，落到仓库外（test/check-ai-read-path.mjs 守着这一处）。
+  // 仓库里的接在仓库根下读（和 Obsidian 读的是同一处），仓库外的问过再读；位置定不下来就不读，也不问
   async function fsRead({path, line, limit}: {path: string; line?: number; limit?: number}){
     const p = policy('Read', {file_path: path});
     if (p.decision === 'deny') throw new Error(p.reason);
+    const rel = relPath(path, cwd), at = absPath(rel ?? path, cwd);
+    if (at === null) throw new Error('定不下这个路径指向哪里，不读：' + path);
     if (p.decision === 'ask') { const a = await ask({tool: 'Read', input: {file_path: path}, policy: p, reason: p.reason}); if (a === 'deny') throw new Error('用户没有同意读取'); if (a === 'session') for (const f of p.folders || []) allowed.add(f); }
-    const rel = relPath(path, cwd); let text = rel !== null ? await files.read(rel) : null;
-    if (text === null) { try { text = fs().readFileSync(path, 'utf8'); } catch { throw Object.assign(new Error('找不到文件：' + path), {code: 'ENOENT'}); } }
+    let text = rel !== null ? await files.read(rel) : null;
+    if (text === null) { try { text = fs().readFileSync(at, 'utf8'); } catch { throw Object.assign(new Error('找不到文件：' + path), {code: 'ENOENT'}); } }
     if (line || limit) { const rows = text.split('\n'), s = Math.max(0, (line || 1) - 1); text = rows.slice(s, limit ? s + limit : undefined).join('\n'); }
     return {content: text};
   }

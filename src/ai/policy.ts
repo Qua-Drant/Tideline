@@ -21,10 +21,19 @@ export function defaultLists(configDir?: string): PolicyLists{
 }
 export const DEFAULT_LISTS = defaultLists();
 
+// 盘符相对路径（C:file、C:..\x）：落在那个盘的“当前目录”下，位置看进程状态，不由这串字和仓库定下来
+const driveRelative = (x: string) => /^[a-zA-Z]:(?!\/)/.test(x);
+// / 分隔的绝对路径消掉 . 与 ..；盘符留在最前，.. 不越过盘根（同 Windows）
+function squash(abs: string): string{
+  const drive = /^[a-zA-Z]:/.exec(abs)?.[0] ?? '', parts: string[] = [];
+  for (const seg of abs.slice(drive.length).split('/')) { if (seg === '..') parts.pop(); else if (seg !== '.' && seg !== '') parts.push(seg); }
+  return drive + '/' + parts.join('/');
+}
 // 仓库里的相对路径；在仓库外返回 null。Windows 上不分大小写
 export function relPath(p: string | null | undefined, root: string): string | null{
   if (p === undefined || p === null || p === '') return '';
   const r = slash(root).replace(/\/+$/, ''), x = slash(p);
+  if (driveRelative(x)) return null;
   const abs = /^([a-zA-Z]:\/|\/)/.test(x) ? x : r + '/' + x;
   const parts: string[] = []; for (const seg of abs.split('/')) { if (seg === '..') parts.pop(); else if (seg !== '.' && seg !== '') parts.push(seg); }
   const norm = (/^[a-zA-Z]:/.test(parts[0] || '') ? '' : '/') + parts.join('/'), rr = (/^[a-zA-Z]:/.test(r) ? '' : '') + r;
@@ -32,6 +41,16 @@ export function relPath(p: string | null | undefined, root: string): string | nu
   if (lower(norm) === lower(rr)) return '';
   if (lower(norm).startsWith(lower(rr) + '/')) return norm.slice(rr.length + 1);
   return null;
+}
+// 替代理读文件时真正打开的位置（/ 分隔）：和以仓库为当前目录打开 p 是同一处，相对路径接在仓库根下，Windows 上 \x 落在仓库所在的盘。
+// 位置定不下来的返回 null，不读：盘符相对路径；\\ 开头的网络路径与设备路径（\\server\share、\\?\、\\.\，读网络路径还会把本机登录凭据交给对方），
+// 以及仓库本身在网络路径上时的相对路径；仓库在 macOS / Linux 上时带盘符的路径（那里它是相对路径）
+export function absPath(p: string | null | undefined, root: string): string | null{
+  const r = slash(root).replace(/\/+$/, ''), x = slash(p), drive = /^[a-zA-Z]:/.exec(r)?.[0];
+  if (driveRelative(x) || x.startsWith('//')) return null;
+  if (/^[a-zA-Z]:\//.test(x)) return drive || r.startsWith('//') ? squash(x) : null;
+  if (r.startsWith('//')) return null;
+  return squash(x.startsWith('/') ? (drive ?? '') + x : r + '/' + x);
 }
 // 一个名单项（文件夹以 / 结尾，或单个文件）是否覆盖 p；scope=true 时，p 是“要搜索的范围”，范围包含了名单项也算
 function hits(p: string, item: string, scope: boolean): boolean{

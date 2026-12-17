@@ -196,6 +196,7 @@ export function createToday({root, art, ui, effortProjects}: {root: HTMLElement;
           h('div', {class: 'investment-smear', 'aria-label': `${t.title}，${t.hours}h，统一 ${v.scale}h 比例尺`}, smearProgressEl(t.hours, v.scale, 310, 'effort-' + t.id)))));
     const pop = $('#today-effort-pop')!;
     pop.hidden = !ui.effortOpen;
+    root.toggleAttribute('data-effort-pop', !pop.hidden); // 纸条开着时“还有 N 项”让开（container.css 据此隐藏；不在根上用 :has()，原因见那条规则）
     if (ui.effortOpen) put('effort-pop', [v.investments, effortSig, effortProjects?.()], pop, () => buildEffortPop(v));
     else delete last['effort-pop'];
     const journal = $('#journal')!, atEnd = journal.scrollHeight - journal.clientHeight - journal.scrollTop < 3;

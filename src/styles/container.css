@@ -666,7 +666,8 @@
 .compass-root #today .investment-label button:hover{text-decoration:underline;text-underline-offset:4px;text-decoration-color:var(--tick)}
 .compass-root #today .investment.is-editing{background:color-mix(in srgb,var(--ink) 6%,transparent);border-radius:7px;padding:4px 7px 6px;margin:-4px -7px 12px}
 .compass-root #today-effort-pop{position:absolute;z-index:46;width:336px;max-width:calc(100% - 16px);padding:12px 14px 12px;background:var(--paper)}
-.compass-root:has(#today-effort-pop:not([hidden]),#project-link-picker) #r33-more{visibility:hidden}
+/* 投入纸条开着、项目关联选择器在时，“还有 N 项”让开。不在 .compass-root 上用 :has()：根上的 :has() 会让页里任何相关的增删改都把整页几千个 path / span 重算样式（点一下任务要多花一两百毫秒）；改由脚本在根上记 data-effort-pop / data-link-picker。 */
+.compass-root[data-effort-pop] #r33-more,.compass-root[data-link-picker] #r33-more{visibility:hidden}
 .compass-root #today-effort-pop .effort-pop-head{display:flex;align-items:center;justify-content:space-between;padding-right:20px}
 .compass-root #today-effort-pop .inline-close{right:10px;top:6px;font-size:20px;line-height:24px}
 .compass-root .effort-pop-form{display:flex;flex-direction:column;gap:8px;margin-top:4px}

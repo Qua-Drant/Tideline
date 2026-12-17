@@ -155,6 +155,8 @@ export function createProjectPlus(view: CompassView){
     }));
   }
 
+  // 摆完选择器后把它在不在页里记在根上：container.css 据此让开“还有 N 项”（不在根上用 :has()，原因见那条规则）
+  function placePicker(){ placeFloatingPicker(); root.toggleAttribute('data-link-picker', !!$('#project-link-picker')); }
   function placeFloatingPicker(){
     const existing = $('#projects #project-link-picker');
     const d = data();
@@ -408,7 +410,7 @@ export function createProjectPlus(view: CompassView){
     if (t.matches?.('[data-plink-query]') && picker && !(e as InputEvent).isComposing) {
       picker.query = t.value;
       lastTypeAt = performance.now();
-      placeFloatingPicker();
+      placePicker();
       view.frames();
     }
   }, {capture: true});
@@ -457,7 +459,7 @@ export function createProjectPlus(view: CompassView){
 
   return {
     layout(){
-      placeFloatingPicker();
+      placePicker();
       if (!onProjects()) return;
       if (editStation?.focus) {
         editStation.focus = false;
@@ -483,6 +485,7 @@ export function createProjectPlus(view: CompassView){
       picker = null;
       editStation = null;
       $('#projects #project-link-picker')?.remove();
+      root.toggleAttribute('data-link-picker', !!$('#project-link-picker'));
     },
   };
 }

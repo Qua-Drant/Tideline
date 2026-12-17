@@ -448,8 +448,13 @@ export class CompassView extends ItemView {
   // 返回 true 表示本帧已 100% 精确落地（无需停下后再重画）；false 表示走了轻量跟手或尚有待补绘，停下 1 帧后收口
   liveResize(width: number, height: number, exact: boolean, updateMore = false): boolean{
     if (!this.root?.isConnected || !(width > 0 && height > 0)) return true;
-    // 换页过场期间不直接写风景以免与过场动画争抢，但必须标 resizeDirty 并返回 false，确保收口或过场结束时补绘，不留旧签名
-    if (this.navigating || this.root.hasAttribute('data-r35-run')) { this.redrawAtRest = true; this.resizeDirty = true; return false; }
+    if (this.navigating) { this.redrawAtRest = true; this.resizeDirty = true; return false; }
+    // 改宽途中若换页过场仍在播（data-r35-run），立即结束过场撤掉位移/裁剪/覆盖层，本帧直接按当前宽度同步，杜绝宽度固定后才突跳
+    if (this.root.hasAttribute('data-r35-run')) {
+      this.redrawAtRest = false;
+      if (HOST.root === this.root) HOST.transition?.finish();
+      else this.root.removeAttribute('data-r35-run');
+    }
     if (!this.sig) return false;
     const p = this.plugin, {date, time} = p.clock();
     const curNonSize = [p.index.version, date, time, this.page, this.ui.detail, this.root.dataset.theme].join('|');
@@ -463,7 +468,7 @@ export class CompassView extends ItemView {
     if (this.page === 'today') {
       if (!this.view) return false;
       const box = this.sheetBox(), rootBox = this.root.getBoundingClientRect();
-      this.today.fit({...box, bottom: box.scroll ? Infinity : rootBox.bottom});
+      this.today.fit({...box, bottom: box.scroll ? Infinity : rootBox.bottom}, exact ? 'settle' : 'live');
       const todo = this.measureFrames(exact);
       if (updateMore) this.more.update(); else this.more.reposition();
       if (this.eventMist?.open) this.eventMist.position();
@@ -481,7 +486,7 @@ export class CompassView extends ItemView {
         this.syncSvgBox(svg, box.width, box.height);
         this.todayReward.show(svg, this.view, p.local?.device?.motion !== 'off' && !this.motionPreference.matches);
         this.applyFrames(todo);
-        if (nonSizeSynced) { this.resizeDirty = false; this.sig = nextSig; return true; }
+        if (nonSizeSynced) { this.today.endResize(); this.resizeDirty = false; this.sig = nextSig; return true; }
         this.resizeDirty = true;
         return false;
       }
@@ -491,7 +496,7 @@ export class CompassView extends ItemView {
       this.saveCachedScene(svg, 'today', ckey, scene);
       this.todayReward.show(svg, this.view, p.local?.device?.motion !== 'off' && !this.motionPreference.matches);
       this.applyFrames(todo);
-      if (nonSizeSynced) { this.resizeDirty = false; this.sig = nextSig; return true; }
+      if (nonSizeSynced) { this.today.endResize(); this.resizeDirty = false; this.sig = nextSig; return true; }
       this.resizeDirty = true;
       return false;
     }
@@ -654,7 +659,7 @@ export class CompassView extends ItemView {
     if (this.settingsPage?.isOpen()) this.settingsPage.close(false);
     // 过场：换页前一刻量下旧画面（新画面在下面同步渲染完后的微任务里量），再用 Web Animations 播放
     if (page !== this.page && this.root.isConnected) HOST.transition?.before(this.page, page);
-    if (this.page === 'today' && page !== 'today') { this.todayReward.leave(); this.ui.effortOpen = false; }
+    if (this.page === 'today' && page !== 'today') { this.today.clearResizeAnchor(); this.todayReward.leave(); this.ui.effortOpen = false; }
     if (this.page === 'projects' && page !== 'projects') this.projectPlus?.close();
     if (this.page === 'tasks' && page !== 'tasks') { this.taskOverlays.close(); this.taskPlus.leave(); }
     if (this.plugin.local && this.plugin.local.lastPage !== page) { this.plugin.local.lastPage = page; void this.plugin.saveSettings?.(); }

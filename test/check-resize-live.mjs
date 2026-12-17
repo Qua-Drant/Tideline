@@ -150,7 +150,8 @@ await ok('src/view.ts：ResizeObserver → resizeSettle → resizeLive.track / r
   assert.match(v, /if \(!this\.resizeDirty && nonSizeSynced && nextSig === this\.sig\) return true;/, '存在待补绘（resizeDirty=true）时禁止与起始 sig 相同短路');
   // ② 防收口取消时钟/索引/非尺寸刷新竞态与过场重叠留旧签名
   assert.match(v, /declare nonSizeSig: string \| null;/, '必须记录上次完整 render() 已同步的非尺寸签名 nonSizeSig');
-  assert.match(v, /if \(this\.navigating \|\| this\.root\.hasAttribute\('data-r35-run'\)\) \{ this\.redrawAtRest = true; this\.resizeDirty = true; return false; \}/, '换页过场中跳过 liveResize 必须返回 false 并标 resizeDirty，防止误取消收口留旧签名');
+  assert.match(v, /if \(this\.navigating\) \{ this\.redrawAtRest = true; this\.resizeDirty = true; return false; \}/, '同步换页导航中跳过 liveResize 必须返回 false 并标 resizeDirty');
+  assert.match(v, /if \(this\.root\.hasAttribute\('data-r35-run'\)\) \{\s*this\.redrawAtRest = false;\s*if \(HOST\.root === this\.root\) HOST\.transition\?\.finish\(\);/, '改宽途中遇到换页过场（data-r35-run）须立即结束过场并本帧跟手同步，杜绝宽度固定后突跳');
   assert.match(v, /if \(exact && !nonSizeSynced\) return false;/, '非尺寸状态变化时禁止 liveResize 提交过期模型签名');
   assert.match(v, /const hadScheduled = !!this\.raf;[\s\S]*?hadScheduled \|\| this\.nonSizeSig !== curNonSize \|\| this\.root\.hasAttribute\('data-r35-run'\)/, 'renderResize 遇到排队渲染、非尺寸变化或过场重叠时优先完整 render()');
   // ④ 真 LRU 命中提升顺序 + 迁窗立即清旧 ownerDocument 引用
@@ -163,6 +164,18 @@ await ok('src/view.ts：ResizeObserver → resizeSettle → resizeLive.track / r
   assert.ok(liveBody.length > 0, '未定位到 liveResize 方法体');
   assert.ok(liveBody.indexOf('this.more.reposition()') < liveBody.indexOf('this.lower.syncScenery('), 'more 同步须位于 lower.syncScenery 之前（先读后写）');
   assert.ok(liveBody.indexOf('this.measureFrames(exact)') < liveBody.indexOf('this.lower.syncScenery('), 'measureFrames 须位于 SVG 写入之前');
+  assert.ok(liveBody.indexOf("this.today.fit(") < liveBody.indexOf("this.sceneCacheKey('today'"), '今日页 fit 恢复滚动位须位于 sceneCacheKey 与 scenery 生成遮罩之前');
+});
+
+await ok('src/pages/today.ts：随手记折返滚位锚点守卫（贴底/中段/主动上滚三态不误清 journalFollow，收口前先复原再生成遮罩）', () => {
+  const t = read('src/pages/today.ts');
+  assert.match(t, /function captureResizeAnchor\(/, '首次变宽前须捕获随手记贴底状态与滚动锚点');
+  assert.match(t, /function restoreJournal\(/, '过渡帧与收口帧须按锚点恢复随手记 scrollTop');
+  assert.match(t, /function fit\(box: SheetBox, mode\?: 'live' \| 'settle'\)/, 'today.fit 须区分 live 与 settle，避免过渡期被动重排误清 journalFollow');
+  assert.match(t, /function endResize\(/, '收口或精确落地后须提交新静止态并释放过渡锚点');
+  assert.match(t, /for \(const ev of \['wheel', 'pointerdown', 'touchstart', 'keydown'\]/, '用户主动滚动交互须立即清除旧锚点，不与用户抢滚动条');
+  const fitBody = t.slice(t.indexOf('function fit(box: SheetBox'), t.indexOf('function placeEffortPop()'));
+  assert.ok(fitBody.indexOf('alignJournal(journal, !activeAnchor)') < fitBody.indexOf('restoreJournal(journal, activeAnchor)'), '须先对齐 paddingBottom 再恢复随手记滚位，防止中段滚位被错误吸底或截断');
 });
 
 await ok('S3 视觉防退化：灯塔遮罩不溢出 .rail（x=0, width=w），今日页遮罩内水纹不逐笔套 <g transform>（保留 ClearType）', () => {

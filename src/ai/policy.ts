@@ -39,18 +39,30 @@ export function relPath(p: string | null | undefined, root: string): string | nu
   const norm = (/^[a-zA-Z]:/.test(parts[0] || '') ? '' : '/') + parts.join('/'), rr = (/^[a-zA-Z]:/.test(r) ? '' : '') + r;
   const lower = (s: string) => s.toLowerCase();
   if (lower(norm) === lower(rr)) return '';
-  if (lower(norm).startsWith(lower(rr) + '/')) return norm.slice(rr.length + 1);
+  // 剥掉仓库根后剩下的必须是干净的相对路径：段里带冒号（Y:\x、a.md:流）拼回仓库根时会被当成另一盘或备用数据流，算仓库外
+  if (lower(norm).startsWith(lower(rr) + '/')) { const rel = norm.slice(rr.length + 1); return rel.includes(':') ? null : rel; }
   return null;
 }
-// 替代理读文件时真正打开的位置（/ 分隔）：和以仓库为当前目录打开 p 是同一处，相对路径接在仓库根下，Windows 上 \x 落在仓库所在的盘。
+// 以仓库为当前目录打开 p 时的确切位置（/ 分隔）：相对路径接在仓库根下，Windows 上 \x 落在仓库所在的盘。
 // 位置定不下来的返回 null，不读：盘符相对路径；\\ 开头的网络路径与设备路径（\\server\share、\\?\、\\.\，读网络路径还会把本机登录凭据交给对方），
-// 以及仓库本身在网络路径上时的相对路径；仓库在 macOS / Linux 上时带盘符的路径（那里它是相对路径）
+// 以及仓库本身在网络路径上时的相对路径；仓库在 macOS / Linux 上时带盘符的路径（那里它是相对路径）；
+// 盘符之后还有冒号（另一盘、备用数据流），或段尾带点、空格（Windows 打开时会去掉）：打开的不是这串字
 export function absPath(p: string | null | undefined, root: string): string | null{
   const r = slash(root).replace(/\/+$/, ''), x = slash(p), drive = /^[a-zA-Z]:/.exec(r)?.[0];
   if (driveRelative(x) || x.startsWith('//')) return null;
-  if (/^[a-zA-Z]:\//.test(x)) return drive || r.startsWith('//') ? squash(x) : null;
-  if (r.startsWith('//')) return null;
-  return squash(x.startsWith('/') ? (drive ?? '') + x : r + '/' + x);
+  let at: string;
+  if (/^[a-zA-Z]:\//.test(x)) { if (!drive && !r.startsWith('//')) return null; at = squash(x); }
+  else if (r.startsWith('//')) return null;
+  else at = squash(x.startsWith('/') ? (drive ?? '') + x : r + '/' + x);
+  return /:|[. ](\/|$)/.test(at.replace(/^[a-zA-Z]:/, '')) ? null : at;
+}
+// 代理给的路径只在这里解析一次：at 是要打开的确切位置，rel 是它在仓库里的相对路径（仓库外为 null），rel 拼回仓库根正好是 at。
+// 授权、确认卡片、经 Obsidian 读和经 Node 读都用这一个结果；位置定不下来，或拼回仓库根对不上，返回 null，不读
+export function locate(p: string | null | undefined, root: string): {at: string; rel: string | null} | null{
+  const at = absPath(p, root); if (at === null) return null;
+  const rel = relPath(at, root); if (rel === null) return {at, rel};
+  const back = absPath(rel, root);
+  return back !== null && relPath(back, root) === rel ? {at: back, rel} : null;
 }
 // 一个名单项（文件夹以 / 结尾，或单个文件）是否覆盖 p；scope=true 时，p 是“要搜索的范围”，范围包含了名单项也算
 function hits(p: string, item: string, scope: boolean): boolean{

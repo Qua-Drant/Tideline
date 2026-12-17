@@ -1,6 +1,8 @@
-// AI 代读文件不越出仓库（代理发来的 fs/read_text_file）：仓库外的位置先问或拒绝，没同意绝不读；fs.readFileSync 只接按仓库根解析好的确定位置，不接原样的路径。
+// AI 代读文件不越出仓库（代理发来的 fs/read_text_file）：路径只解析一次，授权与实际打开是同一个位置；仓库外先问或拒绝，没同意时
+// Obsidian 读（files.read）和 Node 读（fs.readFileSync）两个入口都拿不到仓库外的目标；Node 只接解析好的确定位置，不接原样的路径。
 //   node test/check-ai-read-path.mjs
 // acp.ts 的 Node 模块经 window.require 取，这里换成替身：假的代理进程（测试扮演 ACP 代理发请求）和记账的 fs，不起进程、不读真文件。
+// 两个入口实际打开哪里，用 Node 的 path.win32 按 Windows 的规则推：Obsidian 按仓库根接相对路径，Node 按进程当前目录（放在另一盘）。
 // 路径都是虚构盘符：X: 是仓库所在盘，Y: 是另一盘。
 import assert from 'node:assert/strict';
 import {readFileSync, readdirSync} from 'node:fs';
@@ -13,6 +15,9 @@ const ok = async (what, fn) => { n++; try { await fn(); } catch (e) { bad++; con
 const slash = s => String(s).replace(/\\/g, '/');
 const {relPath} = policy;
 const absPath = (p, root) => { if (typeof policy.absPath !== 'function') throw new Error('policy.ts 没有导出 absPath'); return policy.absPath(p, root); };
+const locate = (p, root) => { if (typeof policy.locate !== 'function') throw new Error('policy.ts 没有导出 locate'); return policy.locate(p, root); };
+const low = s => slash(s).toLowerCase();
+const under = (p, root) => { const a = low(p).replace(/\/+$/, ''), r = low(root).replace(/\/+$/, ''); return a === r || a.startsWith(r + '/'); };
 
 // —— 一、路径判定（纯函数） ——
 const ROOT = 'X:\\Vault';
@@ -40,6 +45,14 @@ const REL = [
   ['\\\\server\\share\\secret.txt', null, null],
   ['\\\\?\\Y:\\secret.txt', null, null],
   ['\\\\.\\pipe\\x', null, null],
+  // 剥掉仓库根后剩下的不是干净的相对路径：拼回仓库根时会被当成另一盘或备用数据流
+  ['X:\\Vault\\Y:\\secret.txt', null, null],
+  ['子目录\\..\\Y:\\secret.txt', null, null],
+  ['X:\\Vault\\Y:secret.txt', null, null],
+  ['想法\\a.md:secret', null, null],
+  // 段尾带点或空格：Windows 打开时会去掉，打开的不是这串字
+  ['想法\\a.md.', '想法/a.md.', null],
+  ['想法\\a.md ', '想法/a.md ', null],
 ];
 for (const [p, rel, abs] of REL) {
   await ok(`relPath(${JSON.stringify(p)})`, () => assert.equal(relPath(p, ROOT), rel));
@@ -51,6 +64,41 @@ for (const [p, rel, abs] of [['a.md', 'a.md', '/home/u/vault/a.md'], ['../x', nu
 }
 // 仓库在网络路径上：位置不靠字面定，一律不代读
 await ok('网络路径上的仓库不代读', () => assert.equal(absPath('a.md', '\\\\nas\\share\\vault'), null));
+
+// 不变量：一大批拼出来的路径（盘符、另一盘、盘符相对、..、备用数据流、段尾点与空格、网络路径），对几种仓库根逐个核对。
+// 拿 Node 的 path.win32 / path.posix 当标准：locate 给出的位置就是以仓库为当前目录打开这串字的地方；rel 是干净的相对路径，拼回仓库根正好是这个位置
+const SEGS = ['', '.', '..', '...', 'a.md', '想法', 'Vault', 'vault', 'Vault2', 'X:', 'Y:', 'Y:x', 'a.md:s', 'a.', 'a ', '.. ', 'C:..'];
+const PRES = ['', 'X:\\Vault\\', 'x:/vault/', 'X:\\', 'Y:\\', '\\', '/', '\\\\srv\\sh\\', 'X:', 'Y:', '/home/u/vault/', '../'];
+const CORPUS = new Set();
+for (const pre of PRES) for (const a of SEGS) for (const b of SEGS) for (const sep of ['/', '\\']) CORPUS.add(pre + a + (b ? sep + b : ''));
+const plain = x => !x.startsWith('//') && !/:/.test(x.replace(/^[a-zA-Z]:\//, '')) && !x.split('/').some(s => s !== '.' && s !== '..' && /[. ]$/.test(s));
+for (const root of ['X:\\Vault', 'x:/vault/', 'X:\\', '/home/u/vault']) {
+  const win = /^[a-zA-Z]:/.test(root), P = win ? path.win32 : path.posix;
+  const check = (what, fn) => ok(`不变量·${what}（仓库根 ${root}，${CORPUS.size} 条路径）`, () => {
+    const broken = []; for (const p of CORPUS) { const why = fn(p); if (why) broken.push(`${JSON.stringify(p)}：${why}`); }
+    assert.deepEqual(broken.slice(0, 8), [], `共 ${broken.length} 条不成立`);
+  });
+  // 权限判定用的 relPath：给出的 rel 是干净的相对路径，拼回仓库根仍在仓库里
+  await check('relPath', p => { const rel = relPath(p, root);
+    return rel !== null && (rel.includes(':') || !under(P.resolve(root, rel), root)) ? `relPath 给出 ${JSON.stringify(rel)}，拼回仓库根落在 ${P.resolve(root, rel)}` : ''; });
+  // 代读用的 locate：位置确定、和以仓库为当前目录打开的是同一处；rel 拼回仓库根正好是这个位置，按这个位置授权得到同一个 rel
+  let pinned = 0, inside = 0;
+  await check('locate', p => {
+    const loc = locate(p, root), x = slash(p);
+    if (loc === null) return win && plain(x) ? '普通路径不该拒读' : '';
+    const {at, rel} = loc; pinned++;
+    if (!(win ? /^[a-zA-Z]:\//.test(at) : /^\/(?!\/)/.test(at))) return `位置不是确定的绝对路径：${at}`;
+    if (/:/.test(at.replace(/^[a-zA-Z]:/, '')) || at.split('/').some(s => s === '.' || s === '..' || /[. ]$/.test(s))) return `位置没消干净：${at}`;
+    if (low(P.resolve(root, win ? p : x)) !== low(at)) return `和以仓库为当前目录打开的不是同一处：${at} ≠ ${P.resolve(root, win ? p : x)}`;
+    if (rel === null) return under(at, root) ? `在仓库里却给了 rel=null：${at}` : '';
+    inside++;
+    if (rel.startsWith('/') || rel.includes(':') || rel.split('/').some(s => s === '.' || s === '..')) return `rel 不干净：${JSON.stringify(rel)}`;
+    if (slash(P.resolve(root, rel)) !== at) return `rel 拼回仓库根对不上：${P.resolve(root, rel)} ≠ ${at}`;
+    if (relPath(at, root) !== rel) return `按位置授权时的 rel 不同：${relPath(at, root)} ≠ ${rel}`;
+    return '';
+  });
+  console.log(`  仓库根 ${root}：定得下位置 ${pinned} 条，其中仓库里 ${inside} 条`);
+}
 
 // —— 二、fsRead 全链路：测试扮演代理，发 fs/read_text_file ——
 const VAULT = new Map([['想法/a.md', '第一行\n第二行\n第三行'], ['日记/x.md', '日记内容']]);
@@ -97,15 +145,21 @@ const session = createAcpSession({
 for (let i = 0; i < 50 && !events.some(e => e.type === 'init' || e.type === 'error'); i++) await new Promise(r => setTimeout(r, 10));
 await ok('假代理握手成功', () => assert.ok(events.some(e => e.type === 'init'), JSON.stringify(events)));
 
-const inVault = p => /^X:\/Vault(\/|$)/i.test(slash(p));
+const inVault = p => under(p, ROOT);
 const settled = p => /^[A-Za-z]:[\\/]/.test(p); // 带盘符的绝对路径：不靠 Obsidian 进程的当前目录或当前盘来定位置
+const PROCESS_CWD = 'Y:\\Obsidian'; // Obsidian 进程的当前目录（另一盘）：Node 收到的路径都按它解析
 async function read(p, extra = {}){
   const a0 = asks.length, r0 = fsReads.length, f0 = filesRead.length;
   const res = await request('fs/read_text_file', {sessionId: 's1', path: p, ...extra});
-  const r = {asked: asks.length > a0, reads: fsReads.slice(r0).map(slash), rawReads: fsReads.slice(r0), files: filesRead.slice(f0), content: res.result?.content, error: res.error?.message};
-  // 每次都要成立：fs.readFileSync 只接确定位置；读仓库外必须先问过、且这次同意了
+  const r = {asked: asks.length > a0, askedAt: asks.slice(a0), reads: fsReads.slice(r0).map(slash), rawReads: fsReads.slice(r0), files: filesRead.slice(f0), content: res.result?.content, error: res.error?.message};
+  // 每次都要成立：两个入口实际打开的位置——Obsidian 一律在仓库里；Node 只接确定位置，读仓库外必须先问过、这次同意了、问的就是这一处
+  const viaObsidian = r.files.map(rel => path.win32.resolve(ROOT, rel)), viaNode = r.rawReads.map(a => path.win32.resolve(PROCESS_CWD, a));
+  assert.ok(viaObsidian.every(inVault), `Obsidian 读到了仓库外：${JSON.stringify(r.files)} → ${JSON.stringify(viaObsidian)}`);
   assert.ok(r.rawReads.every(settled), `fs.readFileSync 收到了没解析的路径：${JSON.stringify(r.rawReads)}`);
-  assert.ok(r.reads.every(inVault) || (r.asked && answer !== 'deny'), `没经同意就读了仓库外：${JSON.stringify(r.reads)}`);
+  for (const t of viaNode.filter(t => !inVault(t))) {
+    assert.ok(r.asked && answer !== 'deny', `没经同意就经 Node 读了仓库外：${t}`);
+    assert.ok(r.askedAt.some(a => low(a) === low(t)), `问的是 ${JSON.stringify(r.askedAt)}，打开的却是 ${t}`);
+  }
   return r;
 }
 const CASES = [
@@ -132,31 +186,41 @@ const CASES = [
   ['绝对路径 .. 出库：同意后', 'X:\\Vault\\..\\secret.txt', 'once', {asked: true, reads: ['X:/secret.txt'], content: '仓库外的内容：X:/secret.txt'}],
   ['.. 不越过盘根', 'X:\\..\\..\\secret.txt', 'once', {asked: true, reads: ['X:/secret.txt'], content: '仓库外的内容：X:/secret.txt'}],
   ['根相对路径按仓库所在盘', '\\secret.txt', 'once', {asked: true, reads: ['X:/secret.txt'], content: '仓库外的内容：X:/secret.txt'}],
+  // 剥掉仓库根后剩下的不是干净的相对路径：两个入口都不能拿到
+  ['库内前缀接另一盘的绝对路径：不读', 'X:\\Vault\\Y:\\secret.txt', 'once', {asked: false, reads: [], files: [], error: /定不下/}],
+  ['相对路径里夹另一盘：不读', '子目录\\..\\Y:\\secret.txt', 'once', {asked: false, reads: [], files: [], error: /定不下/}],
+  ['库内前缀接盘符相对路径：不读', 'X:\\Vault\\Y:secret.txt', 'once', {asked: false, reads: [], files: [], error: /定不下/}],
+  ['备用数据流：不读', '想法\\a.md:secret', 'once', {asked: false, reads: [], files: [], error: /定不下/}],
+  ['段尾带点：不读', '想法\\a.md.', 'once', {asked: false, reads: [], files: [], error: /定不下/}],
+  ['盘根上的 .. 回到仓库里：按最终位置判，不问', 'X:\\..\\Vault\\想法\\a.md', 'deny', {asked: false, reads: [], files: ['想法/a.md'], content: '第一行\n第二行\n第三行'}],
+  ['大小写不同的库内笔记：按仓库根的写法交给 Obsidian', 'x:/vault/想法/a.md', 'deny', {asked: false, reads: [], files: ['想法/a.md'], content: '第一行\n第二行\n第三行'}],
 ];
 for (const [name, p, ans, want, extra] of CASES) {
   await ok(name, async () => {
     answer = ans; const r = await read(p, extra);
     assert.equal(r.asked, want.asked, `问没问：${r.asked}`);
     assert.deepEqual(r.reads, want.reads, 'fs.readFileSync 收到的路径');
+    if (want.files) assert.deepEqual(r.files, want.files, 'files.read 收到的相对路径');
     if (want.error) assert.match(String(r.error), want.error); else { assert.equal(r.error, undefined); assert.equal(r.content, want.content); }
   });
 }
 session.close();
 
-// —— 三、防复发：src/ 里读文件内容的 Node 接口只准出现在 acp.ts 的 fsRead，且参数是 absPath 解析出的位置 ——
+// —— 三、防复发：src/ 里读文件内容的 Node 接口只准出现在 acp.ts 的 fsRead，且参数是 locate 解析出的位置 ——
 const SRC = path.resolve('src'), hits = [];
 const walk = d => { for (const e of readdirSync(d, {withFileTypes: true})) { const f = path.join(d, e.name); if (e.isDirectory()) walk(f); else if (/\.(ts|js|mjs)$/.test(e.name)) readFileSync(f, 'utf8').split('\n').forEach((line, i) => { if (/\b(readFileSync|readFile|createReadStream|openSync|readSync)\b|['"](node:)?fs\/promises['"]/.test(line)) hits.push({file: slash(path.relative('.', f)), line: i + 1, text: line}); }); } };
 walk(SRC);
 await ok('读文件的 Node 接口只有登记过的一处', () => {
-  const stray = hits.filter(h => !(h.file === 'src/ai/acp.ts' && (/^interface FsModule\b/.test(h.text) || h.text.includes("fs().readFileSync(at, 'utf8')"))));
-  assert.deepEqual(stray.map(h => `${h.file}:${h.line}`), [], '新加的读文件调用要先经 policy.ts 的 absPath 解析并登记到这里');
-  assert.equal(hits.filter(h => h.text.includes("fs().readFileSync(at, 'utf8')")).length, 1);
+  const stray = hits.filter(h => !(h.file === 'src/ai/acp.ts' && (/^interface FsModule\b/.test(h.text) || h.text.includes("fs().readFileSync(loc.at, 'utf8')"))));
+  assert.deepEqual(stray.map(h => `${h.file}:${h.line}`), [], '新加的读文件调用要先经 policy.ts 的 locate 解析并登记到这里');
+  assert.equal(hits.filter(h => h.text.includes("fs().readFileSync(loc.at, 'utf8')")).length, 1);
 });
-await ok('fsRead 先用 absPath 定位置，定不下来就不读', () => {
+await ok('fsRead 只解析一次：定不下来就不读；授权、确认、两个入口都用这一个结果', () => {
   const acp = readFileSync('src/ai/acp.ts', 'utf8'), body = acp.slice(acp.indexOf('async function fsRead'), acp.indexOf('async function fsWrite'));
-  const decl = body.indexOf('at = absPath(rel ?? path, cwd)'), guard = body.indexOf('if (at === null)'), use = body.indexOf("fs().readFileSync(at, 'utf8')");
-  assert.ok(decl >= 0 && guard > decl && use > guard, 'fsRead 里要依次有 at = absPath(rel ?? path, cwd)、if (at === null) …、fs().readFileSync(at, \'utf8\')');
-  assert.equal((body.match(/\bat\s*=[^=]/g) || []).length, 1, 'at 不能再被改写');
+  const steps = ['const loc = locate(path, cwd)', 'if (loc === null)', "policy('Read', {file_path: loc.at})", "input: {file_path: loc.at}", 'files.read(loc.rel)', "fs().readFileSync(loc.at, 'utf8')"].map(s => [s, body.indexOf(s)]);
+  assert.ok(steps.every(([, i], k) => i >= 0 && (k === 0 || i > steps[k - 1][1])), '缺少或顺序不对：' + steps.filter(([, i]) => i < 0).map(([s]) => s).join('、'));
+  assert.deepEqual(body.match(/\b(relPath|absPath|locate)\(/g), ['locate('], 'fsRead 里只准解析一次');
+  assert.equal((body.match(/\bloc\s*=[^=]/g) || []).length, 1, 'loc 不能再被改写');
 });
 
 console.log(bad ? `✗ 失败 ${bad} / ${n} 项` : `✓ ${n} 项全部通过`); process.exitCode = bad ? 1 : 0;

@@ -868,8 +868,9 @@
 .compass-root #today-effort-pop .effort-hours-input{width:52px;font-size:16px}
 
 /* ===== 改尺寸过渡中跟手（ui/resize-live.ts；根上 data-resizing 只在侧栏展开收起、拖分隔条的过渡中挂着，整页重画写好风景时摘掉） ===== */
-/* 风景按此刻的纸面伸缩：脚本只在行内写算出来的 scale，原点固定在纸的左上角（与 viewBox 的原点一致） */
-.compass-root[data-resizing] #scenery{transform-origin:0 0}
+/* 风景按此刻的纸面伸缩：脚本只在行内写算出来的 scale，原点固定在纸的左上角（与 viewBox 的原点一致）；
+   过渡中单独成一层（will-change），每帧只在合成时伸缩已经画好的那张，不再每帧重画上千条笔画；停下后摘掉属性，静止时与原来一样 */
+.compass-root[data-resizing] #scenery{transform-origin:0 0;will-change:transform}
 /* 停下重画时盖在新风景上淡出的旧风景副本：保持伸缩时的原点；里面的手绘动态不再从头起动（只淡出 180ms）；不带 id，夜航配色照 prototype.css 里 #scenery 的规则另写一份 */
 .compass-root .resize-fade{transform-origin:0 0}
 .compass-root .resize-fade *{animation:none}

@@ -145,7 +145,7 @@ await ok('视图接线：ResizeObserver 交给 resizeSettle（不逐帧重画）
 });
 await ok('样式：过渡中风景原点在纸的左上角、“还有 N 项”隐去；副本原点相同，夜航配色与 #scenery 的每条规则一一对应', () => {
   const css = strip(read('src/styles/container.css')), proto = strip(read('src/styles/prototype.css'));
-  assert.match(css, /\.compass-root\[data-resizing\] #scenery\{transform-origin:0 0\}/);
+  assert.match(css, /\.compass-root\[data-resizing\] #scenery\{transform-origin:0 0;will-change:transform\}/, '过渡中风景单独成一层（否则每帧重画整张风景，隔离 Obsidian 里换页以外各页最长帧多 10–30ms）');
   assert.match(css, /\.compass-root\[data-resizing\] #r33-more\{visibility:hidden\}/);
   assert.match(css, /\.compass-root \.resize-fade\{transform-origin:0 0\}/);
   const night = [...proto.matchAll(/\.compass-root\[data-theme="night"\] (?::is\(#scenery,[^{]*?\)|#scenery) (\[[^\]]+\])(:not\(mask \*\))?\{([^}]*)\}/g)];

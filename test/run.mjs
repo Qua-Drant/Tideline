@@ -1,4 +1,4 @@
-// npm test 的入口：16 个纯 Node 检查（不需要浏览器、不需要本地服务），逐个跑，任何一个失败就整体失败。
+// npm test 的入口：17 个纯 Node 检查（不需要浏览器、不需要本地服务），逐个跑，任何一个失败就整体失败。
 // 检查直接 import src/ 的 .ts（Node 的类型剥离，需要 Node 22.18+ / 24）。都以仓库根为工作目录：node test/run.mjs，或单跑 node test/check-xxx.mjs。
 // 浏览器检查与真实 Obsidian 检查不在这里（私有工具，不随公开仓库发布）。
 import {spawnSync} from 'node:child_process';
@@ -17,6 +17,7 @@ const CHECKS = [
   'check-ai-read-path.mjs', // AI 代读文件不越出仓库：仓库外先问或拒绝，fs 只读按仓库根解析好的位置
   'check-ai-markdown.mjs',  // AI 回答渲染（P2-3）
   'check-guidance-flags.mjs', // 指引页旗子分页与居中挂点（issue #3）
+  'check-guidance-header.mjs', // 指引页顶栏：接入 AI 助手按钮内容垂直居中、不压窄不折行，提示文字一行省略（层叠算出生效值）
   'check-ai-default-off.mjs', // AI 助手默认关闭：首次起航与指引页在使用者开启前不探测本机代理
   'check-style-isolation.mjs', // 输入光标可见性、宿主/第三方主题隔离、悬空 CSS 变量与 !important 门禁（#13、#17-A）
   'check-thought-menu.mjs', // 思索页想法流声明式单实例菜单（防重复追加 .temporary-menu）、默认全部筛选与转化流转（#18-2）

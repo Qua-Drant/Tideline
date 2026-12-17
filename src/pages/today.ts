@@ -70,8 +70,13 @@ export function createToday({root, art, ui, effortProjects}: {root: HTMLElement;
   const last: Record<string, string> = {}; // 每块区域上次的输入
   let journalSeen = false;
   interface JournalAnchor { pinned: boolean; top: number; idx: number; offset: number; maxScroll: number }
+  const JOURNAL_INTENT_EVENTS = ['wheel', 'pointerdown', 'touchstart', 'keydown'] as const;
   const journalEl = $('#journal')!;
   let journalAnchor: JournalAnchor | null = null, journalRest: JournalAnchor | null = null, journalUserAway = false, journalWriting = false;
+  let journalUserPending = false, journalExpectedTop: number | null = null, journalPendingTimer = 0, journalPendingWin: Window | null = null;
+  function clearPendingTimer(){
+    if (journalPendingTimer) { journalPendingWin?.clearTimeout(journalPendingTimer); journalPendingTimer = 0; journalPendingWin = null; }
+  }
   function measureJournal(el: HTMLElement): JournalAnchor{
     const maxScroll = Math.max(0, el.scrollHeight - el.clientHeight), top = el.scrollTop;
     const pinned = !!ui.journalFollow || (maxScroll > 1 ? maxScroll - top < 3 : !journalUserAway);
@@ -97,7 +102,10 @@ export function createToday({root, art, ui, effortProjects}: {root: HTMLElement;
   }
   function restoreJournal(el: HTMLElement, anchor: JournalAnchor){
     const maxScroll = Math.max(0, el.scrollHeight - el.clientHeight);
-    if (anchor.pinned || ui.journalFollow) { el.scrollTop = el.scrollHeight; return; }
+    if (anchor.pinned || ui.journalFollow) {
+      if (Math.abs(el.scrollTop - maxScroll) > 1) el.scrollTop = el.scrollHeight;
+      return;
+    }
     const rows = [...el.children] as HTMLElement[];
     let target = anchor.top;
     if (rows.length) {
@@ -105,29 +113,67 @@ export function createToday({root, art, ui, effortProjects}: {root: HTMLElement;
       const rTop = row.getBoundingClientRect().top - el.getBoundingClientRect().top + el.scrollTop;
       target = rTop + anchor.offset;
     }
-    el.scrollTop = Math.max(0, Math.min(maxScroll, target));
+    const clamped = Math.max(0, Math.min(maxScroll, target));
+    if (Math.abs(el.scrollTop - clamped) > 1) el.scrollTop = clamped;
   }
   const onJournalIntent = () => {
+    clearPendingTimer();
     journalAnchor = null;
-    ui.journalFollow = false;
     journalRest = null;
+    ui.journalFollow = false;
+    journalUserPending = true;
+    journalExpectedTop = journalEl.scrollTop;
+    const win = sec.win || window;
+    journalPendingWin = win;
+    journalPendingTimer = win.setTimeout(() => {
+      journalPendingTimer = 0;
+      journalPendingWin = null;
+      if (!journalUserPending) return;
+      journalUserPending = false;
+      journalExpectedTop = null;
+      const cur = measureJournal(journalEl);
+      journalRest = cur;
+      if (cur.maxScroll > 1) journalUserAway = !cur.pinned;
+    }, 180);
   };
-  for (const ev of ['wheel', 'pointerdown', 'touchstart', 'keydown'] as const) journalEl.addEventListener(ev, onJournalIntent, {passive: true});
-  journalEl.addEventListener('scroll', () => {
-    if (journalAnchor || journalWriting) return;
+  const onJournalScroll = () => {
+    if (journalWriting) return;
+    if (journalExpectedTop !== null && Math.abs(journalEl.scrollTop - journalExpectedTop) <= 1) return;
+    clearPendingTimer();
+    journalUserPending = false;
+    journalAnchor = null;
+    journalExpectedTop = null;
+    ui.journalFollow = false;
     const cur = measureJournal(journalEl);
     journalRest = cur;
     if (cur.maxScroll > 1) journalUserAway = !cur.pinned;
-  }, {passive: true});
+  };
+  for (const ev of JOURNAL_INTENT_EVENTS) journalEl.addEventListener(ev, onJournalIntent, {passive: true});
+  journalEl.addEventListener('scroll', onJournalScroll, {passive: true});
   function endResize(){
     if (!journalAnchor) return;
     const pinned = journalAnchor.pinned || !!ui.journalFollow;
     journalAnchor = null;
+    journalExpectedTop = null;
     ui.journalFollow = false;
     journalUserAway = !pinned;
     journalRest = {...measureJournal(journalEl), pinned};
   }
-  function clearResizeAnchor(){ journalAnchor = null; }
+  function clearResizeAnchor(){
+    clearPendingTimer();
+    journalAnchor = null;
+    journalUserPending = false;
+    journalExpectedTop = null;
+  }
+  function destroy(){
+    clearPendingTimer();
+    journalAnchor = null;
+    journalRest = null;
+    journalUserPending = false;
+    journalExpectedTop = null;
+    for (const ev of JOURNAL_INTENT_EVENTS) journalEl.removeEventListener(ev, onJournalIntent);
+    journalEl.removeEventListener('scroll', onJournalScroll);
+  }
   // 输入没变就不动；变了就按 build 整块重建（和原来整段重写 innerHTML 的时机一样）
   const put = (key: string, input: unknown, el: Element, build: () => Child) => { const k = JSON.stringify(input); if (last[key] === k) return false; last[key] = k; setNodes(el, build); return true; };
   const detail = (t: IndexTask) => h('div', {class: 'detail-inline', 'data-detail-for': t.id},
@@ -302,9 +348,17 @@ export function createToday({root, art, ui, effortProjects}: {root: HTMLElement;
   // 版式测量之后的几件事（原型 fitJournalViewport / fitOtherTasks / drawTrail）：都在同一帧里先读后写
   function fit(box: SheetBox, mode?: 'live' | 'settle'){
     const journal = $('#journal')!, form = $('#journal-form')!, wrap = $('.other-task-items');
-    if (mode && !journalAnchor) journalAnchor = captureResizeAnchor(journal);
-    const activeAnchor = journalAnchor;
-    const followAtStart = !activeAnchor && !!ui.journalFollow;
+    if (journalUserPending && journalExpectedTop !== null && Math.abs(journal.scrollTop - journalExpectedTop) > 1) {
+      clearPendingTimer();
+      journalUserPending = false;
+      journalExpectedTop = null;
+      const landed = measureJournal(journal);
+      journalRest = landed;
+      if (landed.maxScroll > 1) journalUserAway = !landed.pinned;
+    }
+    if (mode && !journalAnchor && !journalUserPending) journalAnchor = captureResizeAnchor(journal);
+    const activeAnchor = journalUserPending ? null : journalAnchor;
+    const followAtStart = !activeAnchor && !journalUserPending && !!ui.journalFollow;
     const top = journal.getBoundingClientRect().top, formH = form.getBoundingClientRect().height;
     const rows = wrap && !wrap.querySelector('.detail-inline') ? [...wrap.children] : [];
     if (wrap) { wrap.style.removeProperty('max-height'); wrap.classList.remove('tl-fit'); }
@@ -321,11 +375,15 @@ export function createToday({root, art, ui, effortProjects}: {root: HTMLElement;
       if (fitH > 0) { wrap!.style.maxHeight = fitH + 'px'; wrap!.classList.add('tl-fit'); } // tl-fit：flex 0 1 auto（container.css；原来写在行内）
       trail(ys);
       labels();
-      alignJournal(journal, !activeAnchor);
-      if (activeAnchor) {
+      alignJournal(journal, !activeAnchor && !journalUserPending);
+      if (journalUserPending) {
+        journalExpectedTop = journal.scrollTop;
+      } else if (activeAnchor) {
         restoreJournal(journal, activeAnchor);
+        journalExpectedTop = journal.scrollTop;
         if (mode !== 'live') endResize();
       } else {
+        journalExpectedTop = null;
         const cur = measureJournal(journal);
         journalRest = cur;
         if (cur.maxScroll > 1) journalUserAway = !cur.pinned;
@@ -482,5 +540,5 @@ export function createToday({root, art, ui, effortProjects}: {root: HTMLElement;
     }
     return true;
   }
-  return {el: sec, render, fit, endResize, clearResizeAnchor, scenery, syncScenery, get events(){ return events; }, stats: () => ({scenes: sceneCache.size, dials: dialCache.size})};
+  return {el: sec, render, fit, endResize, clearResizeAnchor, destroy, scenery, syncScenery, get events(){ return events; }, stats: () => ({scenes: sceneCache.size, dials: dialCache.size})};
 }

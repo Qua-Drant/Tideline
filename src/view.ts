@@ -256,7 +256,7 @@ export class CompassView extends ItemView {
     this.registerEvent(this.app.workspace.on('css-change', () => this.theme()));
     // 视图搬到另一个窗口（弹出窗口，或搬回主窗口）：那个窗口的样式表是另一份，字号要在那份上再改一遍；配色按那个窗口的主题再看一次
     // 原型模块经 HOST 挂在窗口上的拖动监听器也一起搬过去；并立即释放原窗口的风景缓存引用，避免旧 Document 驻留
-    this.register(this.root.onWindowMigrated(() => { this.pruneSceneCaches(this.root.ownerDocument); if (HOST.root === this.root) HOST.migrate(); this.applyDevice(); }));
+    this.register(this.root.onWindowMigrated(() => { this.today?.clearResizeAnchor(); this.pruneSceneCaches(this.root.ownerDocument); if (HOST.root === this.root) HOST.migrate(); this.applyDevice(); }));
     this.registerDomEvent(this.root, 'click', e => { void this.click(e); });
     this.registerDomEvent(this.root, 'submit', e => { void this.submit(e); });
     this.registerDomEvent(this.root, 'input', e => this.todayInput(e));
@@ -297,7 +297,7 @@ export class CompassView extends ItemView {
     this.register(() => doc?.removeEventListener(type, fn, options));
   }
   async onClose(){
-    this.todayReward?.leave(); this.projectPlus?.close(); this.taskPlus?.leave(); this.taskPlus?.destroy?.(); window.clearTimeout(this.holdTimer);
+    this.today?.destroy(); this.todayReward?.leave(); this.projectPlus?.close(); this.taskPlus?.leave(); this.taskPlus?.destroy?.(); window.clearTimeout(this.holdTimer);
     await this.lower?.close(); this.unsub?.(); this.resize?.disconnect(); this.resizeSettle?.cancel(); this.resizeLive?.cancel(); this.rafWin?.cancelAnimationFrame(this.raf);
     if (HOST.root === this.root) {
       HOST.transition?.finish();

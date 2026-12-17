@@ -67,6 +67,30 @@ await ok('精确跟手路径（live 返回 true，如指引页）：帧内已 10
   assert.equal(t.seen.runs, 1, '停下后零额外收口补绘');
 });
 
+await ok('连续折返 1440→1320→1200→1320→1440：末帧回到起始宽但 resizeDirty=true 时不短路，停下 1 个安静帧后必补绘收口', () => {
+  const clock = fakeClock(), win = clock.win();
+  let dirty = false, settledAt = null, runs = 0;
+  const sig0 = '1440x900';
+  const live = liveMod.createResizeLive((w, h, exact) => {
+    const sig = `${w}x${h}`;
+    if (!dirty && sig === sig0) return true;
+    if (!exact) { dirty = true; return false; }
+    dirty = false; settledAt = sig; return true;
+  });
+  const settle = settleMod.createResizeSettle(() => win, {
+    live: (w, h) => live.track(w, h),
+    run: () => { runs++; if (live.active) { live.reset(); dirty = false; settledAt = '1440x900'; } },
+  });
+  settle.resized(1440, 900); assert.equal(runs, 1);
+  for (const w of [1320, 1200, 1320, 1440]) clock.frame(() => settle.resized(w, 900));
+  assert.equal(dirty, true, '回到起始 1440 宽后仍处于待收口状态，禁止短路');
+  assert.equal(runs, 1, '过渡中不触发收口');
+  for (let i = 0; i <= settleMod.RESIZE_QUIET_FRAMES; i++) clock.frame();
+  assert.equal(runs, 2, '停下后必补绘一次收口');
+  assert.equal(dirty, false);
+  assert.equal(settledAt, '1440x900');
+});
+
 await ok('藏起来（0×0）与再露出来时立即排画且不跟手；cancel 后不重画；弹出窗口迁移正确换绑 rAF', () => {
   const t = setup(false);
   t.s.resized(1440, 900); t.s.resized(1400, 900); t.s.resized(0, 0); assert.equal(t.seen.runs, 2);
@@ -111,7 +135,7 @@ await ok('src/styles/container.css：--cargo-s 注册为 inherits:false，无 .r
   assert.doesNotMatch(css, /\.compass-root(?:\[[^\]]*\])*:has\(/, '保持 PR #30 零大容器 .compass-root:has() 约束');
 });
 
-await ok('src/view.ts：ResizeObserver → resizeSettle → resizeLive.track / renderResize，先读后写 + 4 槽纯净风景模板 LRU', () => {
+await ok('src/view.ts：ResizeObserver → resizeSettle → resizeLive.track / renderResize，先读后写 + 真 LRU + 迁窗释放 + 防折返短路与非尺寸竞态', () => {
   const v = read('src/view.ts');
   assert.match(v, /new ResizeObserver\(list => \{ const r = list\[list\.length - 1\]\.contentRect; this\.resizeSettle\.resized\(r\.width, r\.height\); \}\)/);
   assert.match(v, /this\.resizeLive = createResizeLive\(\(w, h, exact\) => this\.liveResize\(w, h, exact\)\)/);
@@ -120,12 +144,32 @@ await ok('src/view.ts：ResizeObserver → resizeSettle → resizeLive.track / r
   assert.match(v, /applyFrames\(/);
   assert.match(v, /mountCachedScene\(/, '维护每页 4 槽纯净风景模板 LRU（侧栏开合回到已见宽度 < 1ms 克隆）');
   assert.match(v, /saveCachedScene\(/);
-  assert.match(v, /async onClose\(\)\{[\s\S]*?this\.resizeSettle\?\.cancel\(\); this\.resizeLive\?\.cancel\(\);[\s\S]*?this\.sceneLru = null;/, '关闭视图时取消待执行帧并释放 LRU');
+  assert.match(v, /async onClose\(\)\{[\s\S]*?this\.resizeSettle\?\.cancel\(\); this\.resizeLive\?\.cancel\(\);[\s\S]*?this\.pruneSceneCaches\(\);/, '关闭视图时取消待执行帧并释放 LRU');
+  // ① 防连续折返（1440→1320→1200→1320→1440）相同签名短路
+  assert.match(v, /declare resizeDirty: boolean;/, '必须跟踪 resizeDirty 标记未收口的过渡期改动');
+  assert.match(v, /if \(!this\.resizeDirty && nonSizeSynced && nextSig === this\.sig\) return true;/, '存在待补绘（resizeDirty=true）时禁止与起始 sig 相同短路');
+  // ② 防收口取消时钟/索引/非尺寸刷新竞态与过场重叠留旧签名
+  assert.match(v, /declare nonSizeSig: string \| null;/, '必须记录上次完整 render() 已同步的非尺寸签名 nonSizeSig');
+  assert.match(v, /if \(this\.navigating \|\| this\.root\.hasAttribute\('data-r35-run'\)\) \{ this\.redrawAtRest = true; this\.resizeDirty = true; return false; \}/, '换页过场中跳过 liveResize 必须返回 false 并标 resizeDirty，防止误取消收口留旧签名');
+  assert.match(v, /if \(exact && !nonSizeSynced\) return false;/, '非尺寸状态变化时禁止 liveResize 提交过期模型签名');
+  assert.match(v, /const hadScheduled = !!this\.raf;[\s\S]*?hadScheduled \|\| this\.nonSizeSig !== curNonSize \|\| this\.root\.hasAttribute\('data-r35-run'\)/, 'renderResize 遇到排队渲染、非尺寸变化或过场重叠时优先完整 render()');
+  // ④ 真 LRU 命中提升顺序 + 迁窗立即清旧 ownerDocument 引用
+  const mountBody = v.slice(v.indexOf('\n  mountCachedScene('), v.indexOf('\n  saveCachedScene('));
+  assert.match(mountBody, /if \(hit\.doc !== svg\.ownerDocument\) \{\s*map!\.delete\(key\);\s*return false;\s*\}/, 'ownerDocument 不一致时立即删除陈旧缓存项');
+  assert.match(mountBody, /map!\.delete\(key\);\s*map!\.set\(key, hit\);/, 'LRU 命中须重新插入以提升至最新使用位');
+  assert.match(v, /onWindowMigrated\(\(\) => \{ this\.pruneSceneCaches\(this\.root\.ownerDocument\);/, '视图迁窗时立即清理旧文档缓存引用');
   // 确认 liveResize 中 more.reposition / more.update 在 showScene 与 syncScenery 之前调用（零强制重排）
   const liveBody = v.slice(v.indexOf('\n  liveResize('), v.indexOf('\n  releaseRender()'));
   assert.ok(liveBody.length > 0, '未定位到 liveResize 方法体');
   assert.ok(liveBody.indexOf('this.more.reposition()') < liveBody.indexOf('this.lower.syncScenery('), 'more 同步须位于 lower.syncScenery 之前（先读后写）');
   assert.ok(liveBody.indexOf('this.measureFrames(exact)') < liveBody.indexOf('this.lower.syncScenery('), 'measureFrames 须位于 SVG 写入之前');
+});
+
+await ok('S3 视觉防退化：灯塔遮罩不溢出 .rail（x=0, width=w），今日页遮罩内水纹不逐笔套 <g transform>（保留 ClearType）', () => {
+  const art = read('src/draw/proto/paper-r12-art.ts');
+  assert.match(art, /sh\('mask',\{id:'r12-tower-mask',maskUnits:'userSpaceOnUse',x:'0',y:'-5',width:w,height:'243'/, '灯塔 mask 外框须严格收在纸面内（x=0, width=w），避免溢出左缘盖到 .rail');
+  const waterBody = art.slice(art.indexOf('function waterV('), art.indexOf('return{L,C,LV'));
+  assert.doesNotMatch(waterBody, /transform:`translate\(/, 'waterV 遮罩内不再逐笔嵌套 <g transform>，避免触发 Skia 遮罩复杂度阈值导致 ClearType 退化');
 });
 
 await ok('src/pages/lower.ts 与全 8 页：纯改尺寸不重建 DOM，全部 8 页具备原地坐标/风景同步钩子且灯塔遮罩跨宽度缓存', () => {

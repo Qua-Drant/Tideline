@@ -354,7 +354,8 @@ export function createThought({core, r12Art, r14Marine, view}: {core: ThoughtCor
     const tf = `translate(${lx - 780 * sc} ${ly - 267 * sc}) scale(${sc})`;
     tower.setAttribute('transform', tf); lightG.setAttribute('transform', tf);
     if (mask && maskImg && f) {
-      for (const el of [mask, maskImg]) { el.setAttribute('x', String(f.left)); el.setAttribute('y', String(f.top)); el.setAttribute('width', String(f.width)); el.setAttribute('height', String(f.height)); }
+      mask.setAttribute('x', '0'); mask.setAttribute('y', '-5'); mask.setAttribute('width', String(w)); mask.setAttribute('height', '243');
+      maskImg.setAttribute('x', String(f.left)); maskImg.setAttribute('y', String(f.top)); maskImg.setAttribute('width', String(f.width)); maskImg.setAttribute('height', String(f.height));
     }
     const ratio = ((minutes() - 360 + 1440) % 1440) / 1080, sunX = w * (.2 + .42 * Math.max(0, Math.min(1, ratio)));
     sun.setAttribute('transform', `translate(${(sunX - sceneBase.sunX).toFixed(2)} 0)`);

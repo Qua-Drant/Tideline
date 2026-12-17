@@ -148,6 +148,10 @@ export class CompassView extends ItemView {
   declare redrawAtRest?: boolean;
   /** 上次渲染的签名（数据版本、时刻、尺寸、当前页……）；null 表示下次一定重画 */
   declare sig: string | null;
+  /** 上次完整 render() 已同步进模型/时钟/DOM 的非尺寸签名（版本、日期、时刻、页、详情、主题） */
+  declare nonSizeSig: string | null;
+  /** 改尺寸过渡期已原地改动过 DOM/SVG（尚未精确收口）：为 true 时禁止与起始 sig 相同短路 */
+  declare resizeDirty: boolean;
   declare lastTime: string;
   /** 今日页数据的签名与数据本身 */
   declare todayKey: string;
@@ -251,8 +255,8 @@ export class CompassView extends ItemView {
     this.applyDevice(false);
     this.registerEvent(this.app.workspace.on('css-change', () => this.theme()));
     // 视图搬到另一个窗口（弹出窗口，或搬回主窗口）：那个窗口的样式表是另一份，字号要在那份上再改一遍；配色按那个窗口的主题再看一次
-    // 原型模块经 HOST 挂在窗口上的拖动监听器也一起搬过去
-    this.register(this.root.onWindowMigrated(() => { if (HOST.root === this.root) HOST.migrate(); this.applyDevice(); }));
+    // 原型模块经 HOST 挂在窗口上的拖动监听器也一起搬过去；并立即释放原窗口的风景缓存引用，避免旧 Document 驻留
+    this.register(this.root.onWindowMigrated(() => { this.pruneSceneCaches(this.root.ownerDocument); if (HOST.root === this.root) HOST.migrate(); this.applyDevice(); }));
     this.registerDomEvent(this.root, 'click', e => { void this.click(e); });
     this.registerDomEvent(this.root, 'submit', e => { void this.submit(e); });
     this.registerDomEvent(this.root, 'input', e => this.todayInput(e));
@@ -302,8 +306,7 @@ export class CompassView extends ItemView {
       detachHelp();
       HOST.detach();
     }
-    this.sceneNodes = null;
-    this.sceneLru = null;
+    this.pruneSceneCaches();
   }
 
   // 配色：跟随 Obsidian（明暗主题）或固定纸 / 夜航
@@ -358,16 +361,24 @@ export class CompassView extends ItemView {
   schedule(){ if (this.raf) return; const win = this.rafWin = this.root.win; this.raf = win.requestAnimationFrame(() => { this.raf = 0; this.render(); }); }
   // 马上画，排着的那次作废：视图刚露出来或藏起来（ResizeObserver 回调里，赶在这一帧画出来之前）
   renderNow(){ if (this.raf) { this.rafWin?.cancelAnimationFrame(this.raf); this.raf = 0; } this.render(); }
-  // 改尺寸收口补绘：若过渡期已降级为轻量跟手，停下 1 帧后只补精确矢量与滚动标记，不重建整页 DOM
+  // 改尺寸收口补绘：若期间发生非尺寸变化（时钟/索引/数据版本/主题）、已有排队的普通渲染或正处换页过场，则优先完整 render()，绝不吞掉模型更新
   renderResize(){
+    const hadScheduled = !!this.raf;
     if (this.raf) { this.rafWin?.cancelAnimationFrame(this.raf); this.raf = 0; }
     if (!this.root?.isConnected) return;
     const width = this.root.clientWidth, height = this.root.clientHeight;
-    if (!(width > 0 && height > 0) || !this.sig || !this.resizeLive?.active) { this.resizeLive?.reset(); this.render(); return; }
+    const p = this.plugin, {date, time} = p.clock();
+    const curNonSize = [p.index.version, date, time, this.page, this.ui.detail, this.root.dataset.theme].join('|');
+    if (!(width > 0 && height > 0) || !this.sig || !this.resizeLive?.active || hadScheduled || this.nonSizeSig !== curNonSize || this.root.hasAttribute('data-r35-run')) {
+      this.resizeLive?.reset();
+      this.resizeDirty = false;
+      this.render(hadScheduled || this.nonSizeSig !== curNonSize || this.root.hasAttribute('data-r35-run'));
+      return;
+    }
     const t0 = performance.now();
     const ok = this.liveResize(width, height, true, true);
     this.resizeLive.reset();
-    if (!ok) { this.render(); return; }
+    if (!ok) { this.resizeDirty = false; this.render(true); return; }
     const total = +(performance.now() - t0).toFixed(2);
     this.perf.renders++; this.perf.last = {dom: 0, layout: 0, scenery: total, total, page: this.page};
   }
@@ -376,6 +387,20 @@ export class CompassView extends ItemView {
     if (svg.dataset.w !== String(w) || svg.dataset.h !== String(mh)) {
       svg.setAttribute('viewBox', `0 0 ${w} ${mh}`); svg.style.width = w + 'px'; svg.style.height = mh + 'px';
       svg.dataset.w = w as unknown as string; svg.dataset.h = mh as unknown as string;
+    }
+  }
+  pruneSceneCaches(keepDoc?: Document){
+    if (!keepDoc) { this.sceneNodes = null; this.sceneLru = null; return; }
+    if (this.sceneLru) {
+      for (const [pg, map] of Object.entries(this.sceneLru)) {
+        for (const [k, entry] of map) if (entry.doc !== keepDoc) map.delete(k);
+        if (!map.size) delete this.sceneLru[pg];
+      }
+    }
+    if (this.sceneNodes) {
+      for (const [pg, entry] of Object.entries(this.sceneNodes)) {
+        if (entry.nodes.length && entry.nodes[0].ownerDocument !== keepDoc) delete this.sceneNodes[pg];
+      }
     }
   }
   sceneCacheKey(page: string, w: number, h: number): string{
@@ -391,8 +416,16 @@ export class CompassView extends ItemView {
   }
   mountCachedScene(svg: SceneSvg, page: string, key: string): boolean{
     if (!key) return false;
-    const hit = this.sceneLru?.[page]?.get(key);
-    if (!hit || hit.doc !== svg.ownerDocument) return false;
+    const map = this.sceneLru?.[page];
+    const hit = map?.get(key);
+    if (!hit) return false;
+    if (hit.doc !== svg.ownerDocument) {
+      map!.delete(key);
+      return false;
+    }
+    // 命中即提升至最新使用位（真 LRU，而非按写入 FIFO 淘汰）
+    map!.delete(key);
+    map!.set(key, hit);
     svg.replaceChildren(hit.frag.cloneNode(true));
     const entry: SceneNodes = {parts: hit.parts, nodes: [...svg.childNodes]};
     this.sceneNodes ??= {}; this.sceneNodes[page] = entry;
@@ -404,6 +437,7 @@ export class CompassView extends ItemView {
     this.sceneLru ??= {};
     let map = this.sceneLru[page];
     if (!map) { map = new Map(); this.sceneLru[page] = map; }
+    for (const [k, entry] of map) if (entry.doc !== svg.ownerDocument) map.delete(k);
     const frag = svg.ownerDocument.createDocumentFragment();
     for (const node of svg.childNodes) frag.append(node.cloneNode(true));
     map.delete(key);
@@ -411,14 +445,19 @@ export class CompassView extends ItemView {
     if (map.size > 4) map.delete(map.keys().next().value!);
   }
   // 改尺寸帧内原地同步（严格先读后写，杜绝 SVG 写后再量按钮/滚动区引发的强制同步重排）：
-  // 返回 true 表示本帧已 100% 精确落地（无需停下后再重画）；false 表示走了轻量跟手，停下 1 帧后补精确矢量
+  // 返回 true 表示本帧已 100% 精确落地（无需停下后再重画）；false 表示走了轻量跟手或尚有待补绘，停下 1 帧后收口
   liveResize(width: number, height: number, exact: boolean, updateMore = false): boolean{
     if (!this.root?.isConnected || !(width > 0 && height > 0)) return true;
-    if (this.navigating || this.root.hasAttribute('data-r35-run')) { this.redrawAtRest = true; return true; }
+    // 换页过场期间不直接写风景以免与过场动画争抢，但必须标 resizeDirty 并返回 false，确保收口或过场结束时补绘，不留旧签名
+    if (this.navigating || this.root.hasAttribute('data-r35-run')) { this.redrawAtRest = true; this.resizeDirty = true; return false; }
     if (!this.sig) return false;
     const p = this.plugin, {date, time} = p.clock();
+    const curNonSize = [p.index.version, date, time, this.page, this.ui.detail, this.root.dataset.theme].join('|');
+    const nonSizeSynced = this.nonSizeSig === curNonSize;
+    if (exact && !nonSizeSynced) return false;
     const nextSig = [p.index.version, date, time, this.page, this.ui.detail, width, height, this.root.dataset.theme].join('|');
-    if (nextSig === this.sig) return true;
+    // 有待补绘（如 1440→1320→1200→1320→1440 折返）时禁止相同签名短路
+    if (!this.resizeDirty && nonSizeSynced && nextSig === this.sig) return true;
     const svg = this.root.querySelector<SceneSvg>('#scenery');
     if (!svg) return false;
     if (this.page === 'today') {
@@ -434,6 +473,7 @@ export class CompassView extends ItemView {
         delete this.sceneNodes?.today;
         svg.__compassScene = {parts: [], nodes: [...svg.childNodes]};
         this.applyFrames(todo);
+        this.resizeDirty = true;
         return false;
       }
       const ckey = this.sceneCacheKey('today', box.width, box.height);
@@ -441,8 +481,9 @@ export class CompassView extends ItemView {
         this.syncSvgBox(svg, box.width, box.height);
         this.todayReward.show(svg, this.view, p.local?.device?.motion !== 'off' && !this.motionPreference.matches);
         this.applyFrames(todo);
-        this.sig = nextSig;
-        return true;
+        if (nonSizeSynced) { this.resizeDirty = false; this.sig = nextSig; return true; }
+        this.resizeDirty = true;
+        return false;
       }
       const scene = this.today.scenery(this.view, box);
       this.syncSvgBox(svg, box.width, box.height);
@@ -450,8 +491,9 @@ export class CompassView extends ItemView {
       this.saveCachedScene(svg, 'today', ckey, scene);
       this.todayReward.show(svg, this.view, p.local?.device?.motion !== 'off' && !this.motionPreference.matches);
       this.applyFrames(todo);
-      this.sig = nextSig;
-      return true;
+      if (nonSizeSynced) { this.resizeDirty = false; this.sig = nextSig; return true; }
+      this.resizeDirty = true;
+      return false;
     }
     if (!this.lower) return false;
     const sheet = this.root.querySelector('#sheet');
@@ -470,7 +512,8 @@ export class CompassView extends ItemView {
       delete this.sceneNodes?.[this.page];
       svg.__compassScene = {parts: [], nodes: [...svg.childNodes]};
       this.applyFrames(todo);
-      if (exact || this.page === 'ai') { this.sig = nextSig; return true; }
+      if ((exact || this.page === 'ai') && nonSizeSynced) { this.resizeDirty = false; this.sig = nextSig; return true; }
+      this.resizeDirty = true;
       return false;
     }
     // 3. 需重建精确风景描述时：优先复用该尺寸的纯净模板（< 1ms），未命中时在 SVG 改动前算完再一次性写 DOM
@@ -480,6 +523,7 @@ export class CompassView extends ItemView {
         this.syncSvgBox(svg, box.width, box.height);
         this.scenes ??= {}; this.scenes[this.page] = {w: box.width, h: Math.max(box.height, 1), scene: this.sceneNodes![this.page].parts};
         this.applyFrames(todo);
+        this.resizeDirty = false;
         this.sig = nextSig;
         return true;
       }
@@ -489,11 +533,13 @@ export class CompassView extends ItemView {
       this.showScene(svg, scene, false);
       this.saveCachedScene(svg, this.page, ckey, scene);
       this.applyFrames(todo);
+      this.resizeDirty = false;
       this.sig = nextSig;
       return true;
     }
     this.syncSvgBox(svg, box.width, box.height);
     this.applyFrames(todo);
+    this.resizeDirty = true;
     return false;
   }
 
@@ -509,10 +555,14 @@ export class CompassView extends ItemView {
     const width = this.root.clientWidth, height = this.root.clientHeight;
     if (!width) return;
     const t0 = performance.now(), p = this.plugin, {date, time} = p.clock();
+    const curNonSize = [p.index.version, date, time, this.page, this.ui.detail, this.root.dataset.theme].join('|');
     const sig = [p.index.version, date, time, this.page, this.ui.detail, width, height, this.root.dataset.theme].join('|');
-    if (!force && sig === this.sig) { this.perf.skipped = (this.perf.skipped || 0) + 1; return; }
+    if (!force && !this.resizeDirty && sig === this.sig && this.nonSizeSig === curNonSize) { this.perf.skipped = (this.perf.skipped || 0) + 1; return; }
     if (this.root.hasAttribute('data-r35-run')) this.redrawAtRest = true;
     this.sig = sig;
+    this.nonSizeSig = curNonSize;
+    this.resizeDirty = false;
+    this.resizeLive?.reset();
     this.lastTime = time;
     this.frame.nav(this.page); this.frame.clock(date, time); this.frame.compass(this.page);
     this.today.el.hidden = this.page !== 'today';

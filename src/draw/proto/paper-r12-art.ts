@@ -129,21 +129,23 @@ ctx.putImageData(im,0,0);d.cache.r12Sky={key,canvas:c,width,height,pixels:im.dat
   towerMaskCache.set(s.key,url);return url;
  }
  function lighthouseV(body: readonly Part[],transform: string,w: number): Part[]{let content=recolorCache.get(body);if(!content){content=recolor(body);recolorCache.set(body,content);}const url=towerMaskUrl(),f=d.cache.skyFrame||{left:0,top:-5,width:w,height:243};d.cache.towerContrast={source:'r12-colour-grain',lightInk:PAPER,darkInk:INK};
-  return parts(sh('defs',null,sh('mask',{id:'r12-tower-mask',maskUnits:'userSpaceOnUse',x:f.left,y:f.top,width:f.width,height:f.height,style:'mask-type:alpha'},sh('image',{href:url,x:f.left,y:f.top,width:f.width,height:f.height,preserveAspectRatio:'none'}))),
+  // mask 外框严格收在纸面内（x=0, width=w），避免溢出左缘盖到 .rail 导致 Chromium 关掉 ClearType；内层 image 按 skyFrame 映射保持跨宽度零 PNG 重算
+  return parts(sh('defs',null,sh('mask',{id:'r12-tower-mask',maskUnits:'userSpaceOnUse',x:'0',y:'-5',width:w,height:'243',style:'mask-type:alpha'},sh('image',{href:url,x:f.left,y:f.top,width:f.width,height:f.height,preserveAspectRatio:'none'}))),
    sh('g',{'data-morph':'lighthouse','data-adaptive-lighthouse':true,transform,color:INK},content),sh('g',{'data-contrast-light':true,mask:'url(#r12-tower-mask)'},sh('g',{transform,color:PAPER},content)));}
  function thoughtCoastV(w: number): Shape{const ridge: Point[]=[[0,220],[w*.025,217],[w*.055,212],[w*.075,213],[w*.102,208],[w*.135,216],[w*.17,215],[w*.21,221],[w*.3,224],[w*.53,224],[w*.62,220],[w*.665,214],[w*.69,213],[w*.73,218],[w*.77,211],[w*.795,207],[w*.83,211],[w*.875,204],[w*.9,203],[w*.94,211],[w,214]];const s: Parts[]=[CV(ridge,.95,INK),CV([[0,225],[w*.16,223],[w*.35,226],[w*.6,224],[w*.79,221],[w,221]],1.1)];for(const p of [[[.02,219],[.065,220],[.105,218]],[[.08,215],[.11,217],[.15,217]],[[.16,218],[.19,221],[.235,222]],[[.66,220],[.7,217],[.735,221]],[[.77,215],[.8,212],[.825,214]],[[.87,214],[.91,209],[.95,216]]])s.push(CV(p.map(([x,y]): Point=>[x*w,y]),.45,SECONDARY));for(let i=0;i<9;i++)s.push(CV([[w*(.025+i*.095),230+i%2*3],[w*(.06+i*.095),229+i%2*3],[w*(.105+i*.095),230+i%2*3]],.5,TICK));return sh('g',{'data-morph':'horizon','data-r12-coast':true},s);}
  function shipV(x: number,y: number): Shape{const p: Point[]=[[4,44],[11,50],[44,50],[54,44],[4,44]],left: Point[]=[[28,6],[10,40],[28,40],[28,6]],right: Point[]=[[32,14],[46,40],[32,40],[32,14]];return sh('g',{'data-morph':'boat','data-r12-boat':true,transform:`translate(${x-29} ${y-48})`},FV(p,NOW,.95),FV(left,NOW,.9),FV(right,NOW,.74),LV(p,1.4,NOW),LV(left,1.15,NOW),LV(right,1.05,NOW),LV([[30,2],[30,44]],1.4,NOW),LV([[15,40],[27,11]],.8,PAPER),LV([[33,17],[43,38]],.65,PAPER));}
+ // 遮罩内的海鸟、倒影、水纹直接输出平铺 <path>（不套 29 层逐笔 <g transform>），避免触发 Chromium Skia 遮罩层复杂度阈值导致今日页文字从 ClearType 退化为灰度抗锯齿
  function waterV(w: number,y: number,x: number,done: boolean): Part[]{
   const s: Parts[]=[marine.leftCoastV(w,y)];
   const birds: Parts[]=[];
-  for(const[xx,yy,k]of [[w*.18,y-42,1],[w*.25,y-61,.8],[w*.7,y-45,.65]])birds.push(sh('g',{transform:`translate(${xx.toFixed(1)} ${yy.toFixed(1)})`},CV([[-12*k,0],[-5*k,-4*k],[0,0],[7*k,-4*k],[15*k,0]],1,SECONDARY)));
+  for(const[xx,yy,k]of [[w*.18,y-42,1],[w*.25,y-61,.8],[w*.7,y-45,.65]])birds.push(CV([[xx-12*k,yy],[xx-5*k,yy-4*k],[xx,yy],[xx+7*k,yy-4*k],[xx+15*k,yy]],1,SECONDARY));
   s.push(sh('g',{'data-r12-birds':true},birds));
   const reflection: Parts[]=[];
-  for(let i=0;i<10;i++){const dy=5+i*3.7,span=12+(i%4)*3.5,dx=Math.sin(i*1.7)*4;reflection.push(sh('g',{transform:`translate(${dx.toFixed(2)} ${dy.toFixed(2)})`},CV([[-span,0],[0,-.7],[span*.7,0]],i%3?1:1.6,i<6?NOW:SECONDARY,{opacity:i<6?.24:.25})));}
-  s.push(sh('g',{'data-r12-reflection':true},sh('g',{transform:`translate(${x.toFixed(2)} ${y})`},reflection)));
+  for(let i=0;i<10;i++){const yy=y+5+i*3.7,span=12+(i%4)*3.5,cx=x+Math.sin(i*1.7)*4;reflection.push(CV([[cx-span,yy],[cx,yy-.7],[cx+span*.7,yy]],i%3?1:1.6,i<6?NOW:SECONDARY,{opacity:i<6?.24:.25}));}
+  s.push(sh('g',{'data-r12-reflection':true},reflection));
   const ripples: Parts[]=[];
-  for(let i=0;i<16;i++){const start=(i*89+17)%(w*.68),yy=y+11+(i%5)*8.1;ripples.push(sh('g',{transform:`translate(${start.toFixed(1)} ${yy.toFixed(1)})`},CV([[0,0],[19+(i%3)*8,-.5],[43+(i%4)*8,.3]],.65,TICK,{opacity:'.72'})));}
-  if(done)for(let i=0;i<9;i++){const xx=w*.82+Math.sin(i*.9)*w*.035,yy=y+8+i*6;ripples.push(sh('g',{transform:`translate(${xx.toFixed(1)} ${yy.toFixed(1)})`},CV([[-15-i*3,0],[5,-1],[36+i*2,0]],.9,SECONDARY,{opacity:'.5'})));}
+  for(let i=0;i<16;i++){const start=(i*89+17)%(w*.68),yy=y+11+(i%5)*8.1;ripples.push(CV([[start,yy],[start+19+(i%3)*8,yy-.5],[start+43+(i%4)*8,yy+.3]],.65,TICK,{opacity:'.72'}));}
+  if(done)for(let i=0;i<9;i++){const xx=w*.82+Math.sin(i*.9)*w*.035,yy=y+8+i*6;ripples.push(CV([[xx-15-i*3,yy],[xx+5,yy-1],[xx+36+i*2,yy]],.9,SECONDARY,{opacity:'.5'}));}
   s.push(sh('g',{'data-r12-ripples':true},ripples));
   return parts(s);
  }

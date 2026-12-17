@@ -69,6 +69,111 @@ export function createToday({root, art, ui, effortProjects}: {root: HTMLElement;
   setNodes(sec, skeleton);
   const last: Record<string, string> = {}; // 每块区域上次的输入
   let journalSeen = false;
+  interface JournalAnchor { pinned: boolean; top: number; idx: number; offset: number; maxScroll: number }
+  const JOURNAL_INTENT_EVENTS = ['wheel', 'pointerdown', 'touchstart', 'keydown'] as const;
+  const journalEl = $('#journal')!;
+  let journalAnchor: JournalAnchor | null = null, journalRest: JournalAnchor | null = null, journalUserAway = false, journalWriting = false;
+  let journalUserPending = false, journalExpectedTop: number | null = null, journalPendingTimer = 0, journalPendingWin: Window | null = null;
+  function clearPendingTimer(){
+    if (journalPendingTimer) { journalPendingWin?.clearTimeout(journalPendingTimer); journalPendingTimer = 0; journalPendingWin = null; }
+  }
+  function measureJournal(el: HTMLElement): JournalAnchor{
+    const maxScroll = Math.max(0, el.scrollHeight - el.clientHeight), top = el.scrollTop;
+    const pinned = !!ui.journalFollow || (maxScroll > 1 ? maxScroll - top < 3 : !journalUserAway);
+    const rows = [...el.children] as HTMLElement[], base = el.getBoundingClientRect().top - top;
+    let idx = 0, offset = top;
+    for (let i = 0; i < rows.length; i++) {
+      const rTop = rows[i].getBoundingClientRect().top - base;
+      if (rTop <= top + .5) { idx = i; offset = top - rTop; }
+      else break;
+    }
+    return {pinned, top, idx, offset, maxScroll};
+  }
+  function captureResizeAnchor(el: HTMLElement): JournalAnchor{
+    const cur = measureJournal(el);
+    if (ui.journalFollow) { journalUserAway = false; return {...cur, pinned: true}; }
+    if (journalRest) {
+      const unchangedTop = Math.abs(el.scrollTop - journalRest.top) <= 1;
+      const clampedDown = el.scrollTop < journalRest.top && cur.maxScroll < journalRest.maxScroll && Math.abs(el.scrollTop - cur.maxScroll) <= 1;
+      if (unchangedTop || clampedDown) { journalUserAway = !journalRest.pinned; return {...journalRest}; }
+    }
+    journalUserAway = !cur.pinned;
+    return cur;
+  }
+  function restoreJournal(el: HTMLElement, anchor: JournalAnchor){
+    const maxScroll = Math.max(0, el.scrollHeight - el.clientHeight);
+    if (anchor.pinned || ui.journalFollow) {
+      if (Math.abs(el.scrollTop - maxScroll) > 1) el.scrollTop = el.scrollHeight;
+      return;
+    }
+    const rows = [...el.children] as HTMLElement[];
+    let target = anchor.top;
+    if (rows.length) {
+      const row = rows[Math.min(anchor.idx, rows.length - 1)];
+      const rTop = row.getBoundingClientRect().top - el.getBoundingClientRect().top + el.scrollTop;
+      target = rTop + anchor.offset;
+    }
+    const clamped = Math.max(0, Math.min(maxScroll, target));
+    if (Math.abs(el.scrollTop - clamped) > 1) el.scrollTop = clamped;
+  }
+  const onJournalIntent = () => {
+    clearPendingTimer();
+    journalAnchor = null;
+    journalRest = null;
+    ui.journalFollow = false;
+    journalUserPending = true;
+    journalExpectedTop = journalEl.scrollTop;
+    const win = sec.win || window;
+    journalPendingWin = win;
+    journalPendingTimer = win.setTimeout(() => {
+      journalPendingTimer = 0;
+      journalPendingWin = null;
+      if (!journalUserPending) return;
+      journalUserPending = false;
+      journalExpectedTop = null;
+      const cur = measureJournal(journalEl);
+      journalRest = cur;
+      if (cur.maxScroll > 1) journalUserAway = !cur.pinned;
+    }, 180);
+  };
+  const onJournalScroll = () => {
+    if (journalWriting) return;
+    if (journalExpectedTop !== null && Math.abs(journalEl.scrollTop - journalExpectedTop) <= 1) return;
+    clearPendingTimer();
+    journalUserPending = false;
+    journalAnchor = null;
+    journalExpectedTop = null;
+    ui.journalFollow = false;
+    const cur = measureJournal(journalEl);
+    journalRest = cur;
+    if (cur.maxScroll > 1) journalUserAway = !cur.pinned;
+  };
+  for (const ev of JOURNAL_INTENT_EVENTS) journalEl.addEventListener(ev, onJournalIntent, {passive: true});
+  journalEl.addEventListener('scroll', onJournalScroll, {passive: true});
+  function endResize(){
+    if (!journalAnchor) return;
+    const pinned = journalAnchor.pinned || !!ui.journalFollow;
+    journalAnchor = null;
+    journalExpectedTop = null;
+    ui.journalFollow = false;
+    journalUserAway = !pinned;
+    journalRest = {...measureJournal(journalEl), pinned};
+  }
+  function clearResizeAnchor(){
+    clearPendingTimer();
+    journalAnchor = null;
+    journalUserPending = false;
+    journalExpectedTop = null;
+  }
+  function destroy(){
+    clearPendingTimer();
+    journalAnchor = null;
+    journalRest = null;
+    journalUserPending = false;
+    journalExpectedTop = null;
+    for (const ev of JOURNAL_INTENT_EVENTS) journalEl.removeEventListener(ev, onJournalIntent);
+    journalEl.removeEventListener('scroll', onJournalScroll);
+  }
   // 输入没变就不动；变了就按 build 整块重建（和原来整段重写 innerHTML 的时机一样）
   const put = (key: string, input: unknown, el: Element, build: () => Child) => { const k = JSON.stringify(input); if (last[key] === k) return false; last[key] = k; setNodes(el, build); return true; };
   const detail = (t: IndexTask) => h('div', {class: 'detail-inline', 'data-detail-for': t.id},
@@ -199,8 +304,11 @@ export function createToday({root, art, ui, effortProjects}: {root: HTMLElement;
     root.toggleAttribute('data-effort-pop', !pop.hidden); // 纸条开着时“还有 N 项”让开（container.css 据此隐藏；不在根上用 :has()，原因见那条规则）
     if (ui.effortOpen) put('effort-pop', [v.investments, effortSig, effortProjects?.()], pop, () => buildEffortPop(v));
     else delete last['effort-pop'];
-    const journal = $('#journal')!, atEnd = journal.scrollHeight - journal.clientHeight - journal.scrollTop < 3;
-    if (put('journal', v.journal, journal, () => v.journal.map(n => h('div', {class: 'journal-line'}, h('time', null, n.time), h('span', null, n.text))))) ui.journalFollow = ui.journalFollow || atEnd || !journalSeen;
+    const journal = $('#journal')!, atEnd = journalAnchor ? journalAnchor.pinned : (journal.scrollHeight - journal.clientHeight - journal.scrollTop < 3);
+    if (put('journal', v.journal, journal, () => v.journal.map(n => h('div', {class: 'journal-line'}, h('time', null, n.time), h('span', null, n.text))))) {
+      ui.journalFollow = ui.journalFollow || atEnd || !journalSeen;
+      if (ui.journalFollow) { journalUserAway = false; if (journalAnchor) journalAnchor.pinned = true; }
+    }
     journalSeen = true;
     drawnView = v; drawnDetail = open; drawnChooser = ui.chooseFocus; drawnEffortSig = effortSig;
   }
@@ -238,8 +346,19 @@ export function createToday({root, art, ui, effortProjects}: {root: HTMLElement;
     });
   }
   // 版式测量之后的几件事（原型 fitJournalViewport / fitOtherTasks / drawTrail）：都在同一帧里先读后写
-  function fit(box: SheetBox){
+  function fit(box: SheetBox, mode?: 'live' | 'settle'){
     const journal = $('#journal')!, form = $('#journal-form')!, wrap = $('.other-task-items');
+    if (journalUserPending && journalExpectedTop !== null && Math.abs(journal.scrollTop - journalExpectedTop) > 1) {
+      clearPendingTimer();
+      journalUserPending = false;
+      journalExpectedTop = null;
+      const landed = measureJournal(journal);
+      journalRest = landed;
+      if (landed.maxScroll > 1) journalUserAway = !landed.pinned;
+    }
+    if (mode && !journalAnchor && !journalUserPending) journalAnchor = captureResizeAnchor(journal);
+    const activeAnchor = journalUserPending ? null : journalAnchor;
+    const followAtStart = !activeAnchor && !journalUserPending && !!ui.journalFollow;
     const top = journal.getBoundingClientRect().top, formH = form.getBoundingClientRect().height;
     const rows = wrap && !wrap.querySelector('.detail-inline') ? [...wrap.children] : [];
     if (wrap) { wrap.style.removeProperty('max-height'); wrap.classList.remove('tl-fit'); }
@@ -248,13 +367,30 @@ export function createToday({root, art, ui, effortProjects}: {root: HTMLElement;
     let fitH = 0; for (const r of rows) { const end = r.getBoundingClientRect().bottom - wtop; if (end <= limit + .1) fitH = end; else break; }
     const items = [...$$('#trail .trail-item')], tb = $('#trail')!.getBoundingClientRect(), ys = items.map(b => b.getBoundingClientRect().top - tb.top + $('#trail')!.scrollTop + 19);
     // 写
-    // 纸不滚动时，随手记撑到纸底；窄视图里纸会滚动，随手记用样式里的固定高度
-    journal.style.maxHeight = box.scroll ? '' : Math.max(52, Math.floor(box.bottom - 48 - top - formH)) + 'px';
-    if (ui.journalFollow) { journal.scrollTop = journal.scrollHeight; ui.journalFollow = false; }
-    if (fitH > 0) { wrap!.style.maxHeight = fitH + 'px'; wrap!.classList.add('tl-fit'); } // tl-fit：flex 0 1 auto（container.css；原来写在行内）
-    trail(ys);
-    labels();
-    alignJournal(journal);
+    journalWriting = true;
+    try {
+      // 纸不滚动时，随手记撑到纸底；窄视图里纸会滚动，随手记用样式里的固定高度
+      journal.style.maxHeight = box.scroll ? '' : Math.max(52, Math.floor(box.bottom - 48 - top - formH)) + 'px';
+      if (followAtStart) { journal.scrollTop = journal.scrollHeight; ui.journalFollow = false; journalUserAway = false; }
+      if (fitH > 0) { wrap!.style.maxHeight = fitH + 'px'; wrap!.classList.add('tl-fit'); } // tl-fit：flex 0 1 auto（container.css；原来写在行内）
+      trail(ys);
+      labels();
+      alignJournal(journal, !activeAnchor && !journalUserPending);
+      if (journalUserPending) {
+        journalExpectedTop = journal.scrollTop;
+      } else if (activeAnchor) {
+        restoreJournal(journal, activeAnchor);
+        journalExpectedTop = journal.scrollTop;
+        if (mode !== 'live') endResize();
+      } else {
+        journalExpectedTop = null;
+        const cur = measureJournal(journal);
+        journalRest = cur;
+        if (cur.maxScroll > 1) journalUserAway = !cur.pinned;
+      }
+    } finally {
+      journalWriting = false;
+    }
     placeEffortPop();
   }
   function placeEffortPop(){
@@ -279,14 +415,15 @@ export function createToday({root, art, ui, effortProjects}: {root: HTMLElement;
     pop.style.top = Math.round(top) + 'px';
   }
   // 随手记停在最新一条时，窗口从整行开始（原型 R31）：框高不是行距的整数倍，就在底部补上余数那么多的内边距
-  function alignJournal(el: HTMLElement){
+  function alignJournal(el: HTMLElement, keepEnd = true){
     const rows = [...el.children], cur = parseFloat(el.style.paddingBottom) || 0; let pad = 0;
     if (rows.length > 1) { const pitch = rows[1].getBoundingClientRect().top - rows[0].getBoundingClientRect().top, o = rows[0].getBoundingClientRect().top - el.getBoundingClientRect().top + el.scrollTop, end0 = el.scrollHeight - cur - el.clientHeight;
       if (pitch >= 8 && end0 > 1) pad = Math.round(((pitch - ((end0 - o) % pitch + pitch) % pitch) % pitch) * 10) / 10;
       // 窗口比一行还矮（窄栏里一条折成两行）时，补到最后一行顶着窗口上沿为止，不能把它推出窗口
-      pad = Math.min(pad, Math.max(0, Math.floor(el.clientHeight - cur - rows.at(-1)!.getBoundingClientRect().height))); }
+      const avail = getComputedStyle(el).boxSizing === 'border-box' ? el.clientHeight : el.clientHeight - cur;
+      pad = Math.min(pad, Math.max(0, Math.floor(avail - rows.at(-1)!.getBoundingClientRect().height))); }
     const atEnd = el.scrollHeight - el.clientHeight - el.scrollTop < 3;
-    if (Math.abs(pad - cur) > .2) { el.style.paddingBottom = pad ? pad + 'px' : ''; if (atEnd) el.scrollTop = el.scrollHeight; }
+    if (Math.abs(pad - cur) > .2) { el.style.paddingBottom = pad ? pad + 'px' : ''; if (keepEnd && atEnd) el.scrollTop = el.scrollHeight; }
   }
   function trail(ys: number[]){
     const t = $('#trail')!; let sketch = t.querySelector<SVGSVGElement>('.trail-sketch');
@@ -329,10 +466,15 @@ export function createToday({root, art, ui, effortProjects}: {root: HTMLElement;
       by.set(k, c ? {left: Math.min(c.left, r.left), right: Math.max(c.right, r.right), bottom: Math.max(c.bottom, r.bottom)} : {left: r.left, right: r.right, bottom: r.bottom}); }
     return [...by.values()].sort((a, b) => a.left - b.left);
   }
+  let sceneBase: {w: number; h: number; x: number; y: number; scroll: boolean; allDone: boolean; dividers: number[]} | null = null;
   function scenery(v: DayView, box: SheetBox): Part[]{
     const tb = $('#timeline')!.getBoundingClientRect(), w = box.width, y = Math.round(tb.top - box.top + 60), x = ratio(v.time) * w;
     const above = $('.above')!.getBoundingClientRect(), focus = $('#focus')!.getBoundingClientRect(), other = $('#other-tasks')!.getBoundingClientRect(), below = $('.below')!.getBoundingClientRect(), cols = columns();
     const side = other.left > focus.right - 1; // 聚焦与其他任务左右并排（窄视图 < 820 时上下排，不画竖线）
+    const divXs: number[] = [];
+    if (!v.allDone && side) divXs.push((focus.right + other.left) / 2 - box.left);
+    for (let i = 1; i < cols.length; i++) divXs.push((cols[i - 1].right + cols[i].left) / 2 - box.left);
+    sceneBase = {w, h: box.height, x, y, scroll: box.scroll, allDone: v.allDone, dividers: divXs};
     const geo = [w, box.height, y, Math.round(focus.right), Math.round(other.left), Math.round(above.top - box.top), Math.round(above.bottom - box.top), Math.round(below.top - box.top), side, ...cols.map(c => Math.round(c.right) + ':' + Math.round(c.bottom))];
     const key = JSON.stringify([geo, v.time, v.journal.map(n => n.time), v.allDone, v.events.length]);
     const mask = obstacles(box, v.allDone); // 遮罩跟着文字走，便宜，不进缓存
@@ -342,9 +484,10 @@ export function createToday({root, art, ui, effortProjects}: {root: HTMLElement;
       const s: Parts[] = [sh('g', {'data-morph': 'horizon'}, inkV(horizon, 1.5, '#A3B4BA'), inkV(horizon.filter(q => q[0] < x).concat([[x, y + Math.sin(x / w * Math.PI * 2) * .6]]), 1.7))];
       for (const n of [0, 1 / 3, 2 / 3, 1]) s.push(inkV([[n * w, y - 3], [n * w, y + 5]], 1.15, TICK));
       for (const n of v.journal) { const xx = ratio(n.time) * w; s.push(inkV([[xx, y - 6], [xx, y + 4]], 1.25)); }
-      const ship = art.shipV(x, y), shore = sh('g', {mask: 'url(#compass-shore-clear)'}, art.waterV(w, y, x, v.allDone));
+      const ship = art.shipV(x, y), shore = sh('g', {'data-today-shore': true, mask: 'url(#compass-shore-clear)'}, art.waterV(w, y, x, v.allDone));
+      const hWrap = sh('g', {'data-today-horizon': true, 'data-bw': String(w), 'data-bx': x.toFixed(2), 'data-by': String(y), 'data-scroll': box.scroll ? '1' : '0', 'data-done': v.allDone ? '1' : '0', 'data-divs': divXs.map(n => n.toFixed(1)).join(',')}, s);
       // 完成风景里有填色的远岸。先画远岸，再画水线、刻度与小船。
-      const all: Parts[] = v.allDone ? [shore, sh('g', {mask: 'url(#compass-shore-clear)'}, marine.completedV(w, y)), s, ship] : [s, ship, shore];
+      const all: Parts[] = v.allDone ? [shore, sh('g', {mask: 'url(#compass-shore-clear)'}, marine.completedV(w, y)), hWrap, ship] : [hWrap, ship, shore];
       if (v.allDone) all.push(sh('g', {'data-morph': 'water'}, inkV([[w * .82, y + 43], [w * .88, y + 42], [w * .97, y + 43]], 1.1, TICK), inkV([[w * .78, y + 55], [w * .84, y + 56], [w * .91, y + 55]], 1.05, TICK), inkV([[w * .89, y + 67], [w * .93, y + 66], [w * .99, y + 67]], 1, TICK)));
       const d: Parts[] = []; if (!v.allDone && side) { const xx = (focus.right + other.left) / 2 - box.left; d.push(art.LV([[xx, above.top - box.top], [xx, above.bottom - box.top - 4]], .8, TICK)); }
       for (let i = 1; i < cols.length; i++) { const xx = (cols[i - 1].right + cols[i].left) / 2 - box.left; d.push(art.LV([[xx, below.top - box.top + 2], [xx, Math.min(box.height - 30, Math.max(cols[i - 1].bottom, cols[i].bottom) - box.top - 3)]], .75, TICK)); }
@@ -353,5 +496,49 @@ export function createToday({root, art, ui, effortProjects}: {root: HTMLElement;
     }
     return parts(sh('defs', null, sh('mask', {id: 'compass-shore-clear', maskUnits: 'userSpaceOnUse', x: '-1', y: '0', width: w + 2, height: box.height}, sh('rect', {x: '-1', width: w + 2, height: box.height, fill: 'white'}), mask)), body);
   }
-  return {el: sec, render, fit, scenery, get events(){ return events; }, stats: () => ({scenes: sceneCache.size, dials: dialCache.size})};
+  /** 改尺寸过渡期超轻量同步今日页风景：小船、倒影、水线、栏分隔线原地改矩阵，零路径重算、零 DOM 重建 */
+  function syncScenery(svgEl: SVGSVGElement, v: DayView, box: SheetBox, exact: boolean): boolean{
+    if (exact) return false;
+    const boat = svgEl.querySelector<SVGGElement>('[data-r12-boat]'), hWrap = svgEl.querySelector<SVGGElement>('[data-today-horizon]'), shore = svgEl.querySelector<SVGGElement>('[data-today-shore]');
+    if (!boat || !hWrap || !shore) return false;
+    const bw = Number(hWrap.dataset.bw) || sceneBase?.w || 0;
+    const bx = Number(hWrap.dataset.bx ?? sceneBase?.x ?? 0), by = Number(hWrap.dataset.by ?? sceneBase?.y ?? 0);
+    const bScroll = hWrap.dataset.scroll ? hWrap.dataset.scroll === '1' : !!sceneBase?.scroll;
+    const bDone = hWrap.dataset.done ? hWrap.dataset.done === '1' : !!sceneBase?.allDone;
+    const bDivs = hWrap.dataset.divs != null ? (hWrap.dataset.divs ? hWrap.dataset.divs.split(',').map(Number) : []) : (sceneBase?.dividers || []);
+    if (!(bw > 0) || bDone !== v.allDone || bScroll !== box.scroll) return false;
+    const tb = $('#timeline')?.getBoundingClientRect(); if (!tb) return false;
+    const w = box.width, y = Math.round(tb.top - box.top + 60), x = ratio(v.time) * w;
+    const focus = $('#focus')!.getBoundingClientRect(), other = $('#other-tasks')!.getBoundingClientRect(), cols = columns();
+    const side = other.left > focus.right - 1;
+    const divXs: number[] = [];
+    if (!v.allDone && side) divXs.push((focus.right + other.left) / 2 - box.left);
+    for (let i = 1; i < cols.length; i++) divXs.push((cols[i - 1].right + cols[i].left) / 2 - box.left);
+    if (divXs.length !== bDivs.length) return false;
+    const sx = w / bw, dy = y - by;
+    const mask = svgEl.querySelector<SVGMaskElement>('#compass-shore-clear');
+    if (mask) {
+      mask.setAttribute('width', String(w + 2)); mask.setAttribute('height', String(box.height));
+      const bg = mask.firstElementChild; if (bg) { bg.setAttribute('width', String(w + 2)); bg.setAttribute('height', String(box.height)); }
+    }
+    boat.setAttribute('transform', `translate(${(x - 29).toFixed(2)} ${(y - 48).toFixed(2)})`);
+    hWrap.setAttribute('transform', `translate(0 ${y}) scale(${sx.toFixed(4)} 1) translate(0 ${-by})`);
+    const refl = shore.querySelector<SVGGElement>('[data-r12-reflection]');
+    if (refl) refl.setAttribute('transform', `translate(${(x - bx).toFixed(2)} ${dy})`);
+    const coast = shore.querySelector<SVGGElement>('[data-today-left-coast]');
+    if (coast) coast.setAttribute('transform', `translate(0 ${dy})`);
+    const ripples = shore.querySelector<SVGGElement>('[data-r12-ripples]');
+    if (ripples) ripples.setAttribute('transform', `translate(0 ${dy}) scale(${sx.toFixed(4)} 1)`);
+    const birds = shore.querySelector<SVGGElement>('[data-r12-birds]');
+    if (birds) birds.setAttribute('transform', `translate(0 ${dy}) scale(${sx.toFixed(4)} 1)`);
+    const doneEl = svgEl.querySelector<SVGGElement>('[data-r14-completed]');
+    if (doneEl) doneEl.setAttribute('transform', `translate(0 ${dy}) scale(${sx.toFixed(4)} 1)`);
+    const divs = svgEl.querySelector<SVGGElement>('[data-r14-dividers]');
+    if (divs) {
+      const children = [...divs.children];
+      for (let i = 0; i < divXs.length && i < children.length; i++) children[i].setAttribute('transform', `translate(${(divXs[i] - bDivs[i]).toFixed(1)} 0)`);
+    }
+    return true;
+  }
+  return {el: sec, render, fit, endResize, clearResizeAnchor, destroy, scenery, syncScenery, get events(){ return events; }, stats: () => ({scenes: sceneCache.size, dials: dialCache.size})};
 }

@@ -18,15 +18,16 @@ export const INK='#1C2A35', PAPER='#F4F5F2', SECONDARY='#5B6871', TICK='#B6C0C5'
 /** Catmull-Rom 插值：把稀疏的折线点补成平滑的密点（首尾不变） */
 export function smooth(points: Point[]): Point[]{const out: Point[]=[];for(let i=0;i<points.length-1;i++){const a=points[Math.max(0,i-1)],b=points[i],c=points[i+1],d=points[Math.min(points.length-1,i+2)],steps=Math.max(4,Math.ceil(Math.hypot(c[0]-b[0],c[1]-b[1])/3));for(let j=0;j<steps;j++){const t=j/steps,t2=t*t,t3=t2*t;out.push([.5*(2*b[0]+(-a[0]+c[0])*t+(2*a[0]-5*b[0]+4*c[0]-d[0])*t2+(-a[0]+3*b[0]-3*c[0]+d[0])*t3),.5*(2*b[1]+(-a[1]+c[1])*t+(2*a[1]-5*b[1]+4*c[1]-d[1])*t2+(-a[1]+3*b[1]-3*c[1]+d[1])*t3)]);}}out.push(points.at(-1) as Point);return out;}
 /** 一笔笔压线的轮廓：path 的 d（M…Z）。points 至少两点 */
-function strokeD(points: Point[],size: number): string{const sampled=smooth(points),p=getStroke(sampled.map((q,i)=>[...q,.03+.94*Math.sin(Math.PI*i/(sampled.length-1))]),{size,thinning:.5,smoothing:.75,streamline:0,simulatePressure:false,last:true});return `M${p.map(q=>q.map(n=>n.toFixed(2)).join(',')).join('L')}Z`;}
+function strokeD(points: Point[],size: number): string{const sampled=smooth(points),len=sampled.length,inv=len>1?Math.PI/(len-1):0,inp=new Array<[number,number,number]>(len);for(let i=0;i<len;i++){const q=sampled[i];inp[i]=[q[0],q[1],.03+.94*Math.sin(inv*i)];}const p=getStroke(inp,{size,thinning:.5,smoothing:.75,streamline:0,simulatePressure:false,last:true});if(!p.length)return 'MZ';let out='M'+p[0][0].toFixed(2)+','+p[0][1].toFixed(2);for(let i=1;i<p.length;i++)out+='L'+p[i][0].toFixed(2)+','+p[i][1].toFixed(2);return out+'Z';}
+function trimMemo(map: Map<string, string>){if(map.size<=12000)return;let n=3000;for(const k of map.keys()){map.delete(k);if(!--n)break;}}
 // 同一笔（同样的点、粗细、颜色）画出来一模一样，记下结果：图标、清单行前的小记号每次重画都是同几笔
 const INK_MEMO=new Map<string, string>();
 /** 一笔笔压线：返回一个填色的 <path …/>（不足两点时返回空串）；attrs 原样拼进 path 的属性 */
-export function ink(points: Point[],size=1.6,color=INK,attrs=''): string{if(points.length<2)return '';const key=size+'|'+color+'|'+attrs+'|'+points.join(';'),hit=INK_MEMO.get(key);if(hit!==undefined)return hit;if(INK_MEMO.size>8000)INK_MEMO.clear();const out=inkRaw(points,size,color,attrs);INK_MEMO.set(key,out);return out;}
+export function ink(points: Point[],size=1.6,color=INK,attrs=''): string{if(points.length<2)return '';const key=size+'|'+color+'|'+attrs+'|'+points.join(';'),hit=INK_MEMO.get(key);if(hit!==undefined)return hit;trimMemo(INK_MEMO);const out=inkRaw(points,size,color,attrs);INK_MEMO.set(key,out);return out;}
 function inkRaw(points: Point[],size: number,color: string,attrs: string): string{return `<path d="${strokeD(points,size)}" fill="${color}" ${attrs}/>`;}
 // 节点版只记轮廓（同样的点与粗细 → 同一个 d）；元素每次新建
 const D_MEMO=new Map<string, string>();
-function strokeDMemo(points: Point[],size: number): string{const key=size+'|'+points.join(';'),hit=D_MEMO.get(key);if(hit!==undefined)return hit;if(D_MEMO.size>8000)D_MEMO.clear();const d=strokeD(points,size);D_MEMO.set(key,d);return d;}
+function strokeDMemo(points: Point[],size: number): string{const key=size+'|'+points.join(';'),hit=D_MEMO.get(key);if(hit!==undefined)return hit;trimMemo(D_MEMO);const d=strokeD(points,size);D_MEMO.set(key,d);return d;}
 /** ink 的节点版：<path d fill …attrs>（不足两点时返回 null，作子节点时跳过） */
 export function inkEl(points: Point[],size=1.6,color=INK,attrs?: Attrs|null): SVGPathElement|null{
   if(points.length<2)return null;

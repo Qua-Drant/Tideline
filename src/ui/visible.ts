@@ -6,10 +6,22 @@
 /** 可见范围（视口坐标） */
 export interface Clip { top: number; bottom: number; left: number; right: number }
 
+const CLIPS = /(auto|scroll|hidden|clip)/;
+
 export function walkVisible(root: Element, visit: (text: Text, clip: Clip | null) => void): void{
   const clips = new Map<Element, Clip | null>(); // 元素 → 它里面内容的可见范围
+  // 若 root 自身就是带裁剪的滚动区（如 more.ts 直接传 .cargo-manifest），必须把 root 自己也纳入裁剪，避免 500 行离屏项全量遍历
+  let rootClip: Clip | null = null;
+  if (root.scrollHeight > root.clientHeight + 1 || root.scrollWidth > root.clientWidth + 1) {
+    const st = getComputedStyle(root);
+    if (CLIPS.test(st.overflowY) || CLIPS.test(st.overflowX)) {
+      const r = root.getBoundingClientRect();
+      rootClip = {top: r.top, bottom: r.bottom, left: r.left, right: r.right};
+    }
+  }
+  clips.set(root, rootClip);
   const clipOf = (el: Element | null): Clip | null => {
-    if (!el || el === root) return null;
+    if (!el) return null;
     if (clips.has(el)) return clips.get(el)!;
     let c = clipOf(el.parentElement);
     if (el.scrollHeight > el.clientHeight + 1 || el.scrollWidth > el.clientWidth + 1) {
@@ -18,13 +30,23 @@ export function walkVisible(root: Element, visit: (text: Text, clip: Clip | null
     }
     clips.set(el, c); return c;
   };
-  const walker = root.ownerDocument.createTreeWalker(root, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT, {acceptNode(n){
-    if (n.nodeType === 3) return n.textContent!.trim() ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_SKIP;
-    const el = n as Element & {hidden?: boolean};
-    if (el.hidden || el.tagName === 'svg' || el.tagName === 'SCRIPT' || el.tagName === 'STYLE') return NodeFilter.FILTER_REJECT;
-    const c = clipOf(el.parentElement);
-    if (c) { const r = el.getBoundingClientRect(); if (r.bottom < c.top || r.top > c.bottom || r.right < c.left || r.left > c.right) return NodeFilter.FILTER_REJECT; }
-    return NodeFilter.FILTER_SKIP;
-  }});
-  while (walker.nextNode()) visit(walker.currentNode as Text, clipOf(walker.currentNode.parentElement));
+  const walk = (el: Element) => {
+    const c = clipOf(el);
+    const monotonic = !!c && el.classList.contains('cargo-manifest');
+    for (let child = el.firstChild; child; child = child.nextSibling) {
+      if (child.nodeType === 3) {
+        if (child.textContent!.trim()) visit(child as Text, c);
+      } else if (child.nodeType === 1) {
+        const ce = child as Element & {hidden?: boolean};
+        if (ce.hidden || ce.tagName === 'svg' || ce.tagName === 'SCRIPT' || ce.tagName === 'STYLE') continue;
+        if (c) {
+          const r = ce.getBoundingClientRect();
+          if (monotonic && r.top > c.bottom) break;
+          if (r.bottom < c.top || r.top > c.bottom || r.right < c.left || r.left > c.right) continue;
+        }
+        walk(ce);
+      }
+    }
+  };
+  walk(root);
 }

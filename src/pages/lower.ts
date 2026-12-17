@@ -26,7 +26,8 @@ export const PAGES = ['thought', 'ai', ...LOWER];
 
 export function createLower(view: CompassView){
   const plugin = view.plugin;
-  const drawn: Record<string, string> = {}; // 每一页上次画的时候的“输入”
+  const drawn: Record<string, string> = {}; // 每一页上次画的时候的数据签名（不含宽高）
+  const drawnSize: Record<string, string> = {}; // 每一页上次画或原地缩放的宽高
   let d: Model | null = null, p2: ReturnType<typeof createPhase2> | null = null, thought: ReturnType<typeof createThought> | null = null, ai: ReturnType<typeof createAI> | null = null,
     art: {r12: ReturnType<typeof createR12Art>; r14: ReturnType<typeof maritimeArt>} | null = null, version = -1, timer = 0, dirty = false;
   let revision = 0, writing: Promise<number> | null = null, closed = false, syncTimer = 0, syncTries = 0, deferred = false;
@@ -153,21 +154,52 @@ export function createLower(view: CompassView){
       view.root.toggleAttribute('data-goal-paper', page === 'thought' && m.goals.some(g => g.id === m.ui.goal)); // 0.8：只有在规划里开着目标纸时，“还有 N 项”才让开
       for (const id of PAGES) { const el = view.root.querySelector<HTMLElement>('#' + id); if (el) el.hidden = id !== page; }
       view.root.querySelector<HTMLElement>('#sky')!.hidden = page !== 'thought';
-      const R = view.root, layout = [plugin.index.version, m.clock.date, m.clock.time, width, height, R.dataset.theme, R.dataset.fontScale];
+      const R = view.root, dataLayout = [plugin.index.version, m.clock.date, m.clock.time, R.dataset.theme, R.dataset.fontScale];
+      const sizeKey = width + 'x' + height;
       const signature = () => {
         // 货舱行数最多。其它页面展开详情或换标签，不会改变货舱已经画好的内容。
         // 0.9.3（评审 P1-5）：值为空的键不算（离开任务页时会补上 taskMenuAt / taskSelection = null，原来让第二次进来整页重画）
         const ui = page === 'tasks'
           ? Object.entries(m.ui).filter(([key, v]) => v != null && /^(task|cargo|person)/.test(key) || ['newList', 'newView', 'preparedMeeting', 'paused'].includes(key))
           : m.ui;
-        return JSON.stringify([...layout, ui, page === 'ai' ? (m.ai?.thread as unknown[] | undefined)?.length : null]);
+        return JSON.stringify([...dataLayout, ui, page === 'ai' ? (m.ai?.thread as unknown[] | undefined)?.length : null]);
       };
-      if (nav && !dirty && drawn[page] === signature()) return true;
+      const sig = signature();
+      if (nav && !dirty && drawn[page] === sig && drawnSize[page] === sizeKey) return true;
+      // 仅尺寸变化、数据与界面状态完全没变：原地同步布局坐标，不重建整页 DOM（任务页 500 行从 63ms 降至 <0.2ms）
+      if (!dirty && drawn[page] === sig && drawnSize[page] && drawnSize[page] !== sizeKey) {
+        if (page === 'thought') thought.resize();
+        else if (LOWER.includes(page)) p2.resize(width, height);
+        drawnSize[page] = sizeKey;
+        return false;
+      }
       p2.sync();
       if (page === 'thought') thought.render();
       if (page === 'ai') ai.render();
       if (LOWER.includes(page)) p2.render();
       drawn[page] = signature();
+      drawnSize[page] = sizeKey;
+      return false;
+    },
+    /** 改尺寸过渡中：仅更新当前页的坐标与布局，不重建 DOM */
+    resize(page: string, width: number, height: number, exact = false): boolean{
+      if (!d || d.ui.page !== page || !drawn[page]) return false;
+      if (page === 'thought') thought?.resize();
+      else if (LOWER.includes(page)) p2?.resize(width, height, exact);
+      drawnSize[page] = width + 'x' + height;
+      return true;
+    },
+    /** 当前页风景缓存键（包含数据版本、未写回 revision、界面状态与字号/主题；任一项变动即自动失效） */
+    sceneKey(page: string){
+      if (!d || !drawn[page]) return '';
+      return drawn[page] + '|r' + revision + '|' + (typeof d.ui.libraryHover === 'string' ? d.ui.libraryHover : '');
+    },
+    /** 改尺寸过渡中：原地更新当前页的 #scenery（true = 已在原 SVG 上同步完毕；false = 需走 scenery() 换风景） */
+    syncScenery(page: string, svg: SVGSVGElement, box: DOMRect, exact: boolean): boolean{
+      if (!d || d.ui.page !== page) return false;
+      if (page === 'ai') return !!ai?.syncScenery(svg, box);
+      if (page === 'thought') return !!thought?.syncScenery(svg, box, exact);
+      if (LOWER.includes(page)) return !!p2?.syncScenery(svg, box, exact);
       return false;
     },
     // 当前页的风景：描述（draw/scene.ts）

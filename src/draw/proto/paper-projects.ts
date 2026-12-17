@@ -2,7 +2,7 @@ import {HOST} from '../../host.ts';
 import {chartLayoutR22,NOW} from './paper-chart-art-r22.ts';
 import type {ChartLayout} from './paper-chart-art-r22.ts';
 import {chartArtR23} from './paper-chart-art-r23.ts';
-import {sh, parts, partNodes} from '../scene.ts';
+import {sh, parts, partNodes, buildParts} from '../scene.ts';
 import type {Parts} from '../scene.ts';
 import {h,svg,setNodes} from '../dom.ts';
 import type {Child} from '../dom.ts';
@@ -36,13 +36,15 @@ export function projectPage(a: ProjectApi){
  const md=(date: string|null|undefined)=>date?date.slice(5).replace('-','/'):'';
  const chosen=()=>d.projects.find(p=>p.id===ui.projectSelected),progress=(p: ModelProject)=>p.stations.length?p.stations.reduce((n,s)=>n+(s.state==='done'?1:s.state==='in_progress'?.45:0),0)/p.stations.length:0;
  // R22: every position on the chart comes from one layout of the current size; HTML and scenery share it.
- function layoutFor(w: number,h: number){const by=(st: string)=>d.projects.filter(p=>p.status===st),key=w+'x'+h+'|'+d.projects.map(p=>p.id+p.status+p.title+progress(p)).join();if(cache.projectLayout?.key===key)return cache.projectLayout.lay;
- const lay=chartLayoutR22(w,h,{active:by('active').map(p=>({id:p.id,title:p.title,ratio:progress(p)})),planned:by('planned'),paused:by('paused').map(p=>({...p,anchor:true})),completed:by('completed')});cache.projectLayout={key,lay};return lay;}
+ function layoutFor(w: number,h: number,withScenery=true){const by=(st: string)=>d.projects.filter(p=>p.status===st),tail=w+'x'+h+'|'+d.projects.map(p=>p.id+p.status+p.title+progress(p)).join(),full='1|'+tail,key=(withScenery?'1|':'0|')+tail;if(cache.projectLayout&&(cache.projectLayout.key===key||cache.projectLayout.key===full))return cache.projectLayout.lay;
+ const lay=chartLayoutR22(w,h,{active:by('active').map(p=>({id:p.id,title:p.title,ratio:progress(p)})),planned:by('planned'),paused:by('paused').map(p=>({...p,anchor:true})),completed:by('completed')},withScenery);cache.projectLayout={key,lay};return lay;}
+ const routeBase=new WeakMap<HTMLElement,{start: number; end: number; y: number}>();
  function route(p: ModelProject,w: number,hh: number,_focus=false,index=0){const lane=layoutFor(w,hh).lanes[index],start=lane.start,end=lane.end,y=lane.y,ratio=progress(p),bx=lane.bx;const now=p.id===ui.projectSelected,col=now?NOW:a.INK;const line: Parts[]=[a.dashV([[start,y],[end,y]],1.1,now?NOW:a.SECONDARY)];if(ratio)line.push(a.inkV([[start,y],[bx,y]],1.7,col));
- return h('div',{class:'project-route','data-project-route':p.id,style:`left:0;top:0;width:${w}px;height:${hh}px`},svg('svg',{class:'project-route-ink',viewBox:`0 0 ${w} ${hh}`,'aria-hidden':'true'},partNodes(parts(sh('g',{'data-morph':`route-${p.id}`},line)))),
+ const el=h('div',{class:'project-route','data-project-route':p.id,style:`left:0;top:0;width:${w}px;height:${hh}px`},svg('svg',{class:'project-route-ink',viewBox:`0 0 ${w} ${hh}`,'aria-hidden':'true'},partNodes(parts(sh('g',{'data-morph':`route-${p.id}`},line)))),
   B('project-open',p.id,[h('span',null,p.title),chart.shipEl(43,now)],'展开项目 '+p.title,{class:`project-boat active-boat ${lane.inline?'is-inline side-'+lane.side:''} ${p.id===ui.projectSelected?'selected-voyage':''}`,draggable:'true','data-p2-drag':'project',style:lane.inline?(lane.side==='right'?`left:${bx-24}px;top:${y-45}px`:`left:${bx+24}px;top:${y-45}px;transform:translateX(-100%)`):`left:${bx-100}px;top:${y-65}px;width:200px`}),
   p.stations.map((s,i)=>{const x=start+(end-start)*(p.stations.length===1?.5:i/(p.stations.length-1));return B('project-station',p.id+'|'+s.id,[chart.dotEl(s.state,now),h('span',null,s.title)],`${s.title}，${({open:'未开始',in_progress:'进行中',done:'完成'} as Record<string,string>)[s.state]}`,{class:'route-station',style:`left:${x-17}px;top:${y-10}px;width:34px`});}),
-  p.due&&[h('span',{class:'route-flag',style:`left:${end-3}px;top:${y-21}px`},chart.flagEl(now)),h('time',{class:'route-due',style:`left:${end+15}px;top:${y-9}px`},md(p.due))]);}
+  p.due&&[h('span',{class:'route-flag',style:`left:${end-3}px;top:${y-21}px`},chart.flagEl(now)),h('time',{class:'route-due',style:`left:${end+15}px;top:${y-9}px`},md(p.due))]);
+ routeBase.set(el,{start,end,y});return el;}
  function mark(p: ModelProject,w: number,h0: number,index: number){const at=layoutFor(w,h0).marks[p.id];if(!at)return null;const x=at.x,y=at.y;return B('project-open',p.id,[chart.shipEl(43,p.id===ui.projectSelected),h('span',null,p.title),p.status==='paused'&&G('anchor')],'展开项目 '+p.title,{class:`project-boat port-boat ${p.status==='completed'?'old-voyage':''} ${p.id===ui.projectSelected?'selected-voyage':''}`,draggable:'true','data-p2-drag':'project',style:`left:${x-66}px;top:${y}px;width:132px;${p.status==='completed'?'opacity:'+(index?.5:.72):''}`});}
 
  const statusLabel=(st: string)=>statuses.find(x=>x[0]===st)![2];
@@ -80,10 +82,82 @@ export function projectPage(a: ProjectApi){
  }
 
  function action(key: string,id: string){if(!key.startsWith('project-'))return false;const p=chosen()!;if(key==='project-open'){ui.projectSelected=ui.projectSelected===id?null:id;ui.projectSource=false;ui.projectPerson=null;}else if(key==='project-close')ui.projectSelected=null;else if(key==='project-list')ui.projectList=!ui.projectList;else if(key==='project-archive')ui.projectArchive=!ui.projectArchive;else if(key==='project-status-menu')ui.projectMenu=!ui.projectMenu;else if(key==='project-status'){p.status=id;if(id==='completed')p.completed=d.clock.date;ui.projectMenu=false;}else if(key==='project-station'){const[pid,sid]=id.split('|'),station=d.projects.find(p=>p.id===pid)!.stations.find(s=>s.id===sid)!;station.state=({open:'in_progress',in_progress:'done',done:'open'} as Record<string,string>)[station.state];}else if(key==='project-person')ui.projectPerson=ui.projectPerson===id?null:id;else if(key==='project-source')ui.projectSource=!ui.projectSource;else if(key==='project-new')ui.newProject=!ui.newProject;else if(key==='project-task-complete'){a.complete(id);return true;}else if(key==='project-zone'){ui.projectSelected=null;}a.update();if(key==='project-new')($('.project-new-form input'))?.focus();if(key==='project-status-menu')($('.project-status-menu button'))?.focus();return true;}
+ let sceneBase: {w: number; mh: number; cx: number; cy: number}|null=null;
+ /** 改尺寸时原地同步海图所有 HTML 坐标（分区标题、航线、船、站点、终点旗、泊位与归档卷筒），不重建详情区 */
+ function resize(exact = false){
+  const root=$('#projects');if(!root||!root.clientWidth)return;
+  const w=root.clientWidth,h0=root.clientHeight,p=chosen(),mapH=Math.max(0,p?h0-(HOST.innerHeight<=820?298:318):h0-24),worldH=mapH,cam=camera(w,worldH,mapH),lay=layoutFor(w,worldH,false);
+  cache.projectRendered=w+'x'+mapH;cache.projectCamera=cam;
+  const labels=[...root.querySelectorAll<HTMLElement>('.chart-zone-label')];
+  lay.labels.forEach((lab,i)=>{if(labels[i])labels[i].style.left=lab.cx.toFixed(0)+'px';});
+  const body=root.querySelector<HTMLElement>('.project-map-body');if(body)body.style.height=mapH+'px';
+  const world=root.querySelector<HTMLElement>('.project-world');if(world){world.style.width=w+'px';world.style.height=worldH+'px';world.style.transform=`translate(${cam.tx}px,${cam.ty}px) scale(${cam.scale})`;}
+  const active=d.projects.filter(x=>x.status==='active');
+  active.forEach((proj,index)=>{
+   const lane=lay.lanes[index],el=root.querySelector<HTMLElement>(`.project-route[data-project-route="${CSS.escape(proj.id)}"]`);
+   if(!lane||!el)return;
+   const{start,end,y,bx}=lane;
+   el.style.width=w+'px';el.style.height=worldH+'px';
+   const inkSvg=el.querySelector<SVGSVGElement>('.project-route-ink');
+   if(inkSvg){
+    inkSvg.setAttribute('viewBox',`0 0 ${w} ${worldH}`);
+    const g=inkSvg.querySelector<SVGGElement>('[data-morph]');
+    if(g){
+     if(exact){
+      const now=proj.id===ui.projectSelected,col=now?NOW:a.INK,ratio=progress(proj);
+      const line: Parts[]=[a.dashV([[start,y],[end,y]],1.1,now?NOW:a.SECONDARY)];if(ratio)line.push(a.inkV([[start,y],[bx,y]],1.7,col));
+      g.removeAttribute('transform');g.replaceChildren(buildParts(parts(line),inkSvg.ownerDocument));
+      routeBase.set(el,{start,end,y});
+     }else{
+      const b=routeBase.get(el);
+      if(b&&b.end>b.start){const sx=(end-start)/(b.end-b.start);g.setAttribute('transform',`translate(${start} ${y}) scale(${sx.toFixed(4)} 1) translate(${-b.start} ${-b.y})`);}
+     }
+    }
+   }
+   const boat=el.querySelector<HTMLElement>('.project-boat.active-boat');
+   if(boat){
+    boat.classList.toggle('is-inline',lane.inline);
+    boat.classList.toggle('side-right',lane.inline&&lane.side==='right');
+    boat.classList.toggle('side-left',lane.inline&&lane.side==='left');
+    if(lane.inline){
+     boat.style.left=(lane.side==='right'?bx-24:bx+24)+'px';boat.style.top=(y-45)+'px';
+     boat.style.removeProperty('width');
+     if(lane.side==='left')boat.style.transform=`translateX(${-100}%)`;else boat.style.removeProperty('transform');
+    }else{
+     boat.style.left=(bx-100)+'px';boat.style.top=(y-65)+'px';boat.style.width=`${200}px`;boat.style.removeProperty('transform');
+    }
+   }
+   const stations=[...el.querySelectorAll<HTMLElement>('.route-station')];
+   proj.stations.forEach((_,i)=>{const x=start+(end-start)*(proj.stations.length===1?.5:i/(proj.stations.length-1));if(stations[i]){stations[i].style.left=(x-17)+'px';stations[i].style.top=(y-10)+'px';}});
+   const flag=el.querySelector<HTMLElement>('.route-flag');if(flag){flag.style.left=(end-3)+'px';flag.style.top=(y-21)+'px';}
+   const due=el.querySelector<HTMLElement>('.route-due');if(due){due.style.left=(end+15)+'px';due.style.top=(y-9)+'px';}
+  });
+  for(const btn of root.querySelectorAll<HTMLElement>('.project-boat.port-boat')){const at=lay.marks[btn.dataset.id!];if(at){btn.style.left=(at.x-66)+'px';btn.style.top=at.y+'px';}}
+  const berth=root.querySelector<HTMLElement>('.project-new-berth');if(berth){berth.style.left=(lay.berth?lay.berth.x:w*.07)+'px';berth.style.top=(lay.berth?lay.berth.y:worldH*.66)+'px';}
+  const arch=root.querySelector<HTMLElement>('.project-archive');if(arch){arch.style.left=(lay.archive?lay.archive.x:w*.04)+'px';arch.style.top=(lay.archive?lay.archive.y:mapH*.88-13)+'px';}
+  const archList=root.querySelector<HTMLElement>('.project-archived-list');if(archList){archList.style.left=(lay.archive?lay.archive.x:w*.04)+'px';archList.style.top=((lay.archive?lay.archive.y:mapH*.88)-8)+'px';}
+  const newForm=root.querySelector<HTMLElement>('.project-new-form');if(newForm){newForm.style.left=(lay.berth?lay.berth.x:w*.07)+'px';newForm.style.top=((lay.berth?lay.berth.y:mapH*.7)-8)+'px';}
+ }
+ function syncScenery(svgEl: SVGSVGElement,box: DOMRect,exact: boolean): boolean{
+  if(exact)return false; // 精确重画交由上层只换 #scenery（HTML 详情与船已由 resize 原地同步，不重建 DOM）
+  const camG=svgEl.querySelector<SVGGElement>('[data-chart-camera]'),clipRect=svgEl.querySelector<SVGRectElement>('#r14-chart-viewport rect'),clearMask=svgEl.querySelector<SVGMaskElement>('#r14-chart-clear');
+  if(!camG||!clipRect)return false;
+  const bw=Number(camG.dataset.bw)||sceneBase?.w||0,bmh=Number(camG.dataset.bmh)||sceneBase?.mh||0,bcx=Number(camG.dataset.cx ?? sceneBase?.cx ?? 0),bcy=Number(camG.dataset.cy ?? sceneBase?.cy ?? 0);
+  if(!(bw>0&&bmh>0))return false;
+  const w=box.width,h=Math.min(box.height,HOST.bottom-box.top),mh=Math.max(0,ui.projectSelected?h-(HOST.innerHeight<=820?298:318):h-24);
+  clipRect.setAttribute('width',String(w));clipRect.setAttribute('height',String(mh));
+  if(clearMask){clearMask.setAttribute('width',String(w));clearMask.setAttribute('height',String(mh));const bg=clearMask.firstElementChild;if(bg){bg.setAttribute('width',String(w));bg.setAttribute('height',String(mh));}}
+  camG.setAttribute('transform',`scale(${(w/bw).toFixed(4)} ${(mh/bmh).toFixed(4)})`);
+  const hud=svgEl.querySelector<SVGGElement>('[data-chart-hud]'),lay=layoutFor(w,mh,false);
+  if(hud&&lay.compass)hud.setAttribute('transform',`translate(${(lay.compass.cx-bcx).toFixed(1)} ${(lay.compass.cy-bcy).toFixed(1)})`);
+  const divLine=svgEl.querySelector<SVGElement>('[data-chart-divider]');
+  if(divLine)divLine.setAttribute('transform',`translate(0 ${(mh-bmh).toFixed(1)}) scale(${(w/bw).toFixed(4)} 1)`);
+  return true;
+ }
  function scenery(box: DOMRect){const w=box.width,h=Math.min(box.height,HOST.bottom-box.top),mh=Math.max(0,ui.projectSelected?h-(HOST.innerHeight<=820?298:318):h-24),worldH=mh;
  // A resize redraws only the scenery; re-render the chart HTML too when the size it was laid out for changed.
  // 第 3b 期：风景输出描述（draw/scene.ts）
- if(cache.projectRendered!==w+'x'+mh&&$('#projects')!.clientWidth===w)render();const lay=layoutFor(w,mh),cam=cache.projectCamera||camera(w,worldH,mh),root=$('#projects .project-map-body'),obs=a.textObstacles(root,box,12,false),mask=sh('defs',null,sh('mask',{id:'r14-chart-clear',maskUnits:'userSpaceOnUse',x:'0',y:'0',width:w,height:mh},sh('rect',{width:w,height:mh,fill:'white'}),obs.map(r=>sh('rect',{x:r.x,y:r.y,width:r.width,height:r.height,fill:'black'}))),sh('clipPath',{id:'r14-chart-viewport'},sh('rect',{width:w,height:mh})));const s: Parts[]=[mask,sh('g',{mask:'url(#r14-chart-clear)','clip-path':'url(#r14-chart-viewport)'},sh('g',{'data-chart-camera':true,transform:`translate(${cam.tx} ${cam.ty}) scale(${cam.scale})`},chart.sceneV(lay)),chart.hudV(lay))];if(ui.projectSelected)s.push(a.inkV([[0,mh+5],[w*.35,mh+4.8],[w,mh+5]],1.1,a.TICK));return parts(s);}
+ if(cache.projectRendered!==w+'x'+mh&&$('#projects')!.clientWidth===w)render();const lay=layoutFor(w,mh,true),cam=cache.projectCamera||camera(w,worldH,mh),root=$('#projects .project-map-body'),obs=a.textObstacles(root,box,12,false),mask=sh('defs',null,sh('mask',{id:'r14-chart-clear',maskUnits:'userSpaceOnUse',x:'0',y:'0',width:w,height:mh},sh('rect',{width:w,height:mh,fill:'white'}),obs.map(r=>sh('rect',{x:r.x,y:r.y,width:r.width,height:r.height,fill:'black'}))),sh('clipPath',{id:'r14-chart-viewport'},sh('rect',{width:w,height:mh})));const s: Parts[]=[mask,sh('g',{mask:'url(#r14-chart-clear)','clip-path':'url(#r14-chart-viewport)'},sh('g',{'data-chart-camera':true,'data-bw':String(w),'data-bmh':String(mh),'data-cx':String(lay.compass?.cx??0),'data-cy':String(lay.compass?.cy??0),transform:`translate(${cam.tx} ${cam.ty}) scale(${cam.scale})`},chart.sceneV(lay)),chart.hudV(lay))];if(ui.projectSelected)s.push(a.inkV([[0,mh+5],[w*.35,mh+4.8],[w,mh+5]],1.1,a.TICK,{'data-chart-divider':true}));sceneBase={w,mh,cx:lay.compass?.cx??0,cy:lay.compass?.cy??0};return parts(s);}
 
- return{render,action,scenery,submit(f: HTMLFormElement){if(f.dataset.p2Form!=='new-project')return false;const title=(f.elements.namedItem('title') as HTMLInputElement).value.trim();if(title){const p=a.newProject(title);ui.projectSelected=p.id;ui.newProject=false;a.update();}return true;},drop(drag: {kind: string; id: string},target: string){if(drag.kind!=='project'||!target.startsWith('project:'))return false;const p=d.projects.find(p=>p.id===drag.id)!;p.status=target.split(':')[1];if(p.status==='completed')p.completed=d.clock.date;a.update();return true;},key(e: KeyboardEvent){if(ui.page==='projects'&&e.key==='≡'){e.preventDefault();ui.projectList=!ui.projectList;a.update();return true;}return false;}};
+ return{render,resize:(_w: number,_h: number,exact=false)=>resize(exact),syncScenery,action,scenery,submit(f: HTMLFormElement){if(f.dataset.p2Form!=='new-project')return false;const title=(f.elements.namedItem('title') as HTMLInputElement).value.trim();if(title){const p=a.newProject(title);ui.projectSelected=p.id;ui.newProject=false;a.update();}return true;},drop(drag: {kind: string; id: string},target: string){if(drag.kind!=='project'||!target.startsWith('project:'))return false;const p=d.projects.find(p=>p.id===drag.id)!;p.status=target.split(':')[1];if(p.status==='completed')p.completed=d.clock.date;a.update();return true;},key(e: KeyboardEvent){if(ui.page==='projects'&&e.key==='≡'){e.preventDefault();ui.projectList=!ui.projectList;a.update();return true;}return false;}};
 }

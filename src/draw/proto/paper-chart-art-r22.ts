@@ -26,7 +26,7 @@ export interface ChartVoyages {active?: {id: string; title: string; ratio: numbe
 const textW=(s: unknown,fs: number)=>[...String(s)].reduce((n,c)=>n+(c.charCodeAt(0)>255?fs:fs*.58),0);
 const LEFT=[[0,.13],[.41,.16],[.57,.19],[.48,.22],[.68,.25],[.51,.29],[.63,.33],[1,.38],[.94,.42],[.73,.45],[.79,.49],[.87,.53],[.75,.57],[.48,.61],[.4,.66],[.52,.71],[.68,.76],[.56,.8],[.27,.84],[.35,.9],[0,.93]];
 const RIGHT=[[0,.12],[.33,.17],[.44,.21],[.65,.23],[.71,.28],[.55,.32],[.59,.36],[.45,.4],[.65,.44],[.82,.48],[.79,.52],[.64,.57],[.7,.62],[.86,.66],[1,.71],[.94,.76],[.65,.81],[.71,.85],[.58,.9],[0,.93]];
-export function chartLayoutR22(w: number,h: number,{active=[],planned=[],paused=[],completed=[]}: ChartVoyages): ChartLayout{
+export function chartLayoutR22(w: number,h: number,{active=[],planned=[],paused=[],completed=[]}: ChartVoyages,withScenery=true): ChartLayout{
  const k=Math.max(.82,Math.min(1.12,w/1250)),R: ChartRect[]=[],cL=Math.round(66*k),cR=Math.round(66*k);
  const hit=(r: ChartRect,p: number,ignore?: string[])=>R.some(q=>!(ignore&&ignore.includes(q.tag))&&r.x-p<q.x+q.w&&r.x+r.w+p>q.x&&r.y-p<q.y+q.h&&r.y+r.h+p>q.y);
  const take=<T extends ChartRect>(r: T)=>(R.push(r),r),inside=(r: ChartRect)=>r.x>=1&&r.y>=1&&r.x+r.w<=w-1&&r.y+r.h<=h-1;
@@ -54,6 +54,7 @@ export function chartLayoutR22(w: number,h: number,{active=[],planned=[],paused=
  const berth=fit(Array.from({length:60},(_,i)=>[mid('planned')+[0,-20,20][i%3],h-96-Math.floor(i/3)*8]),116,54,'ui',8);
  // The compass keeps the lower right corner: it shrinks before it moves up.
  const cs=Math.round(Math.min(104*k,h*.26));let compass: Placed|null=null;for(const[s,reach]of [[cs,48],[cs*.82,48],[cs*.66,64],[cs*.66,200]]){const c: number[][]=[];for(let dy=0;dy<reach;dy+=6)for(let dx=0;dx<260;dx+=10)c.push([w-cR-s/2-14-dx,h-30-s/2-dy]);compass=fit(c,s,s,'compass',8);if(compass)break;}
+ if(!withScenery)return{w,h,k,cL,cR,zones,labels,lanes,marks,piers,spit,archive,berth,compass,clouds:[],isle:null,islets:[],rocks:[],weeds:[],soundings:[],R,leftX,rightX,top,bottom};
  // Scenery fills what is left, in a stable pseudo-random order.
  const hash=(i: number)=>((Math.sin(i*91.7+w*.013+h*.007)*43758.5453)%1+1)%1,order=(c: number[][])=>c.map((p,i): [number[],number]=>[p,hash(i)]).sort((a,b)=>a[1]-b[1]).map(x=>x[0]);
  const clouds: Placed[]=[];for(const cx of [mid('active')-170*k,mid('paused')-70*k,mid('active')+160*k,mid('completed')]){const r=fit([[cx,42],[cx+30,46],[cx-40,40]],76*k,20*k,'cloud',4);if(r)clouds.push(r);}
@@ -73,9 +74,9 @@ export function chartArtR22(a: ChartApi){
  const SOLID=['label','boat','pier','ui','compass','isle','islet','rock','spit','cloud'];
  // 第 3b 期：海图风景输出描述（draw/scene.ts），原来的字符串版只在风景里用，删去。画笔 LV / CV / FV 是描述版
  const LV=a.inkV,CV=a.curveV,FV=(p: Point[])=>sh('path',{d:`M${p.map(q=>q.map(v=>+v.toFixed(1)).join(',')).join('L')}Z`,fill:P});
- function isletV(x: number,y: number,k: number,seed=1){const r=(i: number)=>((Math.sin(i*12.9898+seed*78.233)*43758.5453)%1+1)%1,n=9,pts: Point[]=[];for(let i=0;i<=n;i++){const t=i/n,hh=Math.sin(t*Math.PI)*(14+r(i)*10)*k;pts.push([x-26*k+52*k*t,y-hh]);}
- const s: Parts[]=[FV([...pts,[x+26*k,y],[x-26*k,y]]),CV(pts,1.15,I),CV([[x-30*k,y],[x+30*k,y]],.8,M)];for(let i=0;i<6;i++){const t=.55+i*.07,px=x-26*k+52*k*t,tp=y-Math.sin(t*Math.PI)*16*k;s.push(LV([[px,tp+2],[px-2*k,y-1]],.4,M,{opacity:'.75'}));}
- for(const dy of [4,8])s.push(CV([[x-34*k+dy,y+dy],[x,y+dy+1],[x+34*k-dy,y+dy]],.5,T));return sh('g',{'data-chart-islet':true},s);}
+ function isletV(x: number,y: number,k: number,seed=1){const r=(i: number)=>((Math.sin(i*12.9898+seed*78.233)*43758.5453)%1+1)%1,n=9,pts: Point[]=[];for(let i=0;i<=n;i++){const t=i/n,hh=Math.sin(t*Math.PI)*(14+r(i)*10);pts.push([-26+52*t,-hh]);}
+ const s: Parts[]=[FV([...pts,[26,0],[-26,0]]),CV(pts,1.15,I),CV([[-30,0],[30,0]],.8,M)];for(let i=0;i<6;i++){const t=.55+i*.07,px=-26+52*t,tp=-Math.sin(t*Math.PI)*16;s.push(LV([[px,tp+2],[px-2,-1]],.4,M,{opacity:'.75'}));}
+ for(const dy of [4,8])s.push(CV([[-34+dy,dy],[0,dy+1],[34-dy,dy]],.5,T));return sh('g',{'data-chart-islet':true,transform:`translate(${x.toFixed(1)} ${y.toFixed(1)}) scale(${k.toFixed(4)})`},s);}
  function shoresV(lay: ChartLayout){const{w,h}=lay;const s: Parts[]=[];const left=Array.from({length:41},(_,i): Point=>{const y=h*(.13+.8*i/40);return[lay.leftX(y),y];}),right=Array.from({length:41},(_,i): Point=>{const y=h*(.12+.81*i/40);return[lay.rightX(y),y];});
  s.push(FV([[0,left[0][1]],...left,[0,left.at(-1)![1]]]),CV(left,1.5),FV([[w,right[0][1]],...right,[w,right.at(-1)![1]]]),CV(right,1.5));for(const[o,col]of [[9,M],[19,T]] as [number,string][]){s.push(CV(left.map(([x,y]): Point=>[x+o*lay.k,y]),.65,col,{opacity:'.8'}),CV(right.map(([x,y]): Point=>[x-o*lay.k,y]),.65,col,{opacity:'.8'}));}
  const k=lay.k;s.push(m.towerV(lay.leftX(h*.27)*.45,h*.27,.5*k),m.houseV(4,h*.31,.5*k),m.houseV(lay.leftX(h*.5)*.35,h*.52,.42*k),m.towerV(w-lay.cR*.45,h*.33,.48*k),m.houseV(w-lay.cR*.6,h*.62,.52*k),m.houseV(w-lay.cR*.3,h*.66,.42*k));
@@ -88,7 +89,7 @@ export function chartArtR22(a: ChartApi){
  for(const o of [8,15])s.push(CV([[cx-rx*.9,cy+ry+o*.5],[cx,cy+ry+o],[cx+rx*.7,cy+ry+o*.5]],.5,T));s.push(m.towerV(cx-rx*.35,cy-ry*.05,.3*lay.k));return s;}
  function sceneV(lay: ChartLayout): Shape{const{h,k}=lay;const s: Parts[]=[shoresV(lay),bayV(lay)];
  for(const c of lay.clouds)s.push(m.cloudV(c.x,c.y+c.h*.6,.8*k));
- if(lay.isle){const{cx,y:iy,h:ih}=lay.isle,by=iy+ih-8,q=k;s.push(FV([[cx-75*q,by],[cx-45*q,by-12*q],[cx-19*q,by-47*q],[cx+1*q,by-56*q],[cx+22*q,by-22*q],[cx+49*q,by-16*q],[cx+77*q,by]]),CV([[cx-75*q,by],[cx-45*q,by-12*q],[cx-19*q,by-47*q],[cx+1*q,by-56*q],[cx+22*q,by-22*q],[cx+49*q,by-16*q],[cx+77*q,by]],1.15),LV([[cx-18*q,by-42*q],[cx-23*q,by-17*q],[cx-39*q,by-6*q]],.65,M),LV([[cx+3*q,by-45*q],[cx+13*q,by-22*q],[cx+34*q,by-10*q]],.6,M),m.towerV(cx-1*q,by-53*q,.3*q),CV([[cx-82*q,by+5],[cx,by+8],[cx+84*q,by+5]],.6,T));}
+ if(lay.isle){const{cx,y:iy,h:ih}=lay.isle,by=iy+ih-8,q=k;s.push(sh('g',{transform:`translate(${cx.toFixed(1)} ${by.toFixed(1)})`},FV([[-75*q,0],[-45*q,-12*q],[-19*q,-47*q],[1*q,-56*q],[22*q,-22*q],[49*q,-16*q],[77*q,0]]),CV([[-75*q,0],[-45*q,-12*q],[-19*q,-47*q],[1*q,-56*q],[22*q,-22*q],[49*q,-16*q],[77*q,0]],1.15),LV([[-18*q,-42*q],[-23*q,-17*q],[-39*q,-6*q]],.65,M),LV([[3*q,-45*q],[13*q,-22*q],[34*q,-10*q]],.6,M),m.towerV(-1*q,-53*q,.3*q),CV([[-82*q,5],[0,8],[84*q,5]],.6,T)));}
  for(const r of lay.islets)s.push(isletV(r.cx,r.y+r.h*.8,r.s,r.seed));for(const r of lay.rocks)s.push(m.rockV(r.cx,r.y+r.h*.8,.55*k));
  // Currents run between the lanes; zone limits are dashed and break around anything placed on them.
  const[a0,a1]=lay.zones.active,ys: number[]=[];const L0=lay.lanes.map(l=>l.y);const all=[lay.top-34,...L0,lay.bottom+20];for(let i=1;i<all.length;i++){const g=all[i]-all[i-1];if(g>40)for(const t of g>70?[.36,.64]:[.5])ys.push(all[i-1]+g*t);}

@@ -1,6 +1,6 @@
 import {HOST} from '../../host.ts';
 import {sh} from '../scene.ts';
-import type {Parts} from '../scene.ts';
+import type {Parts,Shape} from '../scene.ts';
 import {h,setNodes} from '../dom.ts';
 import type {Child} from '../dom.ts';
 import {iconEl} from '../ink.ts';
@@ -157,13 +157,13 @@ export function libraryPage(a: LibraryApi){
  const inkV=a.inkV,curveV=a.curveV,circleV=a.circleV;
  const FV=(p: Point[],c=P)=>sh('path',{d:`M${p.map(q=>q.map(v=>+v.toFixed(1)).join(',')).join('L')}Z`,fill:c});
  function ropeV(x: number,ya: number,yb: number): Parts[]{let t='';for(let y=ya+3;y<yb-2;y+=5.5)t+=`M${x-1.4},${(y+1.6).toFixed(1)}L${x+1.4},${(y-1.2).toFixed(1)}`;return [sh('path',{d:`M${x-1.6},${ya}L${x-1.6},${yb}L${x+1.6},${yb}L${x+1.6},${ya}Z`,fill:P}),inkV([[x-1.6,ya],[x-1.4,(ya+yb)/2],[x-1.6,yb]],.8),inkV([[x+1.6,ya],[x+1.8,(ya+yb)/2],[x+1.6,yb]],.8),sh('path',{d:t,stroke:M,'stroke-width':'.55',fill:'none'})];}
- function fishV(x: number,y: number,k=1,flip=1): Parts[]{const b=Array.from({length:13},(_,i): Point=>{const t=i/12*Math.PI*2;return[x+Math.cos(t)*6*k*flip,y+Math.sin(t)*2.2*k];});return [curveV(b,.7,M),inkV([[x-6*k*flip,y],[x-10*k*flip,y-2.6*k],[x-9.5*k*flip,y+2.6*k],[x-6*k*flip,y]],.7,M),circleV(x+3.4*k*flip,y-.4*k,.5,.5,M)];}
+ function fishV(x: number,y: number,k=1,flip=1): Shape{const b=Array.from({length:13},(_,i): Point=>{const t=i/12*Math.PI*2;return[Math.cos(t)*6*k*flip,Math.sin(t)*2.2*k];});return sh('g',{transform:`translate(${x.toFixed(1)} ${y.toFixed(1)})`},curveV(b,.7,M),inkV([[-6*k*flip,0],[-10*k*flip,-2.6*k],[-9.5*k*flip,2.6*k],[-6*k*flip,0]],.7,M),circleV(3.4*k*flip,-.4*k,.5,.5,M));}
  function schoolV(x: number,y: number,n=5,flip=1){const s: Parts[]=[];for(let i=0;i<n;i++)s.push(fishV(x+(i%3)*14*flip+((i*7)%5),y+Math.floor(i/3)*9+(i%2)*3,.85+(i%3)*.1,flip));return s;}
- function coralV(x: number,y: number,k=1){const s: Parts[]=[];const br=(x0: number,y0: number,ang: number,len: number,dep: number)=>{const x1=x0+Math.cos(ang)*len,y1=y0+Math.sin(ang)*len;s.push(curveV([[x0,y0],[(x0+x1)/2+Math.sin(ang)*2,(y0+y1)/2],[x1,y1]],Math.max(.5,dep*.35),dep>1?I:M));if(dep>0){br(x1,y1,ang-.45,len*.7,dep-1);br(x1,y1,ang+.4,len*.66,dep-1);}};br(x,y,-Math.PI/2,16*k,3);return s;}
- function weedV(x: number,y: number,hh: number,k=1){const s: Parts[]=[];for(let j=0;j<3;j++){const p: Point[]=[];for(let i=0;i<=8;i++){const t=i/8;p.push([x+j*4*k+Math.sin(t*5+j)*3*k,y-t*hh*(1-j*.18)]);}s.push(curveV(p,.7,j?M:I));}return s;}
- function rockV(x: number,y: number,wd: number,ht: number){const p: Point[]=[[x,y],[x+wd*.08,y-ht*.6],[x+wd*.3,y-ht],[x+wd*.62,y-ht*.86],[x+wd*.9,y-ht*.45],[x+wd,y]];const s: Parts[]=[FV([...p]),curveV(p,1)];for(let i=0;i<4;i++){const hx=x+wd*(.55+i*.1);s.push(inkV([[hx,y-2],[hx-4,y-ht*.5]],.45,M));}return s;}
- function shellV(x: number,y: number){const s: Parts[]=[curveV(Array.from({length:13},(_,i): Point=>{const t=Math.PI+i/12*Math.PI;return[x+Math.cos(t)*7,y+Math.sin(t)*6];}),.8)];for(let i=1;i<5;i++){const t=Math.PI+i/5*Math.PI;s.push(inkV([[x,y],[x+Math.cos(t)*6.5,y+Math.sin(t)*5.5]],.45,M));}s.push(inkV([[x-7,y],[x+7,y]],.8));return s;}
- function anchorV(x: number,y: number,k=1): Parts[]{return [circleV(x,y-40*k,4*k,1.1),inkV([[x,y-36*k],[x+2*k,y]],1.5),inkV([[x-10*k,y-28*k],[x+11*k,y-27*k]],1.3),curveV([[x-20*k,y-12*k],[x-12*k,y-2*k],[x+2*k,y+1],[x+16*k,y-4*k],[x+22*k,y-14*k]],1.5),inkV([[x-20*k,y-12*k],[x-24*k,y-8*k]],1.2),inkV([[x+22*k,y-14*k],[x+26*k,y-10*k]],1.2)];}
+ function coralV(x: number,y: number,k=1){const s: Parts[]=[];const br=(x0: number,y0: number,ang: number,len: number,dep: number)=>{const x1=x0+Math.cos(ang)*len,y1=y0+Math.sin(ang)*len;s.push(curveV([[x0,y0],[(x0+x1)/2+Math.sin(ang)*2,(y0+y1)/2],[x1,y1]],Math.max(.5,dep*.35),dep>1?I:M));if(dep>0){br(x1,y1,ang-.45,len*.7,dep-1);br(x1,y1,ang+.4,len*.66,dep-1);}};br(0,0,-Math.PI/2,16*k,3);return sh('g',{transform:`translate(${x.toFixed(1)} ${y.toFixed(1)})`},s);}
+ function weedV(x: number,y: number,hh: number,k=1){const s: Parts[]=[];for(let j=0;j<3;j++){const p: Point[]=[];for(let i=0;i<=8;i++){const t=i/8;p.push([j*4*k+Math.sin(t*5+j)*3*k,-t*hh*(1-j*.18)]);}s.push(curveV(p,.7,j?M:I));}return sh('g',{transform:`translate(${x.toFixed(1)} ${y.toFixed(1)})`},s);}
+ function rockV(x: number,y: number,wd: number,ht: number){const p: Point[]=[[0,0],[wd*.08,-ht*.6],[wd*.3,-ht],[wd*.62,-ht*.86],[wd*.9,-ht*.45],[wd,0]];const s: Parts[]=[FV([...p]),curveV(p,1)];for(let i=0;i<4;i++){const hx=wd*(.55+i*.1);s.push(inkV([[hx,-2],[hx-4,-ht*.5]],.45,M));}return sh('g',{transform:`translate(${x.toFixed(1)} ${y.toFixed(1)})`},s);}
+ function shellV(x: number,y: number){const s: Parts[]=[curveV(Array.from({length:13},(_,i): Point=>{const t=Math.PI+i/12*Math.PI;return[Math.cos(t)*7,Math.sin(t)*6];}),.8)];for(let i=1;i<5;i++){const t=Math.PI+i/5*Math.PI;s.push(inkV([[0,0],[Math.cos(t)*6.5,Math.sin(t)*5.5]],.45,M));}s.push(inkV([[-7,0],[7,0]],.8));return sh('g',{transform:`translate(${x.toFixed(1)} ${y.toFixed(1)})`},s);}
+ function anchorV(x: number,y: number,k=1): Shape{return sh('g',{transform:`translate(${x.toFixed(1)} ${y.toFixed(1)})`},circleV(0,-40*k,4*k,1.1),inkV([[0,-36*k],[2*k,0]],1.5),inkV([[-10*k,-28*k],[11*k,-27*k]],1.3),curveV([[-20*k,-12*k],[-12*k,-2*k],[2*k,1],[16*k,-4*k],[22*k,-14*k]],1.5),inkV([[-20*k,-12*k],[-24*k,-8*k]],1.2),inkV([[22*k,-14*k],[26*k,-10*k]],1.2));}
  function seabedV(w: number,h: number,from=0,to=w,dense=1){const y=h-16;const s: Parts[]=[curveV(Array.from({length:31},(_,i): Point=>{const x=from+(to-from)*i/30;return[x,y+Math.sin(i*.9)*2.2];}),1.1,M)];for(let i=0;i<14*dense;i++){const x=from+(to-from)*((i*.618)%1);s.push(curveV([[x,y+6],[x+10,y+5.4],[x+22,y+6]],.45,T));}return s;}
  function seaSceneryV(w: number,h: number){const L=cache.librarySea||seaLayout(w,h);const s: Parts[]=[];
  // Hull above both ropes: keel line, planks, the ropes' rings.
@@ -178,13 +178,64 @@ export function libraryPage(a: LibraryApi){
  else{line.push(inkV([[x-6,bottom],[x+6,bottom],[x,bottom+12],[x-6,bottom]],1.2));s.push(sh('g',{'data-morph':'book-rope'},line));}}
  // Life in the free water: two schools, a whale far off when the right side is open, bubbles up the rope.
  const g=L.levels.filter(v=>v.kind==='literature'),life: Parts[]=[schoolV(L.litX-108,g[1].y+g[1].step*.55,5),schoolV(L.bookX-104,g[2].y+g[2].step*.6,4,-1)];
- if(!L.detail){const wx=w*.86,wy=h*.52;life.push(curveV([[wx-80,wy],[wx-50,wy-24],[wx+10,wy-26],[wx+56,wy-8],[wx+80,wy+4],[wx+96,wy-10],[wx+102,wy+2],[wx+92,wy+10],[wx+70,wy+12],[wx+20,wy+22],[wx-40,wy+18],[wx-80,wy]],.8,T),curveV([[wx-50,wy+6],[wx-20,wy+12],[wx+20,wy+10]],.5,T),circleV(wx-58,wy-6,1.2,.6,T),schoolV(w*.8,h*.28,6));}
+ if(!L.detail){const wx=w*.86,wy=h*.52;life.push(sh('g',{transform:`translate(${wx.toFixed(1)} ${wy.toFixed(1)})`},curveV([[-80,0],[-50,-24],[10,-26],[56,-8],[80,4],[96,-10],[102,2],[92,10],[70,12],[20,22],[-40,18],[-80,0]],.8,T),curveV([[-50,6],[-20,12],[20,10]],.5,T),circleV(-58,-6,1.2,.6,T)),schoolV(w*.8,h*.28,6));}
  for(let i=0;i<5;i++)life.push(circleV(L.bookX+8+(i%2)*4,L.y0+40+i*22,1.4+(i%3)*.6,.6,T));s.push(sh('g',{'data-library-life':true},life));
  s.push(sh('g',{'data-library-seabed':true},seabedV(w,h,0,w),rockV(14,h-16,70,24),coralV(96,h-17,1.1),weedV(130,h-16,46),shellV(L.litX+250,h-14),coralV(L.bookX-60,h-17,.9),rockV(L.bookX+20,h-16,54,18),weedV(L.bookX+90,h-16,38,.9),coralV(w*.66,h-17,1),rockV(w*.72,h-16,80,26),weedV(w*.82,h-16,52),coralV(w*.9,h-17,1.2),shellV(w*.95,h-13)));
- return sh('g',{'data-library-sea':true},s);}
- function shelfSceneryV(w: number,h: number){const y=h-16;return sh('g',{'data-library-shelf-bed':true},seabedV(w,h,0,w,2),coralV(30,y,1.3),weedV(62,y,58),rockV(84,y,90,30),coralV(186,y,1),schoolV(260,y-56,5),shellV(330,y+2),weedV(w*.36,y,46,.9),coralV(w*.42,y,1.1),schoolV(w*.5,y-70,4,-1),rockV(w*.56,y,70,22),weedV(w*.63,y,62),coralV(w*.7,y,1.2),anchorV(w*.83,y+2,1),weedV(w*.88,y,56),coralV(w*.93,y,1.3),rockV(w*.96,y,60,22));}
- function scenery(box: DOMRect){const w=box.width,h=Math.min(box.height,HOST.bottom-box.top);const root=$('#library');if(root&&cache.libraryRendered!==view()+root.clientWidth+'x'+root.clientHeight)render();return view()==='shelf'?shelfSceneryV(w,h):seaSceneryV(w,h);}
- return{render,action,scenery,submit,input,drop(drag: {kind: string; id: string},target: string){if(drag.kind!=='paper'||!target.startsWith('paper:'))return false;const[kind,id]=drag.id.split('|'),[,dropKind,stage]=target.split(':');if(kind!==dropKind)return true;move(kind,id,stage);return true;},pointerover:(e: Event)=>hover(e,true),pointerout:(e: Event)=>hover(e,false),focusin:(e: Event)=>hover(e,true),focusout:(e: Event)=>hover(e,false),
+ return sh('g',{'data-library-sea':true,'data-bw':String(w),'data-bh':String(h),'data-litx':String(L.litX),'data-bookx':String(L.bookX)},s);}
+ function shelfSceneryV(w: number,h: number){const y=h-16;return sh('g',{'data-library-shelf-bed':true,'data-bw':String(w),'data-bh':String(h)},seabedV(w,h,0,w,2),coralV(30,y,1.3),weedV(62,y,58),rockV(84,y,90,30),coralV(186,y,1),schoolV(260,y-56,5),shellV(330,y+2),weedV(w*.36,y,46,.9),coralV(w*.42,y,1.1),schoolV(w*.5,y-70,4,-1),rockV(w*.56,y,70,22),weedV(w*.63,y,62),coralV(w*.7,y,1.2),anchorV(w*.83,y+2,1),weedV(w*.88,y,56),coralV(w*.93,y,1.3),rockV(w*.96,y,60,22));}
+ let sceneBase: {mode: string; w: number; h: number; litX: number; bookX: number}|null=null;
+ /** 改尺寸时原地更新知识库深海视图的所有 HTML 标签、绳结与深度区坐标（不重建 DOM，书架模式纯 CSS 零开销） */
+ function resize(){
+  const root=$('#library');if(!root||!root.clientWidth)return;
+  const w=root.clientWidth,h0=root.clientHeight,mode=view();
+  cache.libraryRendered=mode+w+'x'+h0;
+  if(mode!=='sea')return;
+  const L=seaLayout(w,h0);cache.librarySea=L;
+  const litHead=root.querySelector<HTMLElement>('.lib-head-lit'),bookHead=root.querySelector<HTMLElement>('.lib-head-book');
+  if(litHead)litHead.style.left=(L.litX+24)+'px';
+  if(bookHead)bookHead.style.left=(L.bookX+24)+'px';
+  const zones=[...root.querySelectorAll<HTMLElement>('.library-depth-zone')],depths=[...root.querySelectorAll<HTMLElement>('.lib-depth')],knots=[...root.querySelectorAll<HTMLElement>('.library-knot')];
+  L.levels.forEach((v,i)=>{
+   const zoneW=v.area[1]-v.x+24;
+   if(zones[i]){zones[i].style.left=(v.x-12)+'px';zones[i].style.top=(v.y-12)+'px';zones[i].style.width=zoneW+'px';zones[i].style.height=Math.round(v.step)+'px';}
+   if(depths[i]){depths[i].style.left=(v.x-18)+'px';depths[i].style.top=(v.y-10)+'px';}
+   if(knots[i]){knots[i].style.left=(v.x-9)+'px';knots[i].style.top=(v.y-9)+'px';}
+  });
+  const byId=new Map<string,HTMLElement>();
+  for(const el of root.querySelectorAll<HTMLElement>('.library-sign.lib-tag'))if(el.dataset.id)byId.set(el.dataset.id,el);
+  for(const c of [...L.cards,...L.drift]){
+   const el=byId.get(`${c.kind}|${c.item.id}`);if(!el)continue;
+   el.style.left=c.x+'px';el.style.top=c.y+'px';el.style.width=c.w+'px';el.style.height=c.h+'px';
+  }
+  const driftNote=root.querySelector<HTMLElement>('.lib-drift-note');
+  if(driftNote&&L.drift.length){driftNote.style.left=(L.drift.at(-1)!.x+L.drift.at(-1)!.w+16)+'px';driftNote.style.top=(h0-62)+'px';}
+ }
+ function syncScenery(svgEl: SVGSVGElement,box: DOMRect,exact: boolean): boolean{
+  if(exact)return false;
+  const w=box.width,h=Math.min(box.height,HOST.bottom-box.top),mode=view();
+  if(mode==='shelf'){
+   const bed=svgEl.querySelector<SVGGElement>('[data-library-shelf-bed]');if(!bed)return false;
+   const bw=Number(bed.dataset.bw)||sceneBase?.w||0,bh=Number(bed.dataset.bh)||sceneBase?.h||0;
+   if(!(bw>0&&bh>0))return false;
+   bed.setAttribute('transform',`translate(0 ${(h-bh).toFixed(1)}) scale(${(w/bw).toFixed(4)} 1)`);
+   return true;
+  }
+  const sea=svgEl.querySelector<SVGGElement>('[data-library-sea]');if(!sea)return false;
+  const bw=Number(sea.dataset.bw)||sceneBase?.w||0,bh=Number(sea.dataset.bh)||sceneBase?.h||0,blitX=Number(sea.dataset.litx ?? sceneBase?.litX ?? 0),bbookX=Number(sea.dataset.bookx ?? sceneBase?.bookX ?? 0);
+  if(!(bw>0&&bh>0))return false;
+  const L=cache.librarySea||seaLayout(w,h),sx=w/bw,sy=h/bh;
+  const rope=sea.querySelector<SVGGElement>('[data-morph="sounding-rope"]'),wt=sea.querySelector<SVGGElement>('[data-morph="sounding-weight"]'),bookRope=sea.querySelector<SVGGElement>('[data-morph="book-rope"]');
+  const keel=sea.querySelector<SVGGElement>('[data-morph="keel"]'),life=sea.querySelector<SVGGElement>('[data-library-life]'),bed=sea.querySelector<SVGGElement>('[data-library-seabed]');
+  if(keel)keel.setAttribute('transform',`scale(${sx.toFixed(4)} 1)`);
+  if(rope)rope.setAttribute('transform',`translate(${(L.litX-blitX).toFixed(1)} 0)`);
+  if(wt)wt.setAttribute('transform',`translate(${(L.litX-blitX).toFixed(1)} ${(h-bh).toFixed(1)})`);
+  if(bookRope)bookRope.setAttribute('transform',`translate(${(L.bookX-bbookX).toFixed(1)} 0)`);
+  if(life)life.setAttribute('transform',`scale(${sx.toFixed(4)} ${sy.toFixed(4)})`);
+  if(bed)bed.setAttribute('transform',`translate(0 ${(h-bh).toFixed(1)}) scale(${sx.toFixed(4)} 1)`);
+  return true;
+ }
+ function scenery(box: DOMRect){const w=box.width,h=Math.min(box.height,HOST.bottom-box.top),mode=view();const root=$('#library');if(root&&cache.libraryRendered!==mode+root.clientWidth+'x'+root.clientHeight)render();const L=cache.librarySea||seaLayout(w,h);sceneBase={mode,w,h,litX:L.litX,bookX:L.bookX};return mode==='shelf'?shelfSceneryV(w,h):seaSceneryV(w,h);}
+ return{render,resize,syncScenery,action,scenery,submit,input,drop(drag: {kind: string; id: string},target: string){if(drag.kind!=='paper'||!target.startsWith('paper:'))return false;const[kind,id]=drag.id.split('|'),[,dropKind,stage]=target.split(':');if(kind!==dropKind)return true;move(kind,id,stage);return true;},pointerover:(e: Event)=>hover(e,true),pointerout:(e: Event)=>hover(e,false),focusin:(e: Event)=>hover(e,true),focusout:(e: Event)=>hover(e,false),
  context(e: Event){const paper=tgt(e).closest<HTMLElement>('[data-p2-drag="paper"]');if(!paper)return false;const[kind,id]=paper.dataset.id!.split('|');ui.librarySelected={kind,id};ui.libraryMenu=true;a.update();($('.library-stage-menu button'))?.focus();return true;},
  key(e: KeyboardEvent){if(ui.page!=='library')return false;const paper=tgt(e).closest<HTMLElement>('[data-paper-hover]');if(paper&&(e.key==='ContextMenu'||e.key==='F10'&&e.shiftKey)){e.preventDefault();const[kind,id]=paper.dataset.paperHover!.split('|');ui.librarySelected={kind,id};ui.libraryMenu=true;a.update();($('.library-stage-menu button'))?.focus();return true;}return false;}};
 }

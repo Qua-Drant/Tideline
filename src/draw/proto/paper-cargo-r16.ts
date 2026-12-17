@@ -34,8 +34,9 @@ export function cargoR16(a: ProtoApi){
  const grainV=(rand: Rand,x: number,y: number,w: number,h: number,lines=3,knot=true)=>grainStrokes(rand,x,y,w,h,lines,knot).map(([p,n,c,faded])=>CV(p,n,c,faded?{opacity:'.8'}:null));
  function twistedV(p: Point[],n=2,step=5.5){const s: Parts[]=[CV(p,n,I)];for(let i=1;i<p.length;i++){const[a0,a1]=p[i-1],[b0,b1]=p[i],len=Math.hypot(b0-a0,b1-a1),ux=(b0-a0)/len,uy=(b1-a1)/len,w=n*1.05;for(let t=step*.5;t<len;t+=step){const x=a0+ux*t,y=a1+uy*t;s.push(LV([[x+uy*w-ux*1.3,y-ux*w-uy*1.3],[x-uy*w+ux*1.3,y+ux*w+uy*1.3]],.45,M));}}return s;}
 
- // 货舱地板的描述版（R23 的风景用）
- function floorV(w: number,h: number){const s: Parts[]=[sh('path',{d:fillD([[0,h-20],[w,h-20],[w,h],[0,h]]),fill:P}),LV([[0,h-20],[w,h-20]],1.8),LV([[0,h-14],[w,h-14]],.7,M)];for(let i=0;i<14;i++){const x=i*w/13;s.push(LV([[x,h-14],[x-18,h]],.55,T),CV(ellipse33(x+6,h-17,.7,.5),.6,M));}s.push(grainV(seeded(FLOOR_SEED),0,h-13,w,12,2,false));return sh('g',{'data-cargo-floor':true},s);}
+ // 货舱地板的描述版（R23 的风景用）：14 处木板接缝与钉头在局部原点复用 D_MEMO
+ const floorJoint=(): Parts[]=>[LV([[0,-14],[-18,0]],.55,T),CV(ellipse33(6,-17,.7,.5),.6,M)];
+ function floorV(w: number,h: number){const s: Parts[]=[sh('path',{d:fillD([[0,h-20],[w,h-20],[w,h],[0,h]]),fill:P}),LV([[0,h-20],[w,h-20]],1.8),LV([[0,h-14],[w,h-14]],.7,M)],joint=floorJoint();for(let i=0;i<14;i++){const x=i*w/13;s.push(sh('g',{transform:`translate(${x.toFixed(2)} ${h.toFixed(1)})`},joint));}s.push(grainV(seeded(FLOOR_SEED),0,h-13,w,12,2,false));return sh('g',{'data-cargo-floor':true},s);}
 
  // Framed plank crate: front frame boards, inner planks, nails, hatched top and side.
  // rand：这只箱子木纹的随机序列（调用方按箱子的身份给）

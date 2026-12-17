@@ -866,3 +866,17 @@
 .compass-root #today-effort-pop .effort-pop-hint.is-goal{color:var(--secondary)}
 .compass-root #today-effort-pop .effort-hours-bar{padding-top:6px}
 .compass-root #today-effort-pop .effort-hours-input{width:52px;font-size:16px}
+
+/* ===== 改尺寸过渡中跟手（ui/resize-live.ts；根上 data-resizing 只在侧栏展开收起、拖分隔条的过渡中挂着，整页重画写好风景时摘掉） ===== */
+/* 风景按此刻的纸面伸缩：脚本只在行内写算出来的 scale，原点固定在纸的左上角（与 viewBox 的原点一致） */
+.compass-root[data-resizing] #scenery{transform-origin:0 0}
+/* 停下重画时盖在新风景上淡出的旧风景副本：保持伸缩时的原点；里面的手绘动态不再从头起动（只淡出 180ms）；不带 id，夜航配色照 prototype.css 里 #scenery 的规则另写一份 */
+.compass-root .resize-fade{transform-origin:0 0}
+.compass-root .resize-fade *{animation:none}
+.compass-root[data-theme="night"] .resize-fade [fill="#1C2A35" i]:not(mask *){fill:var(--art)}
+.compass-root[data-theme="night"] .resize-fade [stroke="#1C2A35" i]:not(mask *){stroke:var(--art)}
+.compass-root[data-theme="night"] .resize-fade [color="#1C2A35" i]{color:var(--art)}
+.compass-root[data-theme="night"] .resize-fade [fill="#5B6871" i]:not(mask *){fill:var(--art-soft)}
+.compass-root[data-theme="night"] .resize-fade [stroke="#5B6871" i]:not(mask *){stroke:var(--art-soft)}
+/* “还有 N 项”的位置是按旧版式量的，过渡中先隐去，停下重画后照常放 */
+.compass-root[data-resizing] #r33-more{visibility:hidden}

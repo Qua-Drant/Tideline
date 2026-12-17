@@ -1,6 +1,6 @@
 // 潮线的主视图：一整张纸。
 // 一次渲染分三步，都在同一帧里：①数据 → 各区域 DOM（没变的区域不动）②量版式、补随手记窗口和航迹 ③风景（按版式缓存）与手绘框。
-// 索引改动、时钟走到下一分钟、窗口改尺寸，都只排一次渲染（requestAnimationFrame 合并）；尺寸连续变化（侧栏展开收起）时等它停下再排（ui/resize-settle.ts）。
+// 索引改动、时钟走到下一分钟、窗口改尺寸，都只排一次渲染（requestAnimationFrame 合并）；尺寸连续变化（侧栏展开收起）时风景与手绘框先跟着伸缩（ui/resize-live.ts），停下两帧就画（ui/resize-settle.ts）。
 // 第 4b 期：不再给 createR12Art 传 esc（ink.ts 已删去）；下方各页的 ai（指引页）按 pages/ai.ts 的 createAI 看（原来只写了 refresh）。
 import {ItemView} from 'obsidian';
 import type {WorkspaceLeaf} from 'obsidian';
@@ -35,6 +35,8 @@ import {createZoteroUi} from './ui/zotero-ui.ts';
 import {createTooltipPreference} from './ui/tooltip-preference.ts';
 import {createTodayReward} from './ui/today-reward.ts';
 import {createResizeSettle} from './ui/resize-settle.ts';
+import {createResizeLive} from './ui/resize-live.ts';
+import type {LiveBox} from './ui/resize-live.ts';
 import {FOLDERS} from './data/index.ts';
 import type {Index} from './data/index.ts';
 import {changesSince} from './changes.ts';
@@ -136,6 +138,7 @@ export class CompassView extends ItemView {
   declare resize: ResizeObserver;
   /** 改尺寸后的重画：尺寸停下来再排 */
   declare resizeSettle: ReturnType<typeof createResizeSettle>;
+  declare resizeLive: ReturnType<typeof createResizeLive>;
   /** 排着的那一帧（0 = 没排）与它所在的窗口（视图在弹出窗口里时是那个窗口：主窗口最小化或被挡住时它的动画帧会停） */
   declare raf: number;
   declare rafWin?: Window;
@@ -270,7 +273,8 @@ export class CompassView extends ItemView {
     this.registerDomEvent(this.root, 'pointerdown', e => this.dialDown(e));
     this.registerDomEvent(this.root, 'keydown', e => { void this.dialKey(e); });
     this.unsub = p.index.subscribe(() => this.schedule());
-    this.resizeSettle = createResizeSettle(() => this.root.win, () => this.schedule());
+    this.resizeLive = createResizeLive(this.root, () => this.liveBox(), () => !this.navigating && !this.root.hasAttribute('data-r35-run') && this.plugin.local?.device?.motion !== 'off' && !this.motionPreference.matches);
+    this.resizeSettle = createResizeSettle(() => this.root.win, {live: () => this.resizeLive.track(), run: () => this.renderNow()});
     this.resize = new ResizeObserver(list => { const r = list[list.length - 1].contentRect; this.resizeSettle.resized(r.width, r.height); }); this.resize.observe(this.root);
     this.registerInterval(window.setInterval(() => { const t = p.clock().time; if (t !== this.lastTime) this.schedule(); }, 15000));
     this.render();
@@ -289,7 +293,7 @@ export class CompassView extends ItemView {
   }
   async onClose(){
     this.todayReward?.leave(); this.projectPlus?.close(); this.taskPlus?.leave(); this.taskPlus?.destroy?.(); window.clearTimeout(this.holdTimer);
-    await this.lower?.close(); this.unsub?.(); this.resize?.disconnect(); this.resizeSettle?.cancel(); this.rafWin?.cancelAnimationFrame(this.raf);
+    await this.lower?.close(); this.unsub?.(); this.resize?.disconnect(); this.resizeSettle?.cancel(); this.resizeLive?.cancel(); this.rafWin?.cancelAnimationFrame(this.raf);
     if (HOST.root === this.root) {
       HOST.transition?.finish();
       HOST.onTransitionEnd = null;
@@ -350,6 +354,8 @@ export class CompassView extends ItemView {
   }
   startVoyage(){ this.settingsPage.close(false); this.go('today'); this.onboarding.open(); }
   schedule(){ if (this.raf) return; const win = this.rafWin = this.root.win; this.raf = win.requestAnimationFrame(() => { this.raf = 0; this.render(); }); }
+  // 马上画，排着的那次作废：改尺寸停下（本来就在动画帧回调里，不必再等一帧）、视图刚露出来或藏起来（ResizeObserver 回调里，赶在这一帧画出来之前）
+  renderNow(){ if (this.raf) { this.rafWin?.cancelAnimationFrame(this.raf); this.raf = 0; } this.render(); }
 
   // force：界面状态在别处改过（例如展开详情）；不给就按“数据版本 + 时刻 + 尺寸 + 当前页 + 展开的详情 + 配色”判断要不要重画
   // 被挡下的重画：组字结束或停手后补一次
@@ -432,6 +438,7 @@ export class CompassView extends ItemView {
   // 风景每次都重新算出描述；与这一页上次的描述逐项相同（sameParts）就复用上次的节点，不同才按描述建新的。
   // 节点属于建它的那个 document：视图搬进弹出窗口（或搬回来）后，上次的节点在另一个 document 里，这时按描述在当前 document 里重建一份（内容不变，记录不换）。
   showScene(svg: SceneSvg, list: readonly Part[]){
+    this.resizeLive?.reset(); // 风景按此刻的纸面重新挂上：改尺寸过渡中的临时伸缩到此为止
     this.sceneNodes ??= {};
     let scene = this.sceneNodes[this.page];
     if (scene && sameParts(scene.parts, list)) {
@@ -479,6 +486,13 @@ export class CompassView extends ItemView {
     if (cs.overflowY !== 'auto') return {...(r.toJSON() as Omit<SheetBox, 'scroll'>), scroll: false};
     const w = sheet.clientWidth - (parseFloat(cs.paddingRight) || 0), top = r.top - sheet.scrollTop, page = this.today.el, h = page.offsetTop + page.offsetHeight;
     return {x: r.left, y: top, left: r.left, top, width: w, height: h, right: r.left + w, bottom: top + h, scroll: true};
+  }
+
+  // 改尺寸过渡中风景要伸缩到的纸面：今日页与 render() 量的相同（sheetBox），下方各页与 drawScenery() 相同（#sheet 的框）
+  liveBox(): LiveBox{
+    if (this.page === 'today') return this.sheetBox();
+    const r = this.root.querySelector('#sheet')!.getBoundingClientRect();
+    return {width: r.width, height: r.height, scroll: false};
   }
 
   // 手绘框：按钮（.outline）与面板（.hand-panel / .hand-pill），尺寸没变就不重画

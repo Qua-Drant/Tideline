@@ -80,10 +80,15 @@ export function findCommand(command: string): {path: string | null; error?: stri
     for (const d of dirs) cands.push(...['.exe', '.cmd', '.bat', ''].map(x => pathm().join(d, command + x)));
   }
   else cands.push(...['/opt/homebrew/bin', '/usr/local/bin', pathm().join(os().homedir(), '.local/bin'), pathm().join(os().homedir(), '.npm-global/bin')].map(d => pathm().join(d, command)));
-  // Windows：去重（不分大小写），过滤掉不能直接运行的无扩展名脚本，并让 .exe 优先于 .cmd / .bat
+  // Windows：去重（不分大小写），过滤掉不能直接运行的无扩展名脚本；保持目录先后顺序，仅在同一目录内让 .exe 优先于 .cmd / .bat
   const seen = new Set<string>(), uniq = cands.filter(c => { const k = win() ? c.toLowerCase() : c; if (seen.has(k)) return false; seen.add(k); return true; });
   const ok = uniq.filter(c => fs().existsSync(c) && (!win() || /\.(exe|cmd|bat)$/i.test(c)));
-  if (win()) ok.sort((a, b) => Number(/\.exe$/i.test(b)) - Number(/\.exe$/i.test(a)));
+  if (win()) {
+    const dirOf = (p: string) => p.replace(/[\\/][^\\/]+$/, '').toLowerCase();
+    const rank = new Map<string, number>();
+    for (const c of ok) { const d = dirOf(c); if (!rank.has(d)) rank.set(d, rank.size); }
+    ok.sort((a, b) => (rank.get(dirOf(a))! - rank.get(dirOf(b))!) || (Number(/\.exe$/i.test(b)) - Number(/\.exe$/i.test(a))));
+  }
   return ok.length ? {path: ok[0]} : {path: null, error: `没有找到 ${command}`};
 }
 
@@ -133,10 +138,22 @@ function connect({path, args, cwd, env, onNotify, onRequest, onExit, onStderr}: 
     close(){
       dead ??= new Error('closed');
       try { child.stdin.end(); } catch { /* 已经关了 */ }
-      if (!exited && win() && typeof child.pid === 'number' && child.pid > 0) {
-        try { cp().spawn('taskkill', ['/PID', String(child.pid), '/T', '/F'], {windowsHide: true, stdio: 'ignore'}); } catch { /* taskkill 不可用时退回直接结束 */ }
+      const fallback = () => { if (!exited) try { child.kill(); } catch { /* 已经退出了 */ } };
+      const pid = child.pid;
+      if (!exited && win() && typeof pid === 'number' && Number.isInteger(pid) && pid > 0) {
+        const root = process.env.SystemRoot || process.env.SYSTEMROOT || '';
+        const sys = root ? pathm().join(root, 'System32', 'taskkill.exe') : '';
+        const cmd = sys && fs().existsSync(sys) ? sys : 'taskkill';
+        let spawned = false;
+        try {
+          const tk: Partial<Pick<NodeChildProcess, 'on'>> | undefined = cp().spawn(cmd, ['/PID', String(pid), '/T', '/F'], {windowsHide: true, stdio: 'ignore'});
+          spawned = true;
+          tk?.on?.('error', fallback);
+          tk?.on?.('exit', code => { if (code) fallback(); });
+        } catch { /* taskkill 不可用时退回直接结束 */ }
+        if (spawned) return;
       }
-      try { child.kill(); } catch { /* 已经退出了 */ }
+      fallback();
     },
     get alive(){ return !dead; },
   };
@@ -152,7 +169,7 @@ export function modelList(configs: AcpConfigOption[] | null | undefined, legacy:
 }
 const CLIENT = {protocolVersion: 1, clientCapabilities: {fs: {readTextFile: true, writeTextFile: true}, terminal: false}, clientInfo: {name: 'tideline', title: '潮线', version: '0.3'}};
 const isAuthError = (e: {message?: string; rpc?: {code?: number}} | null | undefined) =>
-  e?.rpc?.code === -32000 || /auth|log ?in|credential|401/i.test(String(e?.message || ''));
+  e?.rpc?.code === -32000 || /auth|log ?in|credential|api[_ ]?key|401/i.test(String(e?.message || ''));
 
 // 检查：只做握手（initialize），不开会话、不花用量
 // models: true 时再开一个空会话读模型清单（使用者在设置里点“检查”或打开这一家时；不发提示，不花用量）
@@ -165,10 +182,13 @@ export async function probe(provider: ResolvedProvider, {cwd, apiKey, models = f
     let list: ModelOption[] | null = null, authRequired = false;
     if (models) {
       if (apiKey && provider.keyAuthMethod && (r.authMethods || []).some(a => a.id === provider.keyAuthMethod)) {
-        try { await c.call('authenticate', {methodId: provider.keyAuthMethod}, 20000); } catch { /* 鉴权失败留给后续 session/new 判定 */ }
+        try { await c.call('authenticate', {methodId: provider.keyAuthMethod}, 20000); }
+        catch (e) { if (isAuthError(e as {message?: string; rpc?: {code?: number}})) authRequired = true; }
       }
-      try { const s = await c.call<AcpSessionResult | null>('session/new', {cwd: cwd || os().homedir(), mcpServers: []}, 30000); list = modelList(s?.configOptions, s?.models); }
-      catch (e) { if (isAuthError(e as {message?: string; rpc?: {code?: number}})) authRequired = true; }
+      if (!authRequired) {
+        try { const s = await c.call<AcpSessionResult | null>('session/new', {cwd: cwd || os().homedir(), mcpServers: []}, 30000); list = modelList(s?.configOptions, s?.models); }
+        catch (e) { if (isAuthError(e as {message?: string; rpc?: {code?: number}})) authRequired = true; }
+      }
     }
     return {ok: true, ...(authRequired ? {authRequired: true} : {}), models: list, path: f.path, name: r.agentInfo?.title || r.agentInfo?.name || provider.name, version: r.agentInfo?.version || '', protocol: r.protocolVersion, auth: (r.authMethods || []).map(a => a.name || a.id), loadSession: !!r.agentCapabilities?.loadSession}; }
   catch (e) { return {ok: false, path: f.path, error: String((e as Error).message || e).slice(0, 200) + (stderr ? '：' + stderr.trim().split('\n').pop()!.slice(0, 160) : '')}; }

@@ -95,20 +95,38 @@ await ok('既有 6 家供应商预设与 resolveProvider 基线完全不变', ()
   }
 });
 
-// —— 二、findCommand() Windows/POSIX 兜底、.exe 优先、去重与 ENOENT ——
-await ok('findCommand Windows：where.exe 失败时依次命中 %LOCALAPPDATA%\\agy\\bin、Programs\\Antigravity、.local\\bin，且 .exe 优先于 .cmd', () => {
-  const existing = new Set(['X:\\Local\\agy\\bin\\agy.exe', 'X:\\AppData\\npm\\agy.cmd']);
+// —— 二、findCommand() Windows/POSIX 兜底、同目录 .exe 优先、去重与 ENOENT ——
+await ok('findCommand Windows：where.exe 失败时依次命中 %LOCALAPPDATA%\\agy\\bin、Programs\\Antigravity、.local\\bin，且同目录 .exe 优先于 .cmd', () => {
+  const existing = new Set(['X:\\Local\\agy\\bin\\agy.cmd', 'X:\\Local\\agy\\bin\\agy.exe']);
+  let whereOut = null;
   globalThis.window = {
     require: name => ({
       fs: {existsSync: p => existing.has(p), readFileSync() { throw new Error('findCommand 不应读文件内容'); }},
       path: path.win32,
       os: {homedir: () => 'X:\\Users\\u'},
-      child_process: {execFileSync() { throw new Error('where failed'); }},
+      child_process: {execFileSync() { if (whereOut !== null) return whereOut; throw new Error('where failed'); }},
     })[name],
     setTimeout,
   };
+  // 同目录同时有 .cmd 和 .exe（即使 where.exe 先列 .cmd）：.exe 应优先
+  whereOut = 'X:\\Local\\agy\\bin\\agy.cmd\r\nX:\\Local\\agy\\bin\\agy.exe\r\n';
+  const rSameDir = withPlatform('win32', {APPDATA: 'X:\\AppData', LOCALAPPDATA: 'X:\\Local', USERPROFILE: 'X:\\Users\\u'}, () => findCommand('agy'));
+  assert.equal(rSameDir.path, 'X:\\Local\\agy\\bin\\agy.exe', '同目录 .exe 应优先于 .cmd');
+
+  // 跨目录：靠前 PATH 目录的 .cmd 不得被靠后/兜底目录的 .exe 抢先
+  existing.clear();
+  existing.add('X:\\CustomPath\\agy.cmd');
+  existing.add('X:\\Local\\agy\\bin\\agy.exe');
+  whereOut = 'X:\\CustomPath\\agy.cmd\r\n';
+  const rPathFirst = withPlatform('win32', {APPDATA: 'X:\\AppData', LOCALAPPDATA: 'X:\\Local', USERPROFILE: 'X:\\Users\\u'}, () => findCommand('agy'));
+  assert.equal(rPathFirst.path, 'X:\\CustomPath\\agy.cmd', '靠前 PATH 目录的 .cmd 不得被靠后兜底目录的 .exe 抢先');
+
+  // where.exe 失败时依次命中兜底目录
+  whereOut = null;
+  existing.clear();
+  existing.add('X:\\Local\\agy\\bin\\agy.exe');
   const r1 = withPlatform('win32', {APPDATA: 'X:\\AppData', LOCALAPPDATA: 'X:\\Local', USERPROFILE: 'X:\\Users\\u'}, () => findCommand('agy'));
-  assert.equal(r1.path, 'X:\\Local\\agy\\bin\\agy.exe', '.exe 应优先于 .cmd');
+  assert.equal(r1.path, 'X:\\Local\\agy\\bin\\agy.exe');
 
   existing.clear();
   existing.add('X:\\Local\\Programs\\Antigravity\\agy.exe');
@@ -240,11 +258,13 @@ await ok('asTool：既有 Claude/Codex 载荷提取路径与优先级完全不�
 });
 
 // —— 五、假 ACP 进程工厂（测试 probe、authenticate、createAcpSession、permission、taskkill） ——
-function makeFakeEnv({onClientRpc, pid = 4242, existPaths = ['X:\\Local\\agy\\bin\\agy.exe']} = {}) {
+function makeFakeEnv(cfg = {}) {
+  const {onClientRpc, existPaths = ['X:\\Local\\agy\\bin\\agy.exe'], onTaskkill} = cfg;
+  const pid = 'pid' in cfg ? cfg.pid : 4242;
   const exist = new Set(existPaths);
   const spawns = [];
   const taskkills = [];
-  let childOut = [], exitListeners = [], childDead = false;
+  let childOut = [], exitListeners = [], childKillCount = 0;
   const replies = new Map();
   let reqSeq = 0;
 
@@ -263,7 +283,7 @@ function makeFakeEnv({onClientRpc, pid = 4242, existPaths = ['X:\\Local\\agy\\bi
     stdout: {setEncoding() {}, on(ev, f) { if (ev === 'data') childOut.push(f); }},
     stderr: {setEncoding() {}, on() {}},
     on(ev, f) { if (ev === 'exit') exitListeners.push(f); },
-    kill() { childDead = true; },
+    kill() { childKillCount++; },
     stdin: {
       end() {},
       write(chunk) {
@@ -287,7 +307,22 @@ function makeFakeEnv({onClientRpc, pid = 4242, existPaths = ['X:\\Local\\agy\\bi
       child_process: {
         execFileSync() { throw new Error('where not found'); },
         spawn(cmd, args, opts) {
-          if (cmd === 'taskkill') { taskkills.push({cmd, args, opts}); return {on() {}, kill() {}}; }
+          if (/taskkill(\.exe)?$/i.test(String(cmd))) {
+            const handlers = new Map();
+            const tk = {
+              on(ev, f) { handlers.set(ev, f); return tk; },
+              kill() {},
+              emit(ev, val) {
+                const fn = handlers.get(ev);
+                if (fn) fn(val);
+                else if (ev === 'error') throw val; // 模拟 Node EventEmitter 无 error 监听时抛出未捕获异常
+              },
+            };
+            const rec = {cmd, args, opts, tk};
+            taskkills.push(rec);
+            if (onTaskkill) return onTaskkill(rec);
+            return tk;
+          }
           spawns.push({cmd, args, opts});
           return child;
         },
@@ -296,7 +331,7 @@ function makeFakeEnv({onClientRpc, pid = 4242, existPaths = ['X:\\Local\\agy\\bi
     setTimeout: (f, ms) => setTimeout(f, ms).unref(),
   };
   const emitExit = code => { for (const f of exitListeners) f(code); };
-  return {spawns, taskkills, agentRequest, sendFromAgent, emitExit, isKilled: () => childDead};
+  return {spawns, taskkills, agentRequest, sendFromAgent, emitExit, isKilled: () => childKillCount > 0, killCount: () => childKillCount};
 }
 
 // —— 六、probe()：正常握手、-32000 透出 authRequired、畸形行容错、apiKey 触发 authenticate ——
@@ -352,6 +387,95 @@ await ok('probe(models: true)：显式 apiKey 触发 authenticate(gemini-api-key
     assert.equal(res2.ok, true);
     assert.deepEqual(methods, ['initialize', 'session/new']);
   });
+});
+
+await ok('probe(models: true)：显式 apiKey 且 authenticate 抛鉴权错误时返回 authRequired: true 且不回退调用 session/new', async () => {
+  await withPlatformAsync('win32', {LOCALAPPDATA: 'X:\\Local'}, async () => {
+    const methods = [];
+    makeFakeEnv({
+      onClientRpc(m, reply) {
+        methods.push(m.method);
+        if (m.method === 'initialize') {
+          reply({jsonrpc: '2.0', id: m.id, result: {protocolVersion: 1, agentInfo: {name: 'Antigravity ACP Server', version: '1.6.1'}, authMethods: [{id: 'oauth-personal'}, {id: 'gemini-api-key'}]}});
+        } else if (m.method === 'authenticate') {
+          reply({jsonrpc: '2.0', id: m.id, error: {code: -32000, message: 'Invalid API key'}});
+        } else if (m.method === 'session/new') {
+          reply({jsonrpc: '2.0', id: m.id, result: {sessionId: 'should-not-fallback', configOptions: [{id: 'model', category: 'model', currentValue: 'gemini-4-neon', options: [{value: 'gemini-4-neon', name: 'Gemini Neon'}]}]}});
+        }
+      },
+    });
+    const res = await probe(resolveProvider('antigravity'), {cwd: 'X:\\Vault', apiKey: 'bad-key-placeholder', models: true});
+    assert.equal(res.ok, true);
+    assert.equal(res.authRequired, true);
+    assert.equal(res.models, null);
+    assert.deepEqual(methods, ['initialize', 'authenticate'], 'authenticate 鉴权失败后不得回退调用 session/new');
+  });
+});
+
+await ok('Windows close()：走 taskkill 时不抢杀父 PID，捕获 error/非零 exit/sync throw、严检正整数 PID 并优先 SystemRoot 绝对路径', async () => {
+  const initRpc = (m, reply) => {
+    if (m.method === 'initialize') reply({jsonrpc: '2.0', id: m.id, result: {protocolVersion: 1, agentInfo: {name: 'Antigravity ACP Server', version: '1.6.1'}}});
+  };
+  // 合法正整数 PID 走 taskkill，不得同步调 child.kill()；退出码 0 时不调 child.kill()
+  await withPlatformAsync('win32', {LOCALAPPDATA: 'X:\\Local', SystemRoot: 'X:\\Windows'}, async () => {
+    const fake = makeFakeEnv({
+      pid: 4242,
+      existPaths: ['X:\\Local\\agy\\bin\\agy.exe', 'X:\\Windows\\System32\\taskkill.exe'],
+      onClientRpc: initRpc,
+    });
+    await probe(resolveProvider('antigravity'), {cwd: 'X:\\Vault', models: false});
+    assert.equal(fake.taskkills.length, 1);
+    assert.equal(fake.taskkills[0].cmd, 'X:\\Windows\\System32\\taskkill.exe', '存在 SystemRoot\\System32\\taskkill.exe 时优先绝对路径');
+    assert.equal(fake.killCount(), 0, '走 taskkill 时禁止同步调 child.kill() 抢杀父 PID');
+    fake.taskkills[0].tk.emit('exit', 0);
+    assert.equal(fake.killCount(), 0, 'taskkill 退出码 0 时不调 child.kill()');
+  });
+
+  // taskkill 发射异步 error（ENOENT）时零未捕获异常并回退 child.kill()
+  await withPlatformAsync('win32', {LOCALAPPDATA: 'X:\\Local'}, async () => {
+    const fake = makeFakeEnv({pid: 4242, onClientRpc: initRpc});
+    await probe(resolveProvider('antigravity'), {cwd: 'X:\\Vault', models: false});
+    assert.equal(fake.taskkills.length, 1);
+    assert.equal(fake.taskkills[0].cmd, 'taskkill');
+    assert.equal(fake.killCount(), 0);
+    fake.taskkills[0].tk.emit('error', Object.assign(new Error('spawn taskkill ENOENT'), {code: 'ENOENT'}));
+    assert.equal(fake.killCount(), 1, 'taskkill 异步 error 须捕获并回退 child.kill()');
+  });
+
+  // taskkill 非零退出码且 !exited 时回退 child.kill()；若 child 已 exited 则不重复调
+  await withPlatformAsync('win32', {LOCALAPPDATA: 'X:\\Local'}, async () => {
+    const fake1 = makeFakeEnv({pid: 4242, onClientRpc: initRpc});
+    await probe(resolveProvider('antigravity'), {cwd: 'X:\\Vault', models: false});
+    fake1.taskkills[0].tk.emit('exit', 128);
+    assert.equal(fake1.killCount(), 1, 'taskkill 非零 exit 且 !exited 时回退 child.kill()');
+
+    const fake2 = makeFakeEnv({pid: 4242, onClientRpc: initRpc});
+    await probe(resolveProvider('antigravity'), {cwd: 'X:\\Vault', models: false});
+    fake2.emitExit(0);
+    fake2.taskkills[0].tk.emit('exit', 128);
+    assert.equal(fake2.killCount(), 0, 'child 已退出时 taskkill 非零 exit 不重复调 child.kill()');
+  });
+
+  // taskkill 同步 throw 时回退 child.kill()
+  await withPlatformAsync('win32', {LOCALAPPDATA: 'X:\\Local'}, async () => {
+    const fake = makeFakeEnv({
+      pid: 4242,
+      onClientRpc: initRpc,
+      onTaskkill() { throw new Error('sync spawn failure'); },
+    });
+    await probe(resolveProvider('antigravity'), {cwd: 'X:\\Vault', models: false});
+    assert.equal(fake.killCount(), 1, 'taskkill 同步 throw 应回退 child.kill()');
+  });
+
+  // 非法 PID（0 / 负数 / 浮点 1.5 / NaN / Infinity / undefined）不调 taskkill 直接回退 child.kill()
+  for (const badPid of [0, -5, 1.5, Number.NaN, Number.POSITIVE_INFINITY, undefined]) {
+    await withPlatformAsync('win32', {LOCALAPPDATA: 'X:\\Local'}, async () => {
+      const fake = makeFakeEnv({pid: badPid, onClientRpc: initRpc});
+      await probe(resolveProvider('antigravity'), {cwd: 'X:\\Vault', models: false});
+      assert.equal(fake.taskkills.length, 0, `非法 PID ${String(badPid)} 不应调 taskkill`);
+      assert.equal(fake.killCount(), 1, `非法 PID ${String(badPid)} 应直接回退 child.kill()`);
+    });
+  }
 });
 
 // —— 七、createAcpSession：askMode=default、thought_level=xhigh、权限边界、空 optionId 回退、PR #27、close ——
@@ -598,6 +722,112 @@ await ok('controller.ts：切换供应商清空 commandsCache，且首次空命�
     onInput({target: fakeInput});
     await new Promise(r => setTimeout(r, 20));
     assert.deepEqual(lastMenuOpts, ['agy-only']);
+
+    ctl.close();
+  } finally {
+    HOST.aiProviders = prevProviders;
+    globalThis.MutationObserver = origMO;
+    if (origRAF && globalThis.window) globalThis.window.requestAnimationFrame = origRAF;
+  }
+});
+
+await ok('controller.ts：慢速供应商 A 的 commands() 在切源后延迟 resolve 不得回写污染供应商 B 的 commandsCache', async () => {
+  const prevProviders = HOST.aiProviders;
+  const listeners = new Map();
+  let lastMenuOpts = [];
+  class MiniEl {
+    constructor(tag = 'div') { this.tagName = tag; this.attrs = new Map(); this.children = []; this.ownerDocument = miniDoc; this.nodeType = 1; }
+    setAttribute(k, v) { this.attrs.set(k, String(v)); }
+    getAttribute(k) { return this.attrs.get(k) ?? null; }
+    get lastChild() { return this.children.at(-1) ?? null; }
+    append(...cs) { for (const c of cs) { if (c?.nodeType === 11) this.children.push(...c.children); else this.children.push(c); } }
+    appendChild(c) { this.append(c); return c; }
+    remove() {}
+    getClientRects() { return []; }
+  }
+  const miniDoc = {
+    createElement: t => new MiniEl(t),
+    createElementNS: (_, t) => new MiniEl(t),
+    createTextNode: s => ({nodeType: 3, data: s, appendData(x) { this.data += x; }}),
+    createDocumentFragment: () => Object.assign(new MiniEl('#frag'), {nodeType: 11}),
+  };
+  const handoffForm = Object.assign(new MiniEl('form'), {
+    append(...nodes) {
+      lastMenuOpts = [];
+      const walk = el => {
+        if (!el) return;
+        if (el.attrs?.has('data-command')) lastMenuOpts.push(el.attrs.get('data-command'));
+        for (const c of el.children || []) walk(c);
+      };
+      for (const nd of nodes) walk(nd);
+    },
+  });
+  const root = {ownerDocument: miniDoc, querySelector: sel => sel === '#handoff-form' ? handoffForm : null};
+  const d = {ai: {thread: [], model: 'Claude Agent · 默认', agent: '', draft: ''}, ui: {}, settingsR27: {ai: {enabled: true}}};
+  const view = {root, lower: {data: d}, frame: {feedback() {}}, frames() {}, registerDomEvent(_el, ev, fn) { listeners.set(ev, fn); }};
+  const plugin = {
+    settings: {ai: {enabled: true, provider: 'claude', effort: 'high', permission: 'confirm', archiveDays: 30, saveFolder: '收件箱/'}},
+    index: {config: {ai: {askRead: ['日记/'], noWrite: ['潮线/配置.md'], autoWrite: []}}, source: {files: () => []}},
+    vaultRoot: () => 'X:\\Vault',
+    localStore: {load: () => [], save() {}},
+    aiApiKey: () => '',
+    aiModels: () => null,
+    aiProviderInfo: id => resolveProvider(id),
+  };
+  let resolveSlowA = null;
+  const provider = {
+    caps: {rewind: false},
+    create({providerId}) {
+      return {
+        allowed: new Set(),
+        caps: {rewind: false},
+        send: () => 'u1',
+        setModel: async () => {},
+        setEffort: async () => {},
+        setMode() {},
+        models: async () => [],
+        commands: () => providerId === 'claude'
+          ? new Promise(r => { resolveSlowA = r; })
+          : Promise.resolve([{name: 'from-agy-b', description: 'b', argumentHint: ''}]),
+        mcp: async () => [],
+        rewindFiles: async () => ({canRewind: false, filesChanged: [], error: ''}),
+        interrupt: async () => {},
+        close() {},
+      };
+    },
+  };
+  const origMO = globalThis.MutationObserver;
+  const origRAF = globalThis.window?.requestAnimationFrame;
+  globalThis.MutationObserver = class { observe() {} disconnect() {} };
+  globalThis.window = {
+    setTimeout: (f, ms) => setTimeout(f, ms).unref(),
+    clearTimeout: id => clearTimeout(id),
+    requestAnimationFrame: () => 0,
+  };
+  HOST.aiProviders = () => ({claude: ['Claude Agent', ['默认']], antigravity: ['Antigravity', ['默认']]});
+  try {
+    const ctl = createAIController({view, plugin, provider});
+    const onInput = listeners.get('input');
+    const fakeInput = {id: 'handoff-input', value: '/', selectionStart: 1};
+
+    // 1. 供应商 A 开始拉取 / 命令（尚未 resolve）
+    onInput({target: fakeInput});
+    await new Promise(r => setTimeout(r, 10));
+    assert.ok(resolveSlowA, '供应商 A 的 commands() 应在途');
+
+    // 2. 在途期间切换到供应商 B（触发 closeSession 清缓存）
+    d.ai.model = 'Antigravity · 默认';
+    ctl.send('switch to B', d);
+
+    // 3. 供应商 A 的旧 Promise 延迟 resolve -> 不得回写污染 commandsCache，也不得渲染旧菜单
+    resolveSlowA([{name: 'stale-from-a', description: 'a', argumentHint: ''}]);
+    await new Promise(r => setTimeout(r, 20));
+    assert.deepEqual(lastMenuOpts, [], '旧请求延迟 resolve 不得渲染已切走的供应商 A 菜单');
+
+    // 4. 在供应商 B 下输入 / -> 必须拿到 B 的命令，不能被 A 污染
+    onInput({target: fakeInput});
+    await new Promise(r => setTimeout(r, 20));
+    assert.deepEqual(lastMenuOpts, ['from-agy-b'], '切源后命令列表必须为供应商 B 的命令');
 
     ctl.close();
   } finally {

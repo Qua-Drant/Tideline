@@ -84,7 +84,7 @@ const same = (a: Sig, b: Sig): boolean => a.length === b.length && a.every((x, i
 
 export function createAIController({view, plugin, provider}: {view: CompassView; plugin: CompassPlugin; provider: AIProviderFactory}){
   const root = view.root, $ = <E extends Element = HTMLElement>(s: string) => root.querySelector<E>(s);
-  let conv: Conv | null = null, renderQueued = false, cardSeq = 0, panel = false, commandsCache: Promise<{name: string; description?: string; argumentHint?: string}[]> | {name: string; description?: string; argumentHint?: string}[] | null = null, mcpCache: McpInfo[] | null = null, saveTimer = 0;
+  let conv: Conv | null = null, renderQueued = false, cardSeq = 0, panel = false, cmdGen = 0, commandsCache: Promise<{name: string; description?: string; argumentHint?: string}[]> | {name: string; description?: string; argumentHint?: string}[] | null = null, mcpCache: McpInfo[] | null = null, saveTimer = 0;
   // 上次画对话区用到的签名与节点（只记当前这段对话；换了对话或走原型的简单列表时作废）
   let drawn: {conv: Conv; sigs: Sig[]; nodes: (Element | null)[]; busySig: Sig | null; busy: Element | null} | null = null;
   // 顶部两个开关上次写的文字（按开关所在的那个 .ai-switches 记；原型重画顶部后是新的一格，自然重写）
@@ -281,7 +281,7 @@ export function createAIController({view, plugin, provider}: {view: CompassView;
     }
     return c as Conv & {session: AcpSession};
   }
-  function closeSession(){ conv?.session?.close(); if (conv) conv.session = null; commandsCache = null; }
+  function closeSession(){ conv?.session?.close(); if (conv) conv.session = null; commandsCache = null; cmdGen++; }
   // 回答按时间顺序分段：出现卡片时这一段结束，之后的话接在卡片下面（不再重复写模型名）
   function answer(c: Conv): AnswerItem { if (!c.current) { const last = findLast(c.items, (x): x is UserItem | AnswerItem => x.role === 'user' || x.role === 'ai'); c.current = {role: 'ai', model: c.model, text: '', tools: [], meta: '', cont: last?.role === 'ai'}; c.items.push(c.current); } return c.current; }
   function onEvent(c: Conv, e: CtlEvent){
@@ -416,8 +416,13 @@ export function createAIController({view, plugin, provider}: {view: CompassView;
     let opts: {kind: string; value: string; label: string; hint: string}[] = [];
     if (at) { const q = at[1].toLowerCase(); opts = plugin.index.source.files().map(f => f.path).filter(p => p.endsWith('.md') && p.toLowerCase().includes(q)).slice(0, 8).map(p => ({kind: 'mention', value: p, label: p.split('/').pop()!.replace(/\.md$/, ''), hint: p.split('/').slice(0, -1).join('/')})); }
     else if (slash) {
-      if (!commandsCache) { const d = view.lower!.data as ChatModel; const c = ensure(d); commandsCache = c.session.commands().then(cs => { const list = cs || []; commandsCache = list.length ? list : null; return list; }, () => { commandsCache = null; return []; }); }
-      const cs = await commandsCache; if (input.value.slice(0, input.selectionStart) !== v) return;
+      const gen = cmdGen;
+      if (!commandsCache) {
+        const d = view.lower!.data as ChatModel; const c = ensure(d);
+        const p = c.session.commands().then(cs => { const list = cs || []; if (commandsCache === p) commandsCache = list.length ? list : null; return list; }, () => { if (commandsCache === p) commandsCache = null; return []; });
+        commandsCache = p;
+      }
+      const cs = await commandsCache; if (gen !== cmdGen || input.value.slice(0, input.selectionStart) !== v) return;
       const q = slash[1].toLowerCase(); opts = (cs || []).filter(c => c.name.toLowerCase().includes(q)).slice(0, 8).map(c => ({kind: 'command', value: c.name, label: '/' + c.name, hint: (c.argumentHint ? c.argumentHint + ' · ' : '') + (c.description || '').slice(0, 40)}));
     }
     if (!opts.length) return;

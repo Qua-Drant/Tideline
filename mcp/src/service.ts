@@ -37,7 +37,7 @@ import {
   canReadByPolicy,
   resolveSafeVaultPath,
 } from './security.ts';
-import {parseFrontmatterObject, updateFrontmatterAst, updateFrontmatterSeqAst} from './yaml-io.ts';
+import {ensureFmTrailingEol, parseFrontmatterObject, updateFrontmatterAst, updateFrontmatterSeqAst} from './yaml-io.ts';
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const TIME_RE = /^\d{2}:\d{2}$/;
@@ -622,7 +622,7 @@ export class TidelineService {
         }
         return {nextText: working, changed: changed || !existed};
       },
-      {operation: 'update_today_checkin', initText: '---\n---\n'},
+      {operation: 'update_today_checkin', initText: '---\n---\n', preserveFrontmatter: !hasFmChange},
     );
 
     const afterRaw = this.vault.readRawNote(diaryPath);
@@ -1021,91 +1021,110 @@ export class TidelineService {
     const today = params.date ? assertValidDate(params.date) : clock.date;
     const task = this.resolveTask(params.id);
     const before = summarizeTask(task);
+    const hasFmPatch =
+      params.scheduled !== undefined ||
+      params.defer_days !== undefined ||
+      params.status !== undefined ||
+      params.priority !== undefined ||
+      params.focus !== undefined ||
+      params.pinned !== undefined ||
+      params.order !== undefined ||
+      params.project !== undefined ||
+      params.list !== undefined ||
+      params.people !== undefined ||
+      params.tags !== undefined ||
+      params.repeat !== undefined ||
+      params.time !== undefined ||
+      params.remind !== undefined ||
+      params.add_comment !== undefined;
 
     const outcome = await this.vault.modifyFile(
       task.path,
       cur => {
         let working = cur;
         let changed = false;
-        const fmRes = updateFrontmatterAst(working, fm => {
-          if (params.scheduled !== undefined) {
-            if (params.scheduled === null) delete fm.scheduled;
-            else fm.scheduled = params.scheduled;
-          } else if (params.defer_days !== undefined) {
-            const baseDate =
-              typeof fm.scheduled === 'string' && DATE_RE.test(fm.scheduled)
-                ? fm.scheduled
-                : fm.scheduled instanceof Date
-                  ? fm.scheduled.toISOString().slice(0, 10)
-                  : today;
-            fm.scheduled = addDays(baseDate, params.defer_days);
-          }
-          if (params.status !== undefined) {
-            fm.status = params.status;
-            if (params.status === 'open' || params.status === 'in_progress') {
-              delete fm.completed;
+        if (hasFmPatch) {
+          const fmRes = updateFrontmatterAst(working, fm => {
+            if (params.scheduled !== undefined) {
+              if (params.scheduled === null) delete fm.scheduled;
+              else fm.scheduled = params.scheduled;
+            } else if (params.defer_days !== undefined) {
+              const baseDate =
+                typeof fm.scheduled === 'string' && DATE_RE.test(fm.scheduled)
+                  ? fm.scheduled
+                  : fm.scheduled instanceof Date
+                    ? fm.scheduled.toISOString().slice(0, 10)
+                    : today;
+              fm.scheduled = addDays(baseDate, params.defer_days);
             }
-          }
-          if (params.priority !== undefined) fm.priority = params.priority;
-          if (params.focus !== undefined) {
-            if (params.focus === null) delete fm.focus;
-            else fm.focus = params.focus;
-          }
-          if (params.pinned !== undefined) {
-            if (params.pinned) fm.pinned = true;
-            else delete fm.pinned;
-          }
-          if (params.order !== undefined) {
-            if (params.order === null) delete fm.order;
-            else fm.order = params.order;
-          }
-          if (params.project !== undefined) {
-            if (params.project === null || params.project.trim() === '') delete fm.project;
-            else fm.project = toWikiLink(params.project);
-          }
-          if (params.list !== undefined) {
-            if (params.list === null || params.list.trim() === '') delete fm.list;
-            else fm.list = params.list;
-          }
-          if (params.people !== undefined) {
-            if (params.people.length === 0) delete fm.people;
-            else fm.people = params.people.map(p => toWikiLink(p));
-          }
-          if (params.tags !== undefined) {
-            if (params.tags.length === 0) delete fm.tags;
-            else fm.tags = [...new Set(params.tags)];
-          }
-          if (params.repeat !== undefined) {
-            if (params.repeat === null || params.repeat.trim() === '') delete fm.repeat;
-            else fm.repeat = params.repeat;
-          }
-          if (params.time !== undefined) {
-            if (params.time === null) {
-              delete fm.time;
-              delete fm.remind;
-            } else {
-              fm.time = params.time;
+            if (params.status !== undefined) {
+              fm.status = params.status;
+              if (params.status === 'open' || params.status === 'in_progress') {
+                delete fm.completed;
+              }
             }
-          }
-          if (params.remind !== undefined) {
-            if (params.remind === null || !fm.time) delete fm.remind;
-            else fm.remind = params.remind;
-          }
-          if (params.add_comment !== undefined) {
-            const text = params.add_comment.replace(/\r?\n+/g, ' ').trim();
-            if (text) {
-              const entry = /^\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}\s+/.test(text) ? text : `${today} ${clock.time} ${text}`;
-              const existing = Array.isArray(fm.comments) ? [...(fm.comments as unknown[])].map(String) : [];
-              existing.push(entry);
-              fm.comments = existing;
+            if (params.priority !== undefined) fm.priority = params.priority;
+            if (params.focus !== undefined) {
+              if (params.focus === null) delete fm.focus;
+              else fm.focus = params.focus;
             }
-          }
-        });
-        working = fmRes.text;
-        if (fmRes.changed) changed = true;
+            if (params.pinned !== undefined) {
+              if (params.pinned) fm.pinned = true;
+              else delete fm.pinned;
+            }
+            if (params.order !== undefined) {
+              if (params.order === null) delete fm.order;
+              else fm.order = params.order;
+            }
+            if (params.project !== undefined) {
+              if (params.project === null || params.project.trim() === '') delete fm.project;
+              else fm.project = toWikiLink(params.project);
+            }
+            if (params.list !== undefined) {
+              if (params.list === null || params.list.trim() === '') delete fm.list;
+              else fm.list = params.list;
+            }
+            if (params.people !== undefined) {
+              if (params.people.length === 0) delete fm.people;
+              else fm.people = params.people.map(p => toWikiLink(p));
+            }
+            if (params.tags !== undefined) {
+              if (params.tags.length === 0) delete fm.tags;
+              else fm.tags = [...new Set(params.tags)];
+            }
+            if (params.repeat !== undefined) {
+              if (params.repeat === null || params.repeat.trim() === '') delete fm.repeat;
+              else fm.repeat = params.repeat;
+            }
+            if (params.time !== undefined) {
+              if (params.time === null) {
+                delete fm.time;
+                delete fm.remind;
+              } else {
+                fm.time = params.time;
+              }
+            }
+            if (params.remind !== undefined) {
+              if (params.remind === null || !fm.time) delete fm.remind;
+              else fm.remind = params.remind;
+            }
+            if (params.add_comment !== undefined) {
+              const text = params.add_comment.replace(/\r?\n+/g, ' ').trim();
+              if (text) {
+                const entry = /^\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}\s+/.test(text) ? text : `${today} ${clock.time} ${text}`;
+                const existing = Array.isArray(fm.comments) ? [...(fm.comments as unknown[])].map(String) : [];
+                existing.push(entry);
+                fm.comments = existing;
+              }
+            }
+          });
+          working = fmRes.text;
+          if (fmRes.changed) changed = true;
+        }
 
         if (params.markdown !== undefined) {
-          const withBody = setBody(working, params.markdown);
+          const safeBase = params.markdown ? ensureFmTrailingEol(working) : working;
+          const withBody = setBody(safeBase, params.markdown);
           if (withBody !== working) {
             working = withBody;
             changed = true;
@@ -1113,7 +1132,7 @@ export class TidelineService {
         }
         return {nextText: working, changed};
       },
-      {operation: 'update_task'},
+      {operation: 'update_task', preserveFrontmatter: !hasFmPatch},
     );
 
     const afterTask = this.vault.index.tasks.get(task.path)!;

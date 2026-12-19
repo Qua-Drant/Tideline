@@ -248,6 +248,7 @@ export function appendDiarySectionBullet(
   const cleanOrig = stripBom(originalText);
   const eol = detectEol(cleanOrig);
   const {fm, body} = splitFm(cleanOrig);
+  const safeFm = fm && !/\r?\n$/.test(fm) ? fm + eol : fm;
   const bodyLf = body.replace(/\r\n/g, '\n');
   const lines = bodyLf.split('\n');
   const range = findBodySectionRange(lines, heading);
@@ -271,7 +272,7 @@ export function appendDiarySectionBullet(
     }
   }
 
-  const nextText = fm + nextBody;
+  const nextText = safeFm + nextBody;
   return {text: nextText, appended: nextText !== cleanOrig, line: formattedLine};
 }
 

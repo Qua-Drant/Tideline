@@ -16,7 +16,13 @@ import {
   resolveSafeVaultPath,
 } from './security.ts';
 import type {LivePolicy} from './security.ts';
-import {parseFrontmatterObject, stripBom, updateFrontmatterAst} from './yaml-io.ts';
+import {
+  assertFrontmatterIntegrity,
+  ensureFmTrailingEol,
+  parseFrontmatterObject,
+  stripBom,
+  updateFrontmatterAst,
+} from './yaml-io.ts';
 
 const BUSY_CODES = new Set(['EBUSY', 'EPERM', 'EACCES']);
 const CLOUD_CODES = new Set(['ETIMEDOUT', 'EIO', 'EAGAIN', 'ENXIO', 'EHOSTUNREACH', 'ECANCELED', 'ECONNRESET']);
@@ -70,6 +76,8 @@ interface StagedFile {
   beforeFp: DiskFingerprint;
   currentText: string;
   changed: boolean;
+  touchedFm: boolean;
+  bodyOnly: boolean;
 }
 
 class StagedConflictError extends Error {
@@ -548,14 +556,21 @@ export class VaultManager {
     beforeFp: DiskFingerprint,
     outBuf: Buffer,
     operation: string,
+    opts: {preserveFrontmatter?: boolean} = {},
   ): Promise<FileWriteOutcome> {
     const conflictCopies = detectConflictCopies(rechecked.abs, rechecked.rel);
     const warnings = conflictCopies.map(
       c => `Detected cloud conflict copy alongside "${rechecked.rel}": "${c}" (left untouched).`,
     );
 
-    // Pre-write YAML validation BEFORE creating undo backup or touching disk!
-    parseFrontmatterObject(outBuf.toString('utf8'));
+    // Pre-write YAML & frontmatter delimiter integrity check BEFORE creating undo backup or touching disk!
+    assertFrontmatterIntegrity(
+      rechecked.rel,
+      beforeFp.existed ? beforeFp.buf.toString('utf8') : '',
+      beforeFp.existed,
+      outBuf.toString('utf8'),
+      {preserveFrontmatter: opts.preserveFrontmatter},
+    );
 
     // Write external undo backup before overwriting existing file
     const undoSnapshot = beforeFp.existed
@@ -572,7 +587,13 @@ export class VaultManager {
         path: rechecked.rel,
       });
     }
-    parseFrontmatterObject(afterFp.buf.toString('utf8'));
+    assertFrontmatterIntegrity(
+      rechecked.rel,
+      beforeFp.existed ? beforeFp.buf.toString('utf8') : '',
+      beforeFp.existed,
+      afterFp.buf.toString('utf8'),
+      {preserveFrontmatter: opts.preserveFrontmatter},
+    );
 
     // Sync cache & Index immediately
     const isDiary = rechecked.rel.startsWith(`${FOLDERS.journal}/`);
@@ -588,7 +609,7 @@ export class VaultManager {
    * Safe transactional single-file modification with:
    * - per-path serial queue
    * - live policy & symlink/junction verification
-   * - pre-write YAML validity check (NEVER corrupts disk on invalid YAML)
+   * - pre-write YAML & frontmatter delimiter integrity check (NEVER corrupts disk or creates undo backup on invalid/glued FM)
    * - optimistic concurrency lock (mtimeMs, size, sha256) with up to 2 automatic patch replays
    * - external --undo-dir rolling raw-byte snapshot before overwrite
    * - Windows iCloud Drive in-place write (zero .tmp junk) with EBUSY/EPERM/EACCES 50/150/400ms backoff
@@ -598,7 +619,7 @@ export class VaultManager {
   async modifyFile(
     relPath: string,
     transform: (currentText: string, existed: boolean) => {nextText: string; changed: boolean},
-    opts: {operation?: string; initText?: string} = {},
+    opts: {operation?: string; initText?: string; preserveFrontmatter?: boolean} = {},
   ): Promise<FileWriteOutcome> {
     const safe = resolveSafeVaultPath(relPath, this.options.vaultRealpath, this.options.configDir);
     return this.enqueue(safe.rel, async () => {
@@ -621,8 +642,14 @@ export class VaultManager {
         }
 
         const cleanNext = stripBom(nextText);
-        // Pre-write YAML validation in memory BEFORE checking conflicts or writing to disk
-        parseFrontmatterObject(cleanNext);
+        // Pre-write YAML & frontmatter integrity validation in memory BEFORE conflicts, backup, or disk write
+        assertFrontmatterIntegrity(
+          rechecked.rel,
+          beforeFp.existed ? beforeFp.buf.toString('utf8') : '',
+          beforeFp.existed,
+          cleanNext,
+          {preserveFrontmatter: opts.preserveFrontmatter},
+        );
 
         const outBuf = Buffer.from(cleanNext, 'utf8');
         if (beforeFp.existed && sha256Hex(outBuf) === beforeFp.sha256) {
@@ -653,7 +680,9 @@ export class VaultManager {
           );
         }
 
-        return this.commitValidatedBuffer(rechecked, beforeFp, outBuf, opts.operation || 'write');
+        return this.commitValidatedBuffer(rechecked, beforeFp, outBuf, opts.operation || 'write', {
+          preserveFrontmatter: opts.preserveFrontmatter,
+        });
       }
 
       throw new TidelineMcpError('CONFLICT_RETRY', `Write conflict exhausted for "${safe.rel}".`, {
@@ -693,6 +722,8 @@ export class VaultManager {
           beforeFp: fp,
           currentText: fp.existed ? stripBom(fp.buf.toString('utf8')) : initText,
           changed: false,
+          touchedFm: false,
+          bodyOnly: false,
         };
         staged.set(safe.rel, entry);
         return entry;
@@ -730,6 +761,8 @@ export class VaultManager {
             if (updated.changed || !entry.beforeFp.existed) {
               entry.currentText = updated.text;
               entry.changed = true;
+              entry.touchedFm = true;
+              entry.bodyOnly = false;
             }
           } catch (e) {
             if (e instanceof TidelineMcpError) errors.push(e);
@@ -740,10 +773,12 @@ export class VaultManager {
           try {
             const entry = getOrStage(p, init);
             const base = entry.beforeFp.existed || entry.changed ? entry.currentText : init;
-            const next = fn(base);
-            if (next !== base || !entry.beforeFp.existed) {
+            const safeBase = ensureFmTrailingEol(base);
+            const next = fn(safeBase);
+            if (next !== safeBase || !entry.beforeFp.existed) {
               entry.currentText = stripBom(next);
               entry.changed = true;
+              if (!entry.touchedFm) entry.bodyOnly = true;
             }
           } catch (e) {
             if (e instanceof TidelineMcpError) errors.push(e);
@@ -790,7 +825,13 @@ export class VaultManager {
       for (const {entry, outBuf} of pending) {
         const rechecked = resolveSafeVaultPath(entry.rel, this.options.vaultRealpath, this.options.configDir);
         assertCanWrite(rechecked.rel, this.policy, this.options);
-        parseFrontmatterObject(outBuf.toString('utf8'));
+        assertFrontmatterIntegrity(
+          rechecked.rel,
+          entry.beforeFp.existed ? entry.beforeFp.buf.toString('utf8') : '',
+          entry.beforeFp.existed,
+          outBuf.toString('utf8'),
+          {preserveFrontmatter: entry.bodyOnly},
+        );
         validatedTargets.push({rechecked, entry, outBuf});
       }
 
@@ -818,7 +859,9 @@ export class VaultManager {
 
             const committed: FileWriteOutcome[] = [];
             for (const t of validatedTargets) {
-              const out = await this.commitValidatedBuffer(t.rechecked, t.entry.beforeFp, t.outBuf, operation);
+              const out = await this.commitValidatedBuffer(t.rechecked, t.entry.beforeFp, t.outBuf, operation, {
+                preserveFrontmatter: t.entry.bodyOnly,
+              });
               committed.push(out);
             }
             return committed;
@@ -900,10 +943,14 @@ export class VaultManager {
             p,
             (cur, existed) => {
               const base = existed ? cur : init;
-              const nextText = fn(base);
+              const safeBase = ensureFmTrailingEol(base);
+              const nextText = fn(safeBase);
+              if (nextText === safeBase && existed) {
+                return {nextText: cur, changed: false};
+              }
               return {nextText: nextText, changed: nextText !== base || !existed};
             },
-            {operation: `${operation}:body`, initText: init},
+            {operation: `${operation}:body`, initText: init, preserveFrontmatter: true},
           );
           record(res);
         }),

@@ -32,6 +32,22 @@ export function splitRawFrontmatter(rawText: string): SplitRawFm {
   return {hasFm: true, rawYaml, body, eol};
 }
 
+/**
+ * Ensures that if a note has a valid YAML frontmatter block whose closing "---" lacks a
+ * trailing line break (e.g. "---\r\nkey: val\r\n---" or "---\n---"), a matching EOL is
+ * appended to the frontmatter block so body edits never concatenate onto the closing "---".
+ */
+export function ensureFmTrailingEol(rawText: string): string {
+  const text = stripBom(String(rawText ?? ''));
+  const split = splitRawFrontmatter(text);
+  if (!split.hasFm) return text;
+  const fmPrefix = text.slice(0, text.length - split.body.length);
+  if (fmPrefix && !/\r?\n$/.test(fmPrefix)) {
+    return fmPrefix + split.eol + split.body;
+  }
+  return text;
+}
+
 export function parseFrontmatterObject(rawText: string): Frontmatter {
   const split = splitRawFrontmatter(rawText);
   if (!split.hasFm || !split.rawYaml.trim()) return {};
@@ -266,5 +282,49 @@ export function updateFrontmatterSeqAst(
     return {text: cleanOriginal, changed: false};
   }
   return {text: nextText, changed: true};
+}
+
+/**
+ * Deterministic pre-write frontmatter integrity guard:
+ * 1. Serialized frontmatter (if any) must be valid YAML mapping.
+ * 2. If the existing file on disk had a valid frontmatter block, the new text MUST retain a valid
+ *    frontmatter block (catches glued closing delimiters like "---## 随手记" or dropped FM).
+ * 3. When preserveFrontmatter=true (body-only edits), parsed frontmatter keys/values must stay
+ *    deeply equal to the pre-write frontmatter.
+ */
+export function assertFrontmatterIntegrity(
+  relPath: string,
+  beforeText: string,
+  beforeExisted: boolean,
+  nextText: string,
+  opts: {preserveFrontmatter?: boolean} = {},
+): void {
+  const cleanNext = stripBom(nextText);
+  const afterFm = parseFrontmatterObject(cleanNext);
+  if (!beforeExisted) return;
+
+  const cleanBefore = stripBom(beforeText);
+  const beforeSplit = splitRawFrontmatter(cleanBefore);
+  if (!beforeSplit.hasFm) return;
+
+  const nextSplit = splitRawFrontmatter(cleanNext);
+  if (!nextSplit.hasFm) {
+    throw new TidelineMcpError(
+      'INVALID_YAML',
+      `Write would corrupt or drop existing YAML frontmatter delimiter in "${relPath}".`,
+      {path: relPath},
+    );
+  }
+
+  if (opts.preserveFrontmatter) {
+    const beforeFm = parseFrontmatterObject(cleanBefore);
+    if (!eqJson(beforeFm, afterFm)) {
+      throw new TidelineMcpError(
+        'INVALID_YAML',
+        `Body-only write unexpectedly modified existing YAML frontmatter in "${relPath}".`,
+        {path: relPath},
+      );
+    }
+  }
 }
 

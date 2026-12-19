@@ -837,6 +837,109 @@ await ok('controller.ts：慢速供应商 A 的 commands() 在切源后延迟 re
   }
 });
 
+await ok('controller.ts：冷启动（conv === null）与切换新对话（conv.ref !== d.ai.thread 且缓存为空）时首次输入 / 立即渲染命令菜单', async () => {
+  const prevProviders = HOST.aiProviders;
+  const origMO = globalThis.MutationObserver;
+  const origRAF = globalThis.window?.requestAnimationFrame;
+  globalThis.MutationObserver = class { observe() {} disconnect() {} };
+  globalThis.window = {
+    setTimeout: (f, ms) => setTimeout(f, ms).unref(),
+    clearTimeout: id => clearTimeout(id),
+    requestAnimationFrame: () => 0,
+  };
+  HOST.aiProviders = () => ({antigravity: ['Antigravity', ['默认']]});
+  function mountController(commandBatches) {
+    const listeners = new Map();
+    let lastMenuOpts = [], sessionIdx = 0;
+    class MiniEl {
+      constructor(tag = 'div') { this.tagName = tag; this.attrs = new Map(); this.children = []; this.ownerDocument = miniDoc; this.nodeType = 1; }
+      setAttribute(k, v) { this.attrs.set(k, String(v)); }
+      getAttribute(k) { return this.attrs.get(k) ?? null; }
+      get lastChild() { return this.children.at(-1) ?? null; }
+      append(...cs) { for (const c of cs) { if (c?.nodeType === 11) this.children.push(...c.children); else this.children.push(c); } }
+      appendChild(c) { this.append(c); return c; }
+      remove() {}
+      getClientRects() { return []; }
+    }
+    const miniDoc = {
+      createElement: t => new MiniEl(t),
+      createElementNS: (_, t) => new MiniEl(t),
+      createTextNode: s => ({nodeType: 3, data: s, appendData(x) { this.data += x; }}),
+      createDocumentFragment: () => Object.assign(new MiniEl('#frag'), {nodeType: 11}),
+    };
+    const handoffForm = Object.assign(new MiniEl('form'), {
+      append(...nodes) {
+        lastMenuOpts = [];
+        const walk = el => {
+          if (!el) return;
+          if (el.attrs?.has('data-command')) lastMenuOpts.push(el.attrs.get('data-command'));
+          for (const c of el.children || []) walk(c);
+        };
+        for (const nd of nodes) walk(nd);
+      },
+    });
+    const root = {ownerDocument: miniDoc, querySelector: sel => sel === '#handoff-form' ? handoffForm : null};
+    const d = {ai: {thread: [], model: 'Antigravity · 默认', agent: '', draft: ''}, ui: {}, settingsR27: {ai: {enabled: true}}};
+    const view = {root, lower: {data: d}, frame: {feedback() {}}, frames() {}, registerDomEvent(_el, ev, fn) { listeners.set(ev, fn); }};
+    const plugin = {
+      settings: {ai: {enabled: true, provider: 'antigravity', effort: 'high', permission: 'confirm', archiveDays: 30, saveFolder: '收件箱/'}},
+      index: {config: {ai: {askRead: ['日记/'], noWrite: ['潮线/配置.md'], autoWrite: []}}, source: {files: () => []}},
+      vaultRoot: () => 'X:\\Vault',
+      localStore: {load: () => [], save() {}},
+      aiApiKey: () => '',
+      aiModels: () => null,
+      aiProviderInfo: id => resolveProvider(id),
+    };
+    const provider = {
+      caps: {rewind: false},
+      create() {
+        const list = commandBatches[sessionIdx++] || [];
+        return {
+          allowed: new Set(),
+          caps: {rewind: false},
+          send: () => 'u1',
+          setModel: async () => {},
+          setEffort: async () => {},
+          setMode() {},
+          models: async () => [],
+          commands: async () => list,
+          mcp: async () => [],
+          rewindFiles: async () => ({canRewind: false, filesChanged: [], error: ''}),
+          interrupt: async () => {},
+          close() {},
+        };
+      },
+    };
+    const ctl = createAIController({view, plugin, provider});
+    return {ctl, d, onInput: listeners.get('input'), getMenu: () => lastMenuOpts, clearMenu: () => { lastMenuOpts = []; }};
+  }
+  try {
+    // 用例 A：冷启动（conv === null），commands() 首次即返回非空列表 -> 第一次输入 / 必须立即渲染
+    const a = mountController([[{name: 'help', description: 'show help', argumentHint: ''}, {name: 'plan', description: 'make plan', argumentHint: ''}]]);
+    a.onInput({target: {id: 'handoff-input', value: '/', selectionStart: 1}});
+    await new Promise(r => setTimeout(r, 20));
+    assert.deepEqual(a.getMenu(), ['help', 'plan'], '冷启动首次输入 / 必须立即渲染非空命令菜单');
+    a.ctl.close();
+
+    // 用例 B：已有对话后切到新对话（conv.ref !== d.ai.thread 且 commandsCache === null）-> 第一次输入 / 必须立即渲染新会话命令菜单
+    const b = mountController([
+      [{name: 'old-cmd', description: 'old', argumentHint: ''}],
+      [{name: 'fresh-cmd', description: 'fresh', argumentHint: ''}],
+    ]);
+    b.ctl.send('start thread 1', b.d); // 建立 conv1，此时尚未输入 /（commandsCache === null）
+    b.d.ai.thread = [];                // 切换到新对话，使 conv.ref !== d.ai.thread
+    b.clearMenu();
+    b.onInput({target: {id: 'handoff-input', value: '/', selectionStart: 1}});
+    await new Promise(r => setTimeout(r, 20));
+    assert.deepEqual(b.getMenu(), ['fresh-cmd'], '切换新对话后首次输入 / 必须立即渲染新会话命令菜单');
+    b.ctl.close();
+  } finally {
+    HOST.aiProviders = prevProviders;
+    globalThis.MutationObserver = origMO;
+    if (origRAF && globalThis.window) globalThis.window.requestAnimationFrame = origRAF;
+  }
+});
+
 // 还原全局
 Object.defineProperty(process, 'platform', origPlatform);
 for (const k of Object.keys(process.env)) delete process.env[k];

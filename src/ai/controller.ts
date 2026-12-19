@@ -416,12 +416,12 @@ export function createAIController({view, plugin, provider}: {view: CompassView;
     let opts: {kind: string; value: string; label: string; hint: string}[] = [];
     if (at) { const q = at[1].toLowerCase(); opts = plugin.index.source.files().map(f => f.path).filter(p => p.endsWith('.md') && p.toLowerCase().includes(q)).slice(0, 8).map(p => ({kind: 'mention', value: p, label: p.split('/').pop()!.replace(/\.md$/, ''), hint: p.split('/').slice(0, -1).join('/')})); }
     else if (slash) {
-      const gen = cmdGen;
       if (!commandsCache) {
         const d = view.lower!.data as ChatModel; const c = ensure(d);
         const p = c.session.commands().then(cs => { const list = cs || []; if (commandsCache === p) commandsCache = list.length ? list : null; return list; }, () => { if (commandsCache === p) commandsCache = null; return []; });
         commandsCache = p;
       }
+      const gen = cmdGen;
       const cs = await commandsCache; if (gen !== cmdGen || input.value.slice(0, input.selectionStart) !== v) return;
       const q = slash[1].toLowerCase(); opts = (cs || []).filter(c => c.name.toLowerCase().includes(q)).slice(0, 8).map(c => ({kind: 'command', value: c.name, label: '/' + c.name, hint: (c.argumentHint ? c.argumentHint + ' · ' : '') + (c.description || '').slice(0, 40)}));
     }

@@ -92,6 +92,7 @@ try {
     const toolsList = await client.listTools();
     const toolNames = toolsList.tools.map(t => t.name).sort();
     assert.deepEqual(toolNames, EXPECTED_ALL_TOOLS);
+    const IDEMPOTENT_WRITE_TOOLS = new Set(['set_today_focus', 'log_today_effort', 'upsert_event']);
     for (const tool of toolsList.tools) {
       assert.ok(tool.annotations, `Missing annotations on tool ${tool.name}`);
       assert.equal(tool.annotations.destructiveHint, false, `${tool.name} destructiveHint must be false`);
@@ -101,7 +102,11 @@ try {
         assert.equal(tool.annotations.idempotentHint, true, `${tool.name} idempotentHint must be true`);
       } else {
         assert.equal(tool.annotations.readOnlyHint, false, `${tool.name} readOnlyHint must be false`);
-        assert.equal(typeof tool.annotations.idempotentHint, 'boolean', `${tool.name} idempotentHint must be boolean`);
+        assert.equal(
+          tool.annotations.idempotentHint,
+          IDEMPOTENT_WRITE_TOOLS.has(tool.name),
+          `${tool.name} idempotentHint mismatch`,
+        );
       }
     }
     console.log('✓ 精确 16 个工具及标准 MCP annotations 校验通过');

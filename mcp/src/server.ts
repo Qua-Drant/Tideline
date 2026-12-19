@@ -353,7 +353,7 @@ export function createTidelineMcpServer(options: McpOptions, hooks: FsHooks = {}
           append_note: z
             .object({
               section: z.enum(['随手记', '成就', '感恩']),
-              text: z.string().min(1).max(2000),
+              text: z.string().max(2000).refine(s => s.trim().length > 0, 'Note text must not be blank'),
               time: TIME_SCHEMA.optional(),
             })
             .optional(),
@@ -436,7 +436,7 @@ export function createTidelineMcpServer(options: McpOptions, hooks: FsHooks = {}
           add_comment: z.string().min(1).max(2000).optional(),
           date: DATE_SCHEMA.optional(),
         },
-        annotations: WRITE_IDEMPOTENT_ANNOTATIONS,
+        annotations: WRITE_NON_IDEMPOTENT_ANNOTATIONS,
       },
       args => runTool(() => service.updateTask(args)),
     );
@@ -451,7 +451,7 @@ export function createTidelineMcpServer(options: McpOptions, hooks: FsHooks = {}
           id: SHORT_STR,
           date: DATE_SCHEMA.optional().describe('Completion date (YYYY-MM-DD); defaults to today.'),
         },
-        annotations: WRITE_IDEMPOTENT_ANNOTATIONS,
+        annotations: WRITE_NON_IDEMPOTENT_ANNOTATIONS,
       },
       args => runTool(() => service.completeTask(args)),
     );
@@ -499,7 +499,7 @@ export function createTidelineMcpServer(options: McpOptions, hooks: FsHooks = {}
           literature: LINK_PATCH_SCHEMA.optional(),
           date: DATE_SCHEMA.optional(),
         },
-        annotations: WRITE_IDEMPOTENT_ANNOTATIONS,
+        annotations: WRITE_NON_IDEMPOTENT_ANNOTATIONS,
       },
       args => runTool(() => service.updateProject(args)),
     );

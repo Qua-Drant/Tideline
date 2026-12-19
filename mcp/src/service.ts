@@ -1,3 +1,4 @@
+import {isMap, YAMLMap} from 'yaml';
 import {completeTask} from '../../src/data/complete.ts';
 import {weekEnd, weekStart} from '../../src/data/dates.ts';
 import {dayView} from '../../src/data/day.ts';
@@ -14,7 +15,6 @@ import type {
   Milestone,
   Model,
   ModelLibraryItem,
-  ModelProject,
   ModelStation,
 } from '../../src/data/types.ts';
 import {todayActions} from '../../src/data/write.ts';
@@ -30,13 +30,14 @@ import type {AllowedDiarySection} from './diary.ts';
 import type {FileWriteOutcome, UndoSnapshotInfo, VaultManager} from './fs-vault.ts';
 import {
   assertAllowedBusinessPath,
+  assertCanRead,
   assertCanWrite,
   assertNoProtoPollution,
   assertSafeKeyName,
   canReadByPolicy,
   resolveSafeVaultPath,
 } from './security.ts';
-import {parseFrontmatterObject, updateFrontmatterAst} from './yaml-io.ts';
+import {parseFrontmatterObject, updateFrontmatterAst, updateFrontmatterSeqAst} from './yaml-io.ts';
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const TIME_RE = /^\d{2}:\d{2}$/;
@@ -76,12 +77,23 @@ export function assertValidTime(time: string, field = 'time'): string {
   return time;
 }
 
-const cleanFilename = (s: string): string =>
-  String(s)
+const WIN_RESERVED_DEVICE_RE = /^(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\.|$)/i;
+const HAS_CTRL_RE = /[\x00-\x1f\x7f]/;
+
+const cleanFilename = (s: string): string => {
+  let out = String(s)
     .replace(/[\\/:*?"<>|#^[\]]/g, ' ')
     .replace(/\s+/g, ' ')
     .trim()
-    .slice(0, 80) || '未命名';
+    .slice(0, 80)
+    .trim()
+    .replace(/[. ]+$/, '');
+  if (!out) return '未命名';
+  if (WIN_RESERVED_DEVICE_RE.test(out)) {
+    out = `${out} note`.slice(0, 80).trim();
+  }
+  return out || '未命名';
+};
 
 const toWikiLink = (name: string): string => {
   const bare = linkName(name) || name.trim();
@@ -222,20 +234,40 @@ export class TidelineService {
     this.vault = vault;
   }
 
+  private isRawPathInput(raw: string): boolean {
+    return (
+      raw !== raw.trim() ||
+      raw.includes('/') ||
+      raw.includes('\\') ||
+      raw.includes('..') ||
+      raw.includes(':') ||
+      HAS_CTRL_RE.test(raw) ||
+      /[. ]$/.test(raw)
+    );
+  }
+
   private resolveTask(idOrTitle: string): IndexTask {
-    const raw = idOrTitle.trim();
-    if (!raw) throw new TidelineMcpError('INVALID_ARGUMENTS', 'Task id is required.');
-    if (raw.includes('/') || raw.includes('\\') || raw.includes('..') || raw.includes(':')) {
-      const safe = resolveSafeVaultPath(raw, this.vault.options.vaultRealpath, this.vault.options.configDir);
+    if (!idOrTitle || !idOrTitle.trim()) {
+      throw new TidelineMcpError('INVALID_ARGUMENTS', 'Task id is required.');
+    }
+    if (this.isRawPathInput(idOrTitle)) {
+      const safe = resolveSafeVaultPath(idOrTitle, this.vault.options.vaultRealpath, this.vault.options.configDir);
       assertAllowedBusinessPath(safe.rel, [FOLDERS.tasks]);
+      assertCanRead(safe.rel, this.vault.policy, this.vault.options);
       const found = this.vault.index.tasks.get(safe.rel);
       if (!found) throw new TidelineMcpError('NOT_FOUND', `Task not found: ${safe.rel}`, {id: idOrTitle});
       return found;
     }
-    const direct = this.vault.index.tasks.get(`${FOLDERS.tasks}/${raw.endsWith('.md') ? raw : `${raw}.md`}`);
+    const raw = idOrTitle;
+    const directRel = `${FOLDERS.tasks}/${raw.endsWith('.md') ? raw : `${raw}.md`}`;
+    assertCanRead(directRel, this.vault.policy, this.vault.options);
+    const direct = this.vault.index.tasks.get(directRel);
     if (direct) return direct;
     const matches = [...this.vault.index.tasks.values()].filter(t => t.title === raw);
-    if (matches.length === 1) return matches[0];
+    if (matches.length === 1) {
+      assertCanRead(matches[0].path, this.vault.policy, this.vault.options);
+      return matches[0];
+    }
     if (matches.length > 1) {
       throw new TidelineMcpError(
         'INVALID_ARGUMENTS',
@@ -247,19 +279,27 @@ export class TidelineService {
   }
 
   private resolveProject(idOrTitle: string): IndexProject {
-    const raw = idOrTitle.trim();
-    if (!raw) throw new TidelineMcpError('INVALID_ARGUMENTS', 'Project id is required.');
-    if (raw.includes('/') || raw.includes('\\') || raw.includes('..') || raw.includes(':')) {
-      const safe = resolveSafeVaultPath(raw, this.vault.options.vaultRealpath, this.vault.options.configDir);
+    if (!idOrTitle || !idOrTitle.trim()) {
+      throw new TidelineMcpError('INVALID_ARGUMENTS', 'Project id is required.');
+    }
+    if (this.isRawPathInput(idOrTitle)) {
+      const safe = resolveSafeVaultPath(idOrTitle, this.vault.options.vaultRealpath, this.vault.options.configDir);
       assertAllowedBusinessPath(safe.rel, [FOLDERS.projects]);
+      assertCanRead(safe.rel, this.vault.policy, this.vault.options);
       const found = this.vault.index.projects.get(safe.rel);
       if (!found) throw new TidelineMcpError('NOT_FOUND', `Project not found: ${safe.rel}`, {id: idOrTitle});
       return found;
     }
-    const direct = this.vault.index.projects.get(`${FOLDERS.projects}/${raw.endsWith('.md') ? raw : `${raw}.md`}`);
+    const raw = idOrTitle;
+    const directRel = `${FOLDERS.projects}/${raw.endsWith('.md') ? raw : `${raw}.md`}`;
+    assertCanRead(directRel, this.vault.policy, this.vault.options);
+    const direct = this.vault.index.projects.get(directRel);
     if (direct) return direct;
     const matches = [...this.vault.index.projects.values()].filter(p => p.title === raw);
-    if (matches.length === 1) return matches[0];
+    if (matches.length === 1) {
+      assertCanRead(matches[0].path, this.vault.policy, this.vault.options);
+      return matches[0];
+    }
     if (matches.length > 1) {
       throw new TidelineMcpError(
         'INVALID_ARGUMENTS',
@@ -342,14 +382,17 @@ export class TidelineService {
     const date = params.date ? assertValidDate(params.date) : clock.date;
     const diaryPath = `${FOLDERS.journal}/${date}.md`;
     const diaryAllowed = canReadByPolicy(diaryPath, this.vault.policy, this.vault.options);
+    const eventsAllowed = canReadByPolicy(FOLDERS.calendar, this.vault.policy, this.vault.options);
 
     const view = dayView(this.vault.index, date, clock.time);
     const overdue = view.other.filter(t => t.date && t.date < date).map(summarizeTask);
     const other = view.other.filter(t => t.date === date).map(summarizeTask);
-    const events = this.vault.index.noteEvents
-      .filter(e => e.date === date)
-      .sort((a, b) => a.time.localeCompare(b.time))
-      .map(e => ({date: e.date, time: e.time, title: e.title, description: e.description}));
+    const events = eventsAllowed
+      ? this.vault.index.noteEvents
+          .filter(e => e.date === date)
+          .sort((a, b) => a.time.localeCompare(b.time))
+          .map(e => ({date: e.date, time: e.time, title: e.title, description: e.description}))
+      : [];
 
     if (!diaryAllowed) {
       return {
@@ -359,6 +402,7 @@ export class TidelineService {
         other,
         trail: view.trail.map(summarizeTask),
         events,
+        events_redacted_by_policy: !eventsAllowed,
         diary_redacted_by_policy: true,
         diary: null,
         stats: {
@@ -391,6 +435,7 @@ export class TidelineService {
       other,
       trail: view.trail.map(summarizeTask),
       events,
+      events_redacted_by_policy: !eventsAllowed,
       diary_redacted_by_policy: false,
       diary: safeDiary,
       stats: {
@@ -448,11 +493,33 @@ export class TidelineService {
     assertCanWrite(diaryPath, this.vault.policy, this.vault.options);
 
     const beforeRaw = this.vault.readRawNote(diaryPath);
+    if (beforeRaw.existed) {
+      const fm = parseFrontmatterObject(beforeRaw.text);
+      const eff = fm.effort;
+      const isPlainObj =
+        eff !== null &&
+        typeof eff === 'object' &&
+        !Array.isArray(eff) &&
+        (Object.getPrototypeOf(eff) === Object.prototype || Object.getPrototypeOf(eff) === null);
+      if (eff !== undefined && !isPlainObj) {
+        throw new TidelineMcpError('INVALID_YAML', 'Diary effort field is not a mapping object; write aborted.');
+      }
+    }
     const beforeEffort = beforeRaw.existed ? extractSafeDiary(date, diaryPath, beforeRaw.text).effort : {};
 
     const tx = this.vault.createTransactionWriter('log_today_effort');
     const actions = todayActions(tx.writer, () => ({date, time: localClock().time}));
-    await actions.setEffort(date, params.name, params.hours);
+    try {
+      await actions.setEffort(date, params.name, params.hours);
+    } catch (e) {
+      if (e instanceof TidelineMcpError) throw e;
+      if (tx.errors.length > 0) throw tx.errors[0];
+      const msg = e instanceof Error ? e.message : String(e);
+      if (msg.includes('effort')) {
+        throw new TidelineMcpError('INVALID_YAML', msg);
+      }
+      throw new TidelineMcpError('INVALID_ARGUMENTS', msg);
+    }
 
     const afterRaw = this.vault.readRawNote(diaryPath);
     const afterEffort = afterRaw.existed ? extractSafeDiary(date, diaryPath, afterRaw.text).effort : {};
@@ -591,6 +658,7 @@ export class TidelineService {
   async listEvents(params: {from?: string; to?: string} = {}) {
     assertNoProtoPollution(params, 'list_events');
     await this.vault.refresh();
+    assertCanRead(FOLDERS.calendar, this.vault.policy, this.vault.options);
     const from = params.from ? assertValidDate(params.from, 'from') : null;
     const to = params.to ? assertValidDate(params.to, 'to') : null;
     const events = this.vault.index.noteEvents
@@ -634,16 +702,15 @@ export class TidelineService {
       calPath,
       (cur, existed) => {
         const base = existed ? cur : '---\nevents: []\n---\n';
-        const res = updateFrontmatterAst(base, fm => {
-          const rawEvents = Array.isArray(fm.events) ? [...(fm.events as Frontmatter[])] : [];
-          const idx = rawEvents.findIndex(e => {
-            if (!e || typeof e !== 'object') return false;
+        // Mutate YAMLSeq in-place so untouched event items preserve single quotes, key order, and comments
+        const res = updateFrontmatterSeqAst(base, 'events', ({doc, seq, items}) => {
+          const idx = items.findIndex(e => {
             const d = e.date instanceof Date ? e.date.toISOString().slice(0, 10) : String(e.date ?? '').slice(0, 10);
             const t = String(e.title ?? '').trim();
             return d === date && t === matchTitle;
           });
           if (idx >= 0) {
-            const old = rawEvents[idx];
+            const old = items[idx];
             beforeEvent = {
               id: `e${idx}`,
               date,
@@ -651,34 +718,38 @@ export class TidelineService {
               title: String(old.title ?? ''),
               description: String(old.description ?? ''),
             };
-            const updated: Frontmatter = {
-              ...old,
-              date,
-              title,
-              ...(params.time !== undefined ? {time} : old.time !== undefined ? {time: old.time} : {}),
-              ...(params.description !== undefined
-                ? {description: params.description}
-                : old.description !== undefined
-                  ? {description: old.description}
-                  : {}),
-            };
-            if (!updated.time) delete updated.time;
-            if (!updated.description) delete updated.description;
-            rawEvents[idx] = updated;
-            afterEvent = {
-              date,
-              time: String(updated.time ?? ''),
-              title: String(updated.title ?? ''),
-              description: String(updated.description ?? ''),
-            };
-          } else {
-            const created: Frontmatter = {date, title};
-            if (time) created.time = time;
-            if (params.description) created.description = params.description;
-            rawEvents.push(created);
-            afterEvent = {date, time, title, description: params.description ?? ''};
+            const itemNode = seq.items[idx];
+            const nextTime = params.time !== undefined ? time : String(old.time ?? '');
+            const nextDesc = params.description !== undefined ? params.description : String(old.description ?? '');
+            if (isMap(itemNode)) {
+              const map = itemNode as YAMLMap;
+              if (String(old.date ?? '').slice(0, 10) !== date) map.set('date', date);
+              if (String(old.title ?? '') !== title) map.set('title', title);
+              if (params.time !== undefined) {
+                if (nextTime) map.set('time', nextTime);
+                else map.delete('time');
+              }
+              if (params.description !== undefined) {
+                if (nextDesc) map.set('description', nextDesc);
+                else map.delete('description');
+              }
+            } else {
+              const updated: Frontmatter = {...old, date, title};
+              if (nextTime) updated.time = nextTime;
+              else delete updated.time;
+              if (nextDesc) updated.description = nextDesc;
+              else delete updated.description;
+              seq.items[idx] = doc.createNode(updated);
+            }
+            afterEvent = {date, time: nextTime, title, description: nextDesc};
+            return true;
           }
-          fm.events = rawEvents;
+          const created: Frontmatter = {date, title};
+          if (time) created.time = time;
+          if (params.description) created.description = params.description;
+          seq.items.push(doc.createNode(created));
+          afterEvent = {date, time, title, description: params.description ?? ''};
+          return true;
         });
         return {nextText: res.text, changed: res.changed || !existed};
       },
@@ -1057,56 +1128,77 @@ export class TidelineService {
 
   async completeTask(params: {id: string; date?: string}) {
     assertNoProtoPollution(params, 'complete_task');
-    await this.vault.refresh();
     const clock = localClock();
     const date = params.date ? assertValidDate(params.date) : clock.date;
-    const task = this.resolveTask(params.id);
-    assertCanWrite(task.path, this.vault.policy, this.vault.options);
-    const before = summarizeTask(task);
 
-    // Idempotent no-op for already completed non-recurring task
-    if (task.status === 'done' && !task.repeat) {
+    const {result, outcomes} = await this.vault.runOptimisticTransaction('complete_task', async (writer, errors) => {
+      const task = this.resolveTask(params.id);
+      assertCanWrite(task.path, this.vault.policy, this.vault.options);
+      const before = summarizeTask(task);
+
+      // Idempotent no-op for already completed non-recurring task
+      if (task.status === 'done' && !task.repeat) {
+        return {
+          alreadyCompleted: true as const,
+          taskPath: task.path,
+          before,
+          next: null as string | null,
+          recordPath: null as string | null,
+          familyIds: [] as string[],
+        };
+      }
+
+      const virtualIndex = indexWithVirtualPeople(this.vault.index);
+      const model = buildModel(virtualIndex, {date, time: clock.time}, null);
+      const persist = createPersist(writer);
+      persist.reset(model);
+
+      const modelTask = model.tasks.find(t => t.id === task.id);
+      if (!modelTask) throw new TidelineMcpError('NOT_FOUND', `Task not found in model: ${task.id}`);
+
+      const comp = completeTask(model, modelTask);
+      try {
+        await persist.commit(model);
+      } catch (e) {
+        if (errors.length > 0) throw errors[0];
+        throw e;
+      }
+
+      const recordPath = comp.record?.id && comp.record.id.includes('/') ? comp.record.id : null;
+      return {
+        alreadyCompleted: false as const,
+        taskPath: task.path,
+        before,
+        next: comp.next,
+        recordPath,
+        familyIds: comp.family.map(f => f.id),
+      };
+    });
+
+    if (result.alreadyCompleted) {
       return {
         changed: false,
         alreadyCompleted: true,
-        path: task.path,
-        before,
-        after: before,
+        path: result.taskPath,
+        before: result.before,
+        after: result.before,
       };
     }
 
-    const tx = this.vault.createTransactionWriter('complete_task');
-    const virtualIndex = indexWithVirtualPeople(this.vault.index);
-    const model = buildModel(virtualIndex, {date, time: clock.time}, null);
-    const persist = createPersist(tx.writer);
-    persist.reset(model);
-
-    const modelTask = model.tasks.find(t => t.id === task.id);
-    if (!modelTask) throw new TidelineMcpError('NOT_FOUND', `Task not found in model: ${task.id}`);
-
-    const result = completeTask(model, modelTask);
-    try {
-      await persist.commit(model);
-    } catch (e) {
-      if (tx.errors.length > 0) throw tx.errors[0];
-      throw e;
-    }
     await this.vault.refresh();
-
-    const afterTask = this.vault.index.tasks.get(task.path)!;
-    const recordPath = result.record?.id && result.record.id.includes('/') ? result.record.id : null;
-    const recordTask = recordPath ? this.vault.index.tasks.get(recordPath) : null;
+    const afterTask = this.vault.index.tasks.get(result.taskPath)!;
+    const recordTask = result.recordPath ? this.vault.index.tasks.get(result.recordPath) : null;
 
     return {
-      changed: tx.outcomes.some(o => o.changed),
-      path: task.path,
-      before,
+      changed: outcomes.some(o => o.changed),
+      path: result.taskPath,
+      before: result.before,
       after: summarizeTask(afterTask),
       recurring: !!result.next,
       nextScheduled: result.next,
       completionRecord: recordTask ? summarizeTask(recordTask) : null,
-      completedSubtasks: result.family.map(f => f.id),
-      ...collectMetaFromOutcomes(tx.outcomes),
+      completedSubtasks: result.familyIds,
+      ...collectMetaFromOutcomes(outcomes),
     };
   }
 
@@ -1285,158 +1377,162 @@ export class TidelineService {
     if (params.resume) assertValidDate(params.resume, 'resume');
     if (params.completed) assertValidDate(params.completed, 'completed');
 
-    await this.vault.refresh();
     const clock = localClock();
     const today = params.date ? assertValidDate(params.date) : clock.date;
-    const project = this.resolveProject(params.id);
-    assertCanWrite(project.path, this.vault.policy, this.vault.options);
-    const before = {
-      ...summarizeProject(project, this.vault.index.tasks.values()),
-      milestones: project.milestones.map(m => ({title: m.title, state: m.state, ...(m.extra ? {extra: m.extra} : {})})),
-    };
 
-    const tx = this.vault.createTransactionWriter('update_project');
-    // Inject virtual name-only stubs for people so 人物/ is never read/written
-    const virtualIndex = indexWithVirtualPeople(this.vault.index, params.people || []);
-    const model = buildModel(virtualIndex, {date: today, time: clock.time}, null);
-    const persist = createPersist(tx.writer);
-    persist.reset(model);
-
-    const mp = model.projects.find(p => p.id === project.id);
-    if (!mp) throw new TidelineMcpError('NOT_FOUND', `Project not found in model: ${project.id}`);
-
-    // Status & date fields
-    if (params.status !== undefined) {
-      mp.status = params.status;
-      if (params.status === 'completed' && !mp.completed && params.completed === undefined) {
-        mp.completed = today;
-      }
-    }
-    if (params.due !== undefined) mp.due = params.due ?? undefined;
-    if (params.resume !== undefined) mp.resume = params.resume ?? undefined;
-    if (params.completed !== undefined) mp.completed = params.completed ?? undefined;
-    if (params.description !== undefined) mp.description = params.description;
-
-    // Milestones replacement (preserving extra if matched by title and extra omitted)
-    if (params.milestones !== undefined) {
-      const oldByTitle = new Map(mp.stations.map(s => [s.title, s]));
-      mp.stations = params.milestones.map((m, i): ModelStation => {
-        const prev = oldByTitle.get(m.title);
-        const extra = m.extra !== undefined ? m.extra : prev?.extra;
-        return {
-          id: `s${i}`,
-          title: m.title.trim(),
-          state: m.state ?? 'open',
-          ...(extra && Object.keys(extra).length ? {extra} : {}),
-        };
-      });
-    }
-
-    // Incremental milestone ops (always preserving extra)
-    if (params.milestones_ops?.length) {
-      const findIdx = (op: {title?: string; index?: number}): number => {
-        if (op.index !== undefined) {
-          if (!Number.isInteger(op.index) || op.index < 0 || op.index >= mp.stations.length) {
-            throw new TidelineMcpError('NOT_FOUND', `Milestone index out of range: ${op.index}`);
-          }
-          return op.index;
-        }
-        if (op.title !== undefined) {
-          const idx = mp.stations.findIndex(s => s.title === op.title);
-          if (idx < 0) throw new TidelineMcpError('NOT_FOUND', `Milestone not found: "${op.title}"`);
-          return idx;
-        }
-        throw new TidelineMcpError('INVALID_ARGUMENTS', 'Milestone op requires title or index.');
+    const {result, outcomes} = await this.vault.runOptimisticTransaction('update_project', async (writer, errors) => {
+      const project = this.resolveProject(params.id);
+      assertCanWrite(project.path, this.vault.policy, this.vault.options);
+      const before = {
+        ...summarizeProject(project, this.vault.index.tasks.values()),
+        milestones: project.milestones.map(m => ({title: m.title, state: m.state, ...(m.extra ? {extra: m.extra} : {})})),
       };
 
-      for (const op of params.milestones_ops) {
-        if (op.op === 'add') {
-          mp.stations.push({
-            id: `s${mp.stations.length}`,
-            title: op.title.trim(),
-            state: op.state ?? 'open',
-            ...(op.extra && Object.keys(op.extra).length ? {extra: op.extra} : {}),
-          });
-        } else if (op.op === 'set_state') {
-          const idx = findIdx(op);
-          mp.stations[idx].state = op.state;
-        } else if (op.op === 'rename') {
-          const idx = findIdx(op);
-          mp.stations[idx].title = op.new_title.trim();
-        } else if (op.op === 'remove') {
-          const idx = findIdx(op);
-          mp.stations.splice(idx, 1);
+      // Inject virtual name-only stubs for people so 人物/ is never read/written
+      const virtualIndex = indexWithVirtualPeople(this.vault.index, params.people || []);
+      const model = buildModel(virtualIndex, {date: today, time: clock.time}, null);
+      const persist = createPersist(writer);
+      persist.reset(model);
+
+      const mp = model.projects.find(p => p.id === project.id);
+      if (!mp) throw new TidelineMcpError('NOT_FOUND', `Project not found in model: ${project.id}`);
+
+      // Status & date fields
+      if (params.status !== undefined) {
+        mp.status = params.status;
+        if (params.status === 'completed' && !mp.completed && params.completed === undefined) {
+          mp.completed = today;
         }
       }
-    }
+      if (params.due !== undefined) mp.due = params.due ?? undefined;
+      if (params.resume !== undefined) mp.resume = params.resume ?? undefined;
+      if (params.completed !== undefined) mp.completed = params.completed ?? undefined;
+      if (params.description !== undefined) mp.description = params.description;
 
-    // Goals & people
-    if (params.goals !== undefined) {
-      mp.goalIds = params.goals.map(g => this.resolveGoalId(model, g));
-    }
-    if (params.people !== undefined) {
-      mp.peopleIds = params.people
-        .map(raw => {
-          const bare = linkName(raw) || raw.trim();
-          return model.people.find(p => p.name === bare)?.id || null;
-        })
-        .filter((x): x is string => !!x);
-    }
-
-    // Ideas: ONE-WAY project -> ideas delta sync via createPersist (NEVER writes 想法/ notes)
-    if (params.ideas !== undefined) {
-      if (Array.isArray(params.ideas)) {
-        mp.ideaIds = [...new Set(params.ideas.map(r => this.resolveIdeaId(model, r)))];
-      } else {
-        const next = new Set(mp.ideaIds);
-        for (const r of params.ideas.add || []) next.add(this.resolveIdeaId(model, r));
-        for (const r of params.ideas.remove || []) next.delete(this.resolveIdeaId(model, r));
-        mp.ideaIds = [...next];
+      // Milestones replacement (preserving extra if matched by title and extra omitted)
+      if (params.milestones !== undefined) {
+        const oldByTitle = new Map(mp.stations.map(s => [s.title, s]));
+        mp.stations = params.milestones.map((m, i): ModelStation => {
+          const prev = oldByTitle.get(m.title);
+          const extra = m.extra !== undefined ? m.extra : prev?.extra;
+          return {
+            id: `s${i}`,
+            title: m.title.trim(),
+            state: m.state ?? 'open',
+            ...(extra && Object.keys(extra).length ? {extra} : {}),
+          };
+        });
       }
-    }
 
-    // Literature: BIDIRECTIONAL project <-> literature delta sync via createPersist
-    // Preserves unresolved links, plain text, Zotero [[citekey]], and never renames Zotero files.
-    if (params.literature !== undefined) {
-      const prevLitIds = new Set(mp.literatureIds);
-      let nextLitIds: Set<string>;
-      if (Array.isArray(params.literature)) {
-        nextLitIds = new Set(params.literature.map(r => this.resolveLiteratureItem(model, r).id));
-      } else {
-        nextLitIds = new Set(mp.literatureIds);
-        for (const r of params.literature.add || []) nextLitIds.add(this.resolveLiteratureItem(model, r).id);
-        for (const r of params.literature.remove || []) nextLitIds.delete(this.resolveLiteratureItem(model, r).id);
-      }
-      mp.literatureIds = [...nextLitIds];
+      // Incremental milestone ops (always preserving extra)
+      if (params.milestones_ops?.length) {
+        const findIdx = (op: {title?: string; index?: number}): number => {
+          if (op.index !== undefined) {
+            if (!Number.isInteger(op.index) || op.index < 0 || op.index >= mp.stations.length) {
+              throw new TidelineMcpError('NOT_FOUND', `Milestone index out of range: ${op.index}`);
+            }
+            return op.index;
+          }
+          if (op.title !== undefined) {
+            const idx = mp.stations.findIndex(s => s.title === op.title);
+            if (idx < 0) throw new TidelineMcpError('NOT_FOUND', `Milestone not found: "${op.title}"`);
+            return idx;
+          }
+          throw new TidelineMcpError('INVALID_ARGUMENTS', 'Milestone op requires title or index.');
+        };
 
-      // Mirror bidirectional change onto affected literature items
-      for (const litId of nextLitIds) {
-        if (!prevLitIds.has(litId)) {
-          const lit = model.literature.find(l => l.id === litId);
-          if (lit && !lit.projectIds.includes(mp.id)) {
-            lit.projectIds = [...lit.projectIds, mp.id];
+        for (const op of params.milestones_ops) {
+          if (op.op === 'add') {
+            mp.stations.push({
+              id: `s${mp.stations.length}`,
+              title: op.title.trim(),
+              state: op.state ?? 'open',
+              ...(op.extra && Object.keys(op.extra).length ? {extra: op.extra} : {}),
+            });
+          } else if (op.op === 'set_state') {
+            const idx = findIdx(op);
+            mp.stations[idx].state = op.state;
+          } else if (op.op === 'rename') {
+            const idx = findIdx(op);
+            mp.stations[idx].title = op.new_title.trim();
+          } else if (op.op === 'remove') {
+            const idx = findIdx(op);
+            mp.stations.splice(idx, 1);
           }
         }
       }
-      for (const litId of prevLitIds) {
-        if (!nextLitIds.has(litId)) {
-          const lit = model.literature.find(l => l.id === litId);
-          if (lit && lit.projectIds.includes(mp.id)) {
-            lit.projectIds = lit.projectIds.filter(pid => pid !== mp.id);
+
+      // Goals & people
+      if (params.goals !== undefined) {
+        mp.goalIds = params.goals.map(g => this.resolveGoalId(model, g));
+      }
+      if (params.people !== undefined) {
+        mp.peopleIds = params.people
+          .map(raw => {
+            const bare = linkName(raw) || raw.trim();
+            return model.people.find(p => p.name === bare)?.id || null;
+          })
+          .filter((x): x is string => !!x);
+      }
+
+      // Ideas: ONE-WAY project -> ideas delta sync via createPersist (NEVER writes 想法/ notes)
+      if (params.ideas !== undefined) {
+        if (Array.isArray(params.ideas)) {
+          mp.ideaIds = [...new Set(params.ideas.map(r => this.resolveIdeaId(model, r)))];
+        } else {
+          const next = new Set(mp.ideaIds);
+          for (const r of params.ideas.add || []) next.add(this.resolveIdeaId(model, r));
+          for (const r of params.ideas.remove || []) next.delete(this.resolveIdeaId(model, r));
+          mp.ideaIds = [...next];
+        }
+      }
+
+      // Literature: BIDIRECTIONAL project <-> literature delta sync via createPersist
+      // Preserves unresolved links, plain text, Zotero [[citekey]], and never renames Zotero files.
+      if (params.literature !== undefined) {
+        const prevLitIds = new Set(mp.literatureIds);
+        let nextLitIds: Set<string>;
+        if (Array.isArray(params.literature)) {
+          nextLitIds = new Set(params.literature.map(r => this.resolveLiteratureItem(model, r).id));
+        } else {
+          nextLitIds = new Set(mp.literatureIds);
+          for (const r of params.literature.add || []) nextLitIds.add(this.resolveLiteratureItem(model, r).id);
+          for (const r of params.literature.remove || []) nextLitIds.delete(this.resolveLiteratureItem(model, r).id);
+        }
+        mp.literatureIds = [...nextLitIds];
+
+        // Mirror bidirectional change onto affected literature items
+        for (const litId of nextLitIds) {
+          if (!prevLitIds.has(litId)) {
+            const lit = model.literature.find(l => l.id === litId);
+            if (lit && !lit.projectIds.includes(mp.id)) {
+              lit.projectIds = [...lit.projectIds, mp.id];
+            }
+          }
+        }
+        for (const litId of prevLitIds) {
+          if (!nextLitIds.has(litId)) {
+            const lit = model.literature.find(l => l.id === litId);
+            if (lit && lit.projectIds.includes(mp.id)) {
+              lit.projectIds = lit.projectIds.filter(pid => pid !== mp.id);
+            }
           }
         }
       }
-    }
 
-    try {
-      await persist.commit(model);
-    } catch (e) {
-      if (tx.errors.length > 0) throw tx.errors[0];
-      throw e;
-    }
+      try {
+        await persist.commit(model);
+      } catch (e) {
+        if (errors.length > 0) throw errors[0];
+        throw e;
+      }
+
+      return {projectPath: project.path, before};
+    });
+
     await this.vault.refresh();
 
-    const afterProject = this.vault.index.projects.get(project.path)!;
+    const afterProject = this.vault.index.projects.get(result.projectPath)!;
     const after = {
       ...summarizeProject(afterProject, this.vault.index.tasks.values()),
       milestones: afterProject.milestones.map((m: Milestone) => ({
@@ -1445,15 +1541,15 @@ export class TidelineService {
         ...(m.extra ? {extra: m.extra} : {}),
       })),
     };
-    const affectedPaths = [...new Set(tx.outcomes.filter(o => o.changed).map(o => o.path))];
+    const affectedPaths = [...new Set(outcomes.filter(o => o.changed).map(o => o.path))];
 
     return {
-      changed: tx.outcomes.some(o => o.changed),
-      path: project.path,
+      changed: outcomes.some(o => o.changed),
+      path: result.projectPath,
       affectedPaths,
-      before,
+      before: result.before,
       after,
-      ...collectMetaFromOutcomes(tx.outcomes),
+      ...collectMetaFromOutcomes(outcomes),
     };
   }
 
@@ -1468,13 +1564,16 @@ export class TidelineService {
     const date = params.date ? assertValidDate(params.date) : clock.date;
     const ws = weekStart(date);
     const we = weekEnd(date);
-    const diaryAllowed = canReadByPolicy(`${FOLDERS.journal}/`, this.vault.policy, this.vault.options);
+    const weekDates = Array.from({length: 7}, (_, i) => addDays(ws, i));
+    const readableDays = weekDates.filter(d => canReadByPolicy(`${FOLDERS.journal}/${d}.md`, this.vault.policy, this.vault.options));
+    const anyDiaryAllowed = readableDays.length > 0;
+    const allDiaryAllowed = readableDays.length === 7;
 
     const virtualIndex = indexWithVirtualPeople(this.vault.index);
     const model = buildModel(virtualIndex, {date, time: clock.time}, null);
 
     const goals = model.goals.map(g => {
-      if (!diaryAllowed) {
+      if (!anyDiaryAllowed) {
         return {
           id: g.id,
           title: g.title,
@@ -1494,7 +1593,7 @@ export class TidelineService {
         status: g.status,
         planned: g.planned,
         spent: g.spent,
-        spent_redacted_by_policy: false,
+        spent_redacted_by_policy: !allDiaryAllowed,
         due: g.due,
         resume: g.resumeDate,
         completed: g.completed,
@@ -1506,7 +1605,7 @@ export class TidelineService {
       date,
       weekStart: ws,
       weekEnd: we,
-      diary_redacted_by_policy: !diaryAllowed,
+      diary_redacted_by_policy: !allDiaryAllowed,
       count: goals.length,
       goals,
     };

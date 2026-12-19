@@ -1,4 +1,4 @@
-import YAML, {isMap, YAMLMap} from 'yaml';
+import YAML, {isMap, isSeq, YAMLMap, YAMLSeq} from 'yaml';
 import type {Frontmatter} from '../../src/data/types.ts';
 import {TidelineMcpError} from './config.ts';
 
@@ -205,3 +205,66 @@ export function updateFrontmatterAst(
   }
   return {text: nextText, changed: true};
 }
+
+/**
+ * Updates an array-of-mappings key (e.g. events in 潮线/日程.md) in-place on the YAMLSeq AST,
+ * preserving quote styles, key order, and comments on all untouched items.
+ */
+export function updateFrontmatterSeqAst(
+  originalText: string,
+  seqKey: string,
+  mutate: (ctx: {
+    doc: YAML.Document;
+    seq: YAMLSeq;
+    items: Record<string, unknown>[];
+  }) => boolean,
+): FmUpdateResult {
+  const cleanOriginal = stripBom(originalText);
+  const split = splitRawFrontmatter(cleanOriginal);
+  const eol = split.eol;
+
+  const doc: YAML.Document = YAML.parseDocument(split.hasFm ? split.rawYaml : '');
+  if (doc.errors.length > 0) {
+    throw new TidelineMcpError('INVALID_YAML', `Cannot edit malformed YAML frontmatter: ${doc.errors[0].message}`);
+  }
+  if (!doc.contents || !isMap(doc.contents)) {
+    doc.contents = doc.createNode({}) as YAMLMap;
+  }
+  const rootMap = doc.contents as YAMLMap;
+  const rawSeq = rootMap.get(seqKey, true);
+  let seqNode: YAMLSeq;
+  if (isSeq(rawSeq)) {
+    seqNode = rawSeq;
+  } else {
+    seqNode = doc.createNode([]) as YAMLSeq;
+    rootMap.set(seqKey, seqNode);
+  }
+  const rawList = seqNode.toJSON() as unknown;
+  const items = Array.isArray(rawList)
+    ? rawList.map(x => (isPlainRecord(x) ? deepCloneJson(x) : {}))
+    : [];
+
+  const mutated = mutate({doc, seq: seqNode, items});
+  if (split.hasFm && !mutated) {
+    return {text: cleanOriginal, changed: false};
+  }
+
+  let yamlBody = doc.toString({lineWidth: 0});
+  if (yamlBody.trim() === '{}') yamlBody = '';
+  else if (yamlBody && !yamlBody.endsWith('\n')) yamlBody += '\n';
+
+  if (yamlBody) {
+    const checkDoc = YAML.parseDocument(yamlBody);
+    if (checkDoc.errors.length > 0) {
+      throw new TidelineMcpError('INVALID_YAML', `Serialized YAML failed validation: ${checkDoc.errors[0].message}`);
+    }
+  }
+
+  const fmBlock = (`---\n${yamlBody}---\n`).replace(/\n/g, eol);
+  const nextText = fmBlock + split.body;
+  if (nextText === cleanOriginal) {
+    return {text: cleanOriginal, changed: false};
+  }
+  return {text: nextText, changed: true};
+}
+

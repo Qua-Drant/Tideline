@@ -148,13 +148,18 @@ export function resolveSafeVaultPath(
 }
 
 export function normalizePolicyEntry(entry: string): string {
-  return entry.replace(/\\/g, '/').replace(/^\.?\//, '');
+  let s = entry.replace(/\\/g, '/').replace(/\/{2,}/g, '/');
+  while (s.startsWith('./') || s.startsWith('/')) {
+    s = s.startsWith('./') ? s.slice(2) : s.slice(1);
+    s = s.replace(/\/{2,}/g, '/');
+  }
+  return s;
 }
 
 export function matchesPolicyEntry(rel: string, entry: string): boolean {
   const normEntry = normalizePolicyEntry(entry);
   if (!normEntry) return false;
-  const a = rel.replace(/\\/g, '/').replace(/^\.?\//, '').toLowerCase();
+  const a = normalizePolicyEntry(rel).toLowerCase();
   const b = normEntry.toLowerCase();
   if (b.endsWith('/')) {
     return a === b.slice(0, -1) || a.startsWith(b);

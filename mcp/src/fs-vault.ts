@@ -10,7 +10,9 @@ import {
   assertCanRead,
   assertCanWrite,
   canReadByPolicy,
+  isSystemPath,
   loadLivePolicy,
+  normalizePolicyEntry,
   resolveSafeVaultPath,
 } from './security.ts';
 import type {LivePolicy} from './security.ts';
@@ -48,6 +50,7 @@ export interface FsHooks {
 interface CacheEntry {
   mtimeMs: number;
   size: number;
+  sha256: string;
   fm: Frontmatter;
   bodyText: string;
   isDiary: boolean;
@@ -59,6 +62,22 @@ interface DiskFingerprint {
   size: number;
   sha256: string;
   buf: Buffer;
+}
+
+interface StagedFile {
+  rel: string;
+  abs: string;
+  beforeFp: DiskFingerprint;
+  currentText: string;
+  changed: boolean;
+}
+
+class StagedConflictError extends Error {
+  declare readonly relPath: string;
+  constructor(relPath: string) {
+    super(`Conflict detected for ${relPath}`);
+    this.relPath = relPath;
+  }
 }
 
 function sha256Hex(buf: Buffer): string {
@@ -74,10 +93,7 @@ function classifyFsError(err: unknown, relPath: string, op: string): TidelineMcp
   const e = err as NodeJS.ErrnoException;
   const code = String(e?.code || '');
   const msg = String(e?.message || err);
-  if (
-    CLOUD_CODES.has(code) ||
-    /cloud|placeholder|offline|dataless|provider|sync|timeout/i.test(msg)
-  ) {
+  if (CLOUD_CODES.has(code) || /cloud|placeholder|offline|dataless|provider|sync|timeout/i.test(msg)) {
     return new TidelineMcpError(
       'CLOUD_PLACEHOLDER_UNAVAILABLE',
       `Cloud file unavailable during ${op} for "${relPath}" (${code || 'cloud error'}): ${msg}`,
@@ -95,9 +111,10 @@ function escapeRegExp(s: string): string {
 }
 
 /**
- * Gently detects iCloud Drive / sync conflict copies in the same directory
- * (e.g. "Note (1).md", "Note(2).md", "Note 2.md", "Note (conflicted copy).md")
- * without ever modifying or deleting them.
+ * Gently detects real cloud sync conflict copies in the same directory
+ * (e.g. "Note (1).md", "Note(2).md", "Note (conflicted copy).md", "Note 冲突副本.md")
+ * without matching Tideline's legitimate numbered notes like "重复任务 2.md",
+ * and without ever modifying or deleting them.
  */
 export function detectConflictCopies(absFilePath: string, relFilePath: string): string[] {
   const dir = path.dirname(absFilePath);
@@ -110,7 +127,10 @@ export function detectConflictCopies(absFilePath: string, relFilePath: string): 
   } catch {
     return [];
   }
-  const re = new RegExp(`^${escapeRegExp(stem)}(?:\\s*\\(\\d+\\)|\\s+\\d+|\\s+\\([^)]*conflict[^)]*\\))\\.md$`, 'i');
+  const re = new RegExp(
+    `^${escapeRegExp(stem)}(?:\\s*\\(\\d+\\)|\\s*\\([^)]*(?:conflict|冲突)[^)]*\\)|\\s+(?:conflicted copy|冲突副本).*?)\\.md$`,
+    'i',
+  );
   const relDir = path.posix.dirname(relFilePath.replace(/\\/g, '/'));
   const found: string[] = [];
   for (const name of names) {
@@ -172,6 +192,15 @@ export class VaultManager {
     };
     next.then(cleanup, cleanup);
     return next;
+  }
+
+  private enqueueMany<T>(rels: string[], fn: () => Promise<T>): Promise<T> {
+    const sorted = [...new Set(rels)].sort((a, b) => this.queueKey(a).localeCompare(this.queueKey(b)));
+    const runAt = (idx: number): Promise<T> => {
+      if (idx >= sorted.length) return fn();
+      return this.enqueue(sorted[idx], () => runAt(idx + 1));
+    };
+    return runAt(0);
   }
 
   private rawReadSync(absPath: string): Buffer {
@@ -300,6 +329,15 @@ export class VaultManager {
     resolveSafeVaultPath(relPath, this.options.vaultRealpath, this.options.configDir);
   }
 
+  private hasAllowedDescendant(dirPrefix: string): boolean {
+    const prefixLower = `${normalizePolicyEntry(dirPrefix).replace(/\/+$/, '').toLowerCase()}/`;
+    return this.options.allowAskReadPaths.some(entry => {
+      if (isSystemPath(entry, this.options.configDir)) return false;
+      const norm = normalizePolicyEntry(entry).toLowerCase();
+      return norm === prefixLower || norm.startsWith(prefixLower);
+    });
+  }
+
   private scanDirMarkdown(folderRel: string, out: Map<string, {abs: string; mtimeMs: number; size: number}>): void {
     let safeDir: {rel: string; abs: string};
     try {
@@ -316,6 +354,9 @@ export class VaultManager {
     if (dirStat.isSymbolicLink() || !dirStat.isDirectory()) return;
 
     const walk = (absDir: string, relPrefix: string): void => {
+      const dirReadable = canReadByPolicy(`${relPrefix}/`, this.policy, this.options);
+      if (!dirReadable && !this.hasAllowedDescendant(relPrefix)) return;
+
       let entries: fs.Dirent[];
       try {
         entries = fs.readdirSync(absDir, {withFileTypes: true});
@@ -336,18 +377,27 @@ export class VaultManager {
         if (st.isDirectory()) {
           walk(entryAbs, entryRel);
         } else if (st.isFile() && entry.name.endsWith('.md')) {
-          out.set(entryRel, {abs: entryAbs, mtimeMs: st.mtimeMs, size: st.size});
+          if (canReadByPolicy(entryRel, this.policy, this.options)) {
+            out.set(entryRel, {abs: entryAbs, mtimeMs: st.mtimeMs, size: st.size});
+          }
         }
       }
     };
     walk(safeDir.abs, safeDir.rel);
   }
 
-  private scanSingleFile(relFile: string, out: Map<string, {abs: string; mtimeMs: number; size: number}>): void {
+  private scanSingleFile(
+    relFile: string,
+    out: Map<string, {abs: string; mtimeMs: number; size: number}>,
+    bypassAskRead = false,
+  ): void {
     let safe: {rel: string; abs: string};
     try {
       safe = resolveSafeVaultPath(relFile, this.options.vaultRealpath, this.options.configDir);
     } catch {
+      return;
+    }
+    if (!bypassAskRead && !canReadByPolicy(safe.rel, this.policy, this.options)) {
       return;
     }
     try {
@@ -360,12 +410,12 @@ export class VaultManager {
     }
   }
 
-  private loadEntryIntoCache(rel: string, abs: string, mtimeMs: number, size: number, isDiary: boolean): void {
-    const raw = stripBom(this.rawReadSync(abs).toString('utf8'));
+  private loadBufferIntoCache(rel: string, buf: Buffer, mtimeMs: number, size: number, sha256: string, isDiary: boolean): void {
+    const raw = stripBom(buf.toString('utf8'));
     if (isDiary) {
       // Diary field-level minimal exposure: freeform text NEVER enters Index cache
       const sanitized = buildSanitizedDiaryForIndex(raw);
-      this.cache.set(rel, {mtimeMs, size, fm: sanitized.fm, bodyText: sanitized.bodyText, isDiary: true});
+      this.cache.set(rel, {mtimeMs, size, sha256, fm: sanitized.fm, bodyText: sanitized.bodyText, isDiary: true});
       return;
     }
     let fm: Frontmatter = {};
@@ -375,12 +425,16 @@ export class VaultManager {
       // Keep tolerant empty frontmatter for index reads; live policy already handles corrupt config strictly
       fm = {};
     }
-    this.cache.set(rel, {mtimeMs, size, fm, bodyText: raw, isDiary: false});
+    this.cache.set(rel, {mtimeMs, size, sha256, fm, bodyText: raw, isDiary: false});
   }
 
   /**
-   * Lightweight incremental stat(mtimeMs, size) refresh executed before every MCP tool/resource call.
-   * Never depends on fs.watch; never scans 人物/, 书籍/, 笔记与生活/, 归档/, 知识库/, or system dirs.
+   * Incremental refresh executed before every MCP tool/resource call:
+   * - Never depends on fs.watch
+   * - Never scans 人物/, 书籍/, 笔记与生活/, 归档/, 知识库/, or system dirs
+   * - Enforces per-path ai.askRead (including subdirs, single files, and 潮线/日程.md)
+   * - Supports single-file --allow-ask-read-paths inside whitelisted business directories
+   * - Verifies actual content SHA-256 on policy-allowed files so same-size/same-mtime external edits are never missed
    */
   async refresh(): Promise<void> {
     this.policy = loadLivePolicy(this.options.vaultRealpath, this.options.configDir);
@@ -395,36 +449,26 @@ export class VaultManager {
     }
 
     const diskFiles = new Map<string, {abs: string; mtimeMs: number; size: number}>();
-    // Always scan config & manual calendar (if present)
-    this.scanSingleFile(FOLDERS.config, diskFiles);
-    this.scanSingleFile(FOLDERS.calendar, diskFiles);
+    // Always load config note (policy & Tideline settings); calendar note is subject to ai.askRead
+    this.scanSingleFile(FOLDERS.config, diskFiles, true);
+    this.scanSingleFile(FOLDERS.calendar, diskFiles, false);
 
-    // Core MVP business directories (subject to askRead check)
-    const dirsToScan: string[] = [FOLDERS.tasks, FOLDERS.projects, FOLDERS.goals];
-    // Literature & Zotero (needed for update_project bidirectional sync)
-    if (canReadByPolicy(`${FOLDERS.literature}/`, this.policy, this.options)) {
-      dirsToScan.push(FOLDERS.literature);
-    }
-    for (const zf of this.options.zoteroFolders) {
-      if (canReadByPolicy(`${zf}/`, this.policy, this.options)) {
-        dirsToScan.push(zf);
-      }
-    }
-    // Ideas (needed only for update_project one-way link resolution; never exposed by MVP tools)
-    if (canReadByPolicy(`${FOLDERS.ideas}/`, this.policy, this.options)) {
-      dirsToScan.push(FOLDERS.ideas);
-    }
-    // Journal: ONLY scan if explicitly permitted by policy + --allow-ask-read-paths
-    const diaryAllowed = canReadByPolicy(`${FOLDERS.journal}/`, this.policy, this.options);
-    if (diaryAllowed) {
-      dirsToScan.push(FOLDERS.journal);
-    }
+    // Whitelisted business directories (each subdirectory and file checked per-path against ai.askRead)
+    const whitelistedDirs: string[] = [
+      FOLDERS.tasks,
+      FOLDERS.projects,
+      FOLDERS.goals,
+      FOLDERS.literature,
+      ...this.options.zoteroFolders,
+      FOLDERS.ideas,
+      FOLDERS.journal,
+    ];
 
-    for (const folder of dirsToScan) {
-      if (folder !== FOLDERS.journal && !canReadByPolicy(`${folder}/`, this.policy, this.options)) {
-        continue;
+    for (const folder of whitelistedDirs) {
+      const folderReadable = canReadByPolicy(`${folder}/`, this.policy, this.options);
+      if (folderReadable || this.hasAllowedDescendant(folder)) {
+        this.scanDirMarkdown(folder, diskFiles);
       }
-      this.scanDirMarkdown(folder, diskFiles);
     }
 
     const changed: string[] = [];
@@ -438,17 +482,19 @@ export class VaultManager {
       }
     }
 
-    // Load new or modified files
+    // Load new or modified files (comparing SHA-256 catches same-size/same-mtime external edits)
     for (const [rel, info] of diskFiles) {
       const prev = this.cache.get(rel);
       const isDiary = rel.startsWith(`${FOLDERS.journal}/`);
-      if (!prev || prev.mtimeMs !== info.mtimeMs || prev.size !== info.size) {
-        try {
-          this.loadEntryIntoCache(rel, info.abs, info.mtimeMs, info.size, isDiary);
+      try {
+        const buf = this.rawReadSync(info.abs);
+        const hash = sha256Hex(buf);
+        if (!prev || prev.sha256 !== hash || prev.mtimeMs !== info.mtimeMs || prev.size !== info.size) {
+          this.loadBufferIntoCache(rel, buf, info.mtimeMs, info.size, hash, isDiary);
           changed.push(rel);
-        } catch (e) {
-          process.stderr.write(`[tideline-mcp] skip unreadable note ${rel}: ${(e as Error).message}\n`);
         }
+      } catch (e) {
+        process.stderr.write(`[tideline-mcp] skip unreadable note ${rel}: ${(e as Error).message}\n`);
       }
     }
 
@@ -497,15 +543,57 @@ export class VaultManager {
     }
   }
 
+  private async commitValidatedBuffer(
+    rechecked: {rel: string; abs: string},
+    beforeFp: DiskFingerprint,
+    outBuf: Buffer,
+    operation: string,
+  ): Promise<FileWriteOutcome> {
+    const conflictCopies = detectConflictCopies(rechecked.abs, rechecked.rel);
+    const warnings = conflictCopies.map(
+      c => `Detected cloud conflict copy alongside "${rechecked.rel}": "${c}" (left untouched).`,
+    );
+
+    // Pre-write YAML validation BEFORE creating undo backup or touching disk!
+    parseFrontmatterObject(outBuf.toString('utf8'));
+
+    // Write external undo backup before overwriting existing file
+    const undoSnapshot = beforeFp.existed
+      ? this.writeUndoBackup(rechecked.rel, beforeFp.buf, operation)
+      : undefined;
+
+    this.ensureParentDirsSafe(rechecked.rel);
+    await this.writeWithRetry(rechecked.abs, rechecked.rel, outBuf);
+
+    // Post-write readback verification (defense-in-depth)
+    const afterFp = this.readFingerprint(rechecked.abs, rechecked.rel);
+    if (!afterFp.existed || afterFp.sha256 !== sha256Hex(outBuf)) {
+      throw new TidelineMcpError('IO_ERROR', `Post-write readback checksum mismatch for "${rechecked.rel}".`, {
+        path: rechecked.rel,
+      });
+    }
+    parseFrontmatterObject(afterFp.buf.toString('utf8'));
+
+    // Sync cache & Index immediately
+    const isDiary = rechecked.rel.startsWith(`${FOLDERS.journal}/`);
+    this.loadBufferIntoCache(rechecked.rel, afterFp.buf, afterFp.mtimeMs, afterFp.size, afterFp.sha256, isDiary);
+    if (this.onChangeCb) {
+      await this.index.update(rechecked.rel, 'change');
+    }
+
+    return {path: rechecked.rel, changed: true, undoSnapshot, warnings};
+  }
+
   /**
-   * Safe transactional file modification with:
+   * Safe transactional single-file modification with:
    * - per-path serial queue
    * - live policy & symlink/junction verification
+   * - pre-write YAML validity check (NEVER corrupts disk on invalid YAML)
    * - optimistic concurrency lock (mtimeMs, size, sha256) with up to 2 automatic patch replays
    * - external --undo-dir rolling raw-byte snapshot before overwrite
    * - Windows iCloud Drive in-place write (zero .tmp junk) with EBUSY/EPERM/EACCES 50/150/400ms backoff
    * - post-write readback SHA-256 + YAML verification
-   * - gentle iCloud conflict copy warning
+   * - gentle cloud conflict copy warning (no false positives on "Note 2.md")
    */
   async modifyFile(
     relPath: string,
@@ -515,7 +603,6 @@ export class VaultManager {
     const safe = resolveSafeVaultPath(relPath, this.options.vaultRealpath, this.options.configDir);
     return this.enqueue(safe.rel, async () => {
       for (let attempt = 0; attempt <= MAX_CONFLICT_REPLAYS; attempt++) {
-        // Re-check physical safety & live policy on every attempt
         const rechecked = resolveSafeVaultPath(safe.rel, this.options.vaultRealpath, this.options.configDir);
         this.policy = loadLivePolicy(this.options.vaultRealpath, this.options.configDir);
         assertCanWrite(rechecked.rel, this.policy, this.options);
@@ -533,7 +620,11 @@ export class VaultManager {
           return {path: rechecked.rel, changed: false, warnings};
         }
 
-        const outBuf = Buffer.from(stripBom(nextText), 'utf8');
+        const cleanNext = stripBom(nextText);
+        // Pre-write YAML validation in memory BEFORE checking conflicts or writing to disk
+        parseFrontmatterObject(cleanNext);
+
+        const outBuf = Buffer.from(cleanNext, 'utf8');
         if (beforeFp.existed && sha256Hex(outBuf) === beforeFp.sha256) {
           return {path: rechecked.rel, changed: false, warnings};
         }
@@ -562,34 +653,7 @@ export class VaultManager {
           );
         }
 
-        // Write external undo backup before overwriting existing file
-        const undoSnapshot = beforeFp.existed
-          ? this.writeUndoBackup(rechecked.rel, beforeFp.buf, opts.operation || 'write')
-          : undefined;
-
-        this.ensureParentDirsSafe(rechecked.rel);
-        await this.writeWithRetry(rechecked.abs, rechecked.rel, outBuf);
-
-        // Post-write readback verification
-        const afterFp = this.readFingerprint(rechecked.abs, rechecked.rel);
-        if (!afterFp.existed || afterFp.sha256 !== sha256Hex(outBuf)) {
-          throw new TidelineMcpError(
-            'IO_ERROR',
-            `Post-write readback checksum mismatch for "${rechecked.rel}".`,
-            {path: rechecked.rel},
-          );
-        }
-        // Verify YAML validity if note has frontmatter
-        parseFrontmatterObject(afterFp.buf.toString('utf8'));
-
-        // Sync cache & Index immediately
-        const isDiary = rechecked.rel.startsWith(`${FOLDERS.journal}/`);
-        this.loadEntryIntoCache(rechecked.rel, rechecked.abs, afterFp.mtimeMs, afterFp.size, isDiary);
-        if (this.onChangeCb) {
-          await this.index.update(rechecked.rel, 'change');
-        }
-
-        return {path: rechecked.rel, changed: true, undoSnapshot, warnings};
+        return this.commitValidatedBuffer(rechecked, beforeFp, outBuf, opts.operation || 'write');
       }
 
       throw new TidelineMcpError('CONFLICT_RETRY', `Write conflict exhausted for "${safe.rel}".`, {
@@ -600,8 +664,191 @@ export class VaultManager {
   }
 
   /**
-   * Creates a Writer compatible with src/data/write.ts & src/data/persist.ts while capturing
-   * undo snapshots and cloud conflict warnings for the current operation.
+   * Multi-file optimistic transaction runner (used by update_project & complete_task):
+   * 1. Refreshes Index from latest disk content (SHA-256 verified) on EVERY attempt.
+   * 2. Executes planBuilder against an in-memory staging Writer (zero disk writes during planning).
+   * 3. Runs full all-target preflight (resolveSafeVaultPath + assertCanWrite + YAML check) BEFORE writing ANY file.
+   * 4. Acquires per-path queues in deterministic order, verifies ALL disk fingerprints before the first write,
+   *    and if any concurrent external edit occurred, replays from step 1 (rebuilding Model from fresh disk!)
+   *    up to MAX_CONFLICT_REPLAYS times before returning CONFLICT_RETRY.
+   */
+  async runOptimisticTransaction<T>(
+    operation: string,
+    planBuilder: (writer: Writer, errors: TidelineMcpError[]) => Promise<T>,
+  ): Promise<{result: T; outcomes: FileWriteOutcome[]}> {
+    for (let attempt = 0; attempt <= MAX_CONFLICT_REPLAYS; attempt++) {
+      await this.refresh();
+
+      const staged = new Map<string, StagedFile>();
+      const errors: TidelineMcpError[] = [];
+
+      const getOrStage = (relPath: string, initText = ''): StagedFile => {
+        const safe = resolveSafeVaultPath(relPath, this.options.vaultRealpath, this.options.configDir);
+        const existing = staged.get(safe.rel);
+        if (existing) return existing;
+        const fp = this.readFingerprint(safe.abs, safe.rel);
+        const entry: StagedFile = {
+          rel: safe.rel,
+          abs: safe.abs,
+          beforeFp: fp,
+          currentText: fp.existed ? stripBom(fp.buf.toString('utf8')) : initText,
+          changed: false,
+        };
+        staged.set(safe.rel, entry);
+        return entry;
+      };
+
+      const stagingWriter: Writer = {
+        exists: p => {
+          try {
+            const safe = resolveSafeVaultPath(p, this.options.vaultRealpath, this.options.configDir);
+            const st = staged.get(safe.rel);
+            if (st) return st.beforeFp.existed || st.changed;
+            return this.existsSafe(safe.rel);
+          } catch {
+            return false;
+          }
+        },
+        create: async (p, text) => {
+          try {
+            const entry = getOrStage(p, text);
+            if (!entry.beforeFp.existed && !entry.changed) {
+              entry.currentText = stripBom(text);
+              entry.changed = true;
+            }
+            return entry;
+          } catch (e) {
+            if (e instanceof TidelineMcpError) errors.push(e);
+            throw e;
+          }
+        },
+        frontmatter: async (p, fn, init = '---\n---\n') => {
+          try {
+            const entry = getOrStage(p, init);
+            const base = entry.beforeFp.existed || entry.changed ? entry.currentText : init;
+            const updated = updateFrontmatterAst(base, fn);
+            if (updated.changed || !entry.beforeFp.existed) {
+              entry.currentText = updated.text;
+              entry.changed = true;
+            }
+          } catch (e) {
+            if (e instanceof TidelineMcpError) errors.push(e);
+            throw e;
+          }
+        },
+        body: async (p, fn, init = '') => {
+          try {
+            const entry = getOrStage(p, init);
+            const base = entry.beforeFp.existed || entry.changed ? entry.currentText : init;
+            const next = fn(base);
+            if (next !== base || !entry.beforeFp.existed) {
+              entry.currentText = stripBom(next);
+              entry.changed = true;
+            }
+          } catch (e) {
+            if (e instanceof TidelineMcpError) errors.push(e);
+            throw e;
+          }
+        },
+        rename: async () => {
+          const err = new TidelineMcpError(
+            'INVALID_OPERATION',
+            'Renaming note filenames via MCP is disabled to preserve vault-wide wikilinks.',
+          );
+          errors.push(err);
+          throw err;
+        },
+        trash: async () => {
+          const err = new TidelineMcpError(
+            'INVALID_OPERATION',
+            'Physical file deletion via MCP is disabled; use logical status (cancelled / archived) instead.',
+          );
+          errors.push(err);
+          throw err;
+        },
+      };
+
+      const result = await planBuilder(stagingWriter, errors);
+
+      // Filter strictly to files whose final bytes actually differ (or newly created)
+      const pending: Array<{entry: StagedFile; outBuf: Buffer}> = [];
+      for (const entry of staged.values()) {
+        if (!entry.changed) continue;
+        const cleanNext = stripBom(entry.currentText);
+        const outBuf = Buffer.from(cleanNext, 'utf8');
+        if (entry.beforeFp.existed && sha256Hex(outBuf) === entry.beforeFp.sha256) continue;
+        pending.push({entry, outBuf});
+      }
+
+      if (pending.length === 0) {
+        return {result, outcomes: []};
+      }
+
+      // G2 ALL-TARGET PREFLIGHT: validate EVERY target BEFORE touching ANY file on disk!
+      this.policy = loadLivePolicy(this.options.vaultRealpath, this.options.configDir);
+      const validatedTargets: Array<{rechecked: {rel: string; abs: string}; entry: StagedFile; outBuf: Buffer}> = [];
+      for (const {entry, outBuf} of pending) {
+        const rechecked = resolveSafeVaultPath(entry.rel, this.options.vaultRealpath, this.options.configDir);
+        assertCanWrite(rechecked.rel, this.policy, this.options);
+        parseFrontmatterObject(outBuf.toString('utf8'));
+        validatedTargets.push({rechecked, entry, outBuf});
+      }
+
+      try {
+        const outcomes = await this.enqueueMany(
+          validatedTargets.map(t => t.rechecked.rel),
+          async () => {
+            // Re-verify live policy & ALL fingerprints BEFORE writing the first file
+            this.policy = loadLivePolicy(this.options.vaultRealpath, this.options.configDir);
+            for (const t of validatedTargets) {
+              assertCanWrite(t.rechecked.rel, this.policy, this.options);
+              if (this.hooks.beforeCommitWrite) {
+                this.hooks.beforeCommitWrite(t.rechecked.rel, attempt);
+              }
+              const verifyFp = this.readFingerprint(t.rechecked.abs, t.rechecked.rel);
+              const sameDisk =
+                verifyFp.existed === t.entry.beforeFp.existed &&
+                verifyFp.mtimeMs === t.entry.beforeFp.mtimeMs &&
+                verifyFp.size === t.entry.beforeFp.size &&
+                verifyFp.sha256 === t.entry.beforeFp.sha256;
+              if (!sameDisk) {
+                throw new StagedConflictError(t.rechecked.rel);
+              }
+            }
+
+            const committed: FileWriteOutcome[] = [];
+            for (const t of validatedTargets) {
+              const out = await this.commitValidatedBuffer(t.rechecked, t.entry.beforeFp, t.outBuf, operation);
+              committed.push(out);
+            }
+            return committed;
+          },
+        );
+        return {result, outcomes};
+      } catch (e) {
+        if (e instanceof StagedConflictError) {
+          if (attempt < MAX_CONFLICT_REPLAYS) {
+            continue;
+          }
+          throw new TidelineMcpError(
+            'CONFLICT_RETRY',
+            `Concurrent external modification detected for "${e.relPath}"; aborted after ${MAX_CONFLICT_REPLAYS} automatic retries to prevent overwriting external edits.`,
+            {path: e.relPath, retries: MAX_CONFLICT_REPLAYS},
+          );
+        }
+        throw e;
+      }
+    }
+
+    throw new TidelineMcpError('CONFLICT_RETRY', `Transaction conflict exhausted for "${operation}".`, {
+      operation,
+      retries: MAX_CONFLICT_REPLAYS,
+    });
+  }
+
+  /**
+   * Creates a Writer compatible with src/data/write.ts while capturing
+   * undo snapshots, warnings, and structured errors for the current operation.
    */
   createTransactionWriter(operation: string): {
     writer: Writer;
@@ -654,7 +901,7 @@ export class VaultManager {
             (cur, existed) => {
               const base = existed ? cur : init;
               const nextText = fn(base);
-              return {nextText, changed: nextText !== base || !existed};
+              return {nextText: nextText, changed: nextText !== base || !existed};
             },
             {operation: `${operation}:body`, initText: init},
           );

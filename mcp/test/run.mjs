@@ -10,6 +10,7 @@ const SUITES = [
   'test-security.mjs',
   'test-concurrency-undo.mjs',
   'test-e2e-stdio.mjs',
+  'test-r1-regressions.mjs',
   'test-sanitize.mjs',
 ];
 

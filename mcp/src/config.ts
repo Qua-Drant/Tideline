@@ -67,6 +67,27 @@ Options:
 `;
 
 const HAS_CTRL = /[\x00-\x1f\x7f]/;
+const DRIVE_REL = /^[a-zA-Z]:(?![\\/])/;
+
+function assertLexicallySafeHostPath(raw: string, code: 'INVALID_VAULT' | 'INVALID_UNDO_DIR', label: string): string {
+  if (!raw || !raw.trim() || HAS_CTRL.test(raw)) {
+    throw new TidelineMcpError(code, `${label} path is invalid.`);
+  }
+  const trimmed = raw.trim();
+  const slashed = trimmed.replace(/\\/g, '/');
+  if (slashed.startsWith('//')) {
+    throw new TidelineMcpError(code, `${label} must not be a UNC network or device path.`);
+  }
+  if (DRIVE_REL.test(trimmed)) {
+    throw new TidelineMcpError(code, `${label} must not be a drive-relative path.`);
+  }
+  // Reject Windows Alternate Data Stream (:) after stripping optional leading drive prefix (e.g. C:)
+  const withoutDrive = slashed.replace(/^[a-zA-Z]:/, '');
+  if (withoutDrive.includes(':')) {
+    throw new TidelineMcpError(code, `${label} must not contain colon / Alternate Data Stream syntax.`);
+  }
+  return trimmed;
+}
 
 function normForCompare(p: string): string {
   const resolved = path.resolve(p).replace(/[\\/]+$/, '');
@@ -130,10 +151,11 @@ export function assertValidConfigDir(raw: string): string {
 }
 
 export function assertSafeVaultDir(rawVault: string): {vaultPath: string; vaultRealpath: string} {
-  if (!rawVault || !rawVault.trim() || HAS_CTRL.test(rawVault)) {
+  if (!rawVault || !rawVault.trim()) {
     throw new TidelineMcpError('INVALID_VAULT', 'Vault path is required (--vault or TIDELINE_VAULT).');
   }
-  const resolved = path.resolve(rawVault.trim());
+  const checked = assertLexicallySafeHostPath(rawVault, 'INVALID_VAULT', 'Vault');
+  const resolved = path.resolve(checked);
   let lstat: fs.Stats;
   try {
     lstat = fs.lstatSync(resolved);
@@ -155,10 +177,8 @@ export function assertSafeVaultDir(rawVault: string): {vaultPath: string; vaultR
 }
 
 export function assertSafeUndoDir(rawUndo: string, vaultRealpath: string): string {
-  if (!rawUndo || !rawUndo.trim() || HAS_CTRL.test(rawUndo)) {
-    throw new TidelineMcpError('INVALID_UNDO_DIR', 'Undo directory path is invalid.');
-  }
-  const resolved = path.resolve(rawUndo.trim());
+  const checked = assertLexicallySafeHostPath(rawUndo, 'INVALID_UNDO_DIR', 'Undo directory');
+  const resolved = path.resolve(checked);
 
   // Reject any symlink / NTFS junction along existing components
   const sym = hasSymlinkComponent(resolved);
@@ -218,9 +238,14 @@ function normalizeRelList(raw: string | undefined, asDirPrefix: boolean): string
   if (!raw) return [];
   const out: string[] = [];
   for (const part of raw.split(',')) {
-    const cleaned = part.trim().replace(/\\/g, '/').replace(/^\.?\//, '').replace(/\/+$/, '');
+    const cleaned = part
+      .trim()
+      .replace(/\\/g, '/')
+      .replace(/\/{2,}/g, '/')
+      .replace(/^(?:\.\/|\/)+/, '')
+      .replace(/\/+$/, '');
     if (!cleaned) continue;
-    if (cleaned.includes('..') || cleaned.includes(':') || HAS_CTRL.test(cleaned)) continue;
+    if (cleaned.split('/').includes('..') || cleaned.includes(':') || HAS_CTRL.test(cleaned)) continue;
     const entry = asDirPrefix ? `${cleaned}/` : cleaned;
     if (!out.includes(entry)) out.push(entry);
   }

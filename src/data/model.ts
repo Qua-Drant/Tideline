@@ -2,7 +2,7 @@
 // 每次索引有变化时重建实体；界面状态（d.ui）、缓存（d.cache）、会面准备这类不进笔记的东西沿用上一份。
 // id 一律用笔记路径（清单用名称），页面里所有“打开/关联”都按 id 找。写回笔记见 persist.ts。
 import {dayView} from './day.ts';
-import {HOST} from '../host.ts';
+import {weekStart as weekStartOf} from './dates.ts';
 import type {
   Clock, ConfigViewFilter, Frontmatter, IndexDay, IndexLibraryItem, IndexLike, IndexQuarter, Model, ModelTask, ReviewDay, ReviewQuarter, UIState,
 } from './types.ts';
@@ -77,7 +77,7 @@ export function buildModel(index: IndexLike, clock: Clock, prev?: Model | null):
   const today = ix.days.get(date);
   d.weekly = today?.quote || '';
   // 本周（周一到周日）
-  const weekStart: string = HOST.weekStart(date), weekDates = Array.from({length: 7}, (_, i) => addDays(weekStart, i));
+  const weekStart: string = weekStartOf(date), weekDates = Array.from({length: 7}, (_, i) => addDays(weekStart, i));
   const dayOf = (x: string): ReviewDay => { const r: DayRecord = ix.days.get(x) || {habits: {}, scores: {}, effort: {}, journal: [], achievements: [], gratitude: [], quote: ''};
     return {date: x, habits: ix.config.habits.map(h => h.id in r.habits ? !!r.habits[h.id] : null), questions: ix.config.questions.map(q => r.scores[q.id] != null ? Number(r.scores[q.id]) : null),
       investments: Object.entries(r.effort).map(([title, hours]) => ({id: title, title, hours: Number(hours) || 0})), journal: r.journal.map(n => ({time: n.time, text: n.text})),

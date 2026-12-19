@@ -105,6 +105,7 @@
 - **API 密钥**：插件内的密钥选择依赖 Obsidian 1.11.4 起提供的密钥库。潮线保存密钥的引用，启动或检查对应代理时通过环境变量传递密钥。
 - **对话记录**：潮线把对话列表保存在 Obsidian 的本机存储中。代理或服务商可能另行保存会话，具体以其说明为准。你主动另存的对话会成为仓库笔记。
 - **保护名单**：可在「设置 › 指引 › 权限与保护」配置。默认将当前仓库的 Obsidian 配置目录和潮线配置笔记列入禁止改动名单，已有自定义名单会继续使用。实际执行范围取决于代理是否执行保护规则、是否把读写和工具调用交给潮线审批；对 Codex、CodeBuddy、Antigravity 等由代理自身直接读盘的客户端，潮线会在开会话时切到询问模式拦截改动与运行命令，但不向你的仓库写入代理配置文件，如需进一步限制代理直接读盘，可在代理侧自行配置权限规则（例如在 Antigravity 中使用 `/permissions`）。
+- **独立 `stdio` MCP Server（可选，仓库子包 `mcp/`）**：如需在未打开 Obsidian 时由通用 MCP 客户端读写潮线任务、项目、手写日程、目标与今日安排，可从同仓独立构建 `mcp/dist/tideline-mcp.mjs`。该子包与插件本体完全隔离（不进入插件发行包），内置 6 层隐私与路径安全护栏、`日记/` 字段级最小暴露及写前乐观并发保护，详情见 [mcp/README.md](https://github.com/Qua-Drant/Tideline/blob/main/mcp/README.md)。
 
 <p align="center">
   <img src="https://raw.githubusercontent.com/Qua-Drant/Tideline/main/docs/media/divider-horizon.svg" alt="" width="72%">

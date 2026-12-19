@@ -16,9 +16,8 @@ const TABLES: [IndexTable, NoteKind][] = [['tasks', 'task'], ['projects', 'proje
 
 import {zoteroFields} from './zotero.ts';
 import {defaultLists} from '../ai/policy.ts';
-// Zotero Integration 的导入文件夹（0.7，见 data/zotero.ts）：里面的笔记也算文献
-let ZOTERO: string[] = [];
-const inZotero = (path: string) => ZOTERO.some(f => path.startsWith(f + '/'));
+// Zotero Integration 的导入文件夹（0.7，见 data/zotero.ts）：里面的笔记也算文献（按 Index 实例存放）
+const inFolders = (path: string, folders: readonly string[]) => folders.some(f => path.startsWith(f + '/'));
 export const base = (p: string): string => p.split('/').pop()!.replace(/\.md$/, '');
 export const linkName = (v: unknown): string | null => typeof v === 'string' ? v.replace(/^\[\[|\]\]$/g, '').split('|')[0].split('#')[0].split('/').pop()! : null;
 const links = (v: unknown): string[] => (Array.isArray(v) ? v as unknown[] : v ? [v] : []).map(linkName).filter(Boolean) as string[];
@@ -46,14 +45,14 @@ function sectionText(text: string, title: string): string{
 const lead = (text: string) => { const b = bodyOf(text).trim(), i = b.search(/^#{1,6}\s/m); return (i < 0 ? b : b.slice(0, i)).trim(); };
 const firstPara = (text: string) => lead(text).split(/\n\s*\n/)[0] || '';
 
-export function kindOf(path: string): NoteKind | null{
+export function kindOf(path: string, zoteroFolders: readonly string[] = []): NoteKind | null{
   if (path === FOLDERS.config) return 'config';
   if (path === FOLDERS.calendar) return 'calendar';
   if (!path.endsWith('.md')) return null;
   if (path.startsWith(FOLDERS.journal + '/') && /^\d{4}-\d{2}-\d{2}$/.test(base(path))) return 'day';
   if (path.startsWith(FOLDERS.quarters + '/') && /^\d{4}-Q[1-4]$/.test(base(path))) return 'quarter';
   for (const [folder, kind] of TABLES) if (path.startsWith(FOLDERS[folder] + '/')) return kind;
-  if (inZotero(path)) return 'literature';
+  if (inFolders(path, zoteroFolders)) return 'literature';
   return null;
 }
 const TABLE_OF: Partial<Record<string, IndexTable>> = Object.fromEntries(TABLES.map(([t, k]) => [k, t]));
@@ -82,13 +81,15 @@ export class Index implements IndexLike {
   declare version: number;
   declare subs: Set<(version: number) => void>;
   declare stats: IndexStats;
-  /** Zotero Integration 的导入文件夹（setZoteroFolders 之后才有） */
-  declare zoteroFolders?: string[];
+  /** Zotero Integration 的导入文件夹（按实例隔离，默认空数组） */
+  declare zoteroFolders: string[];
   /** 取消改动监听（build 之后才有） */
   declare off?: () => void;
-  constructor(source: IndexSource){ this.source = source; this.config = this.parseConfig({}); this.noteEvents = []; this.feedEvents = []; this.examples = new Set();
+  constructor(source: IndexSource){ this.source = source; this.config = this.parseConfig({}); this.noteEvents = []; this.feedEvents = []; this.examples = new Set(); this.zoteroFolders = [];
     for (const [t] of TABLES) this[t] = new Map(); this.days = new Map(); this.quarters = new Map();
     this.version = 0; this.subs = new Set(); this.stats = {built: 0, files: 0, lastUpdate: 0}; }
+  inZotero(path: string): boolean{ return inFolders(path, this.zoteroFolders); }
+  kindOf(path: string): NoteKind | null{ return kindOf(path, this.zoteroFolders); }
   // 日程 = 潮线/日程.md 里写的 + 日历订阅展开出来的（订阅只存在这台设备上，见 data/calendar.ts）
   get events(): IndexEvent[]{ return this.feedEvents.length ? [...this.noteEvents, ...this.feedEvents] : this.noteEvents; }
   setFeedEvents(list: IndexEvent[]){ this.feedEvents = list; this.emit(); }
@@ -96,7 +97,7 @@ export class Index implements IndexLike {
   setExamples(paths: string[] | null | undefined){ this.examples = new Set(paths || []); this.emit(); }
   // Zotero Integration 导入到哪些文件夹；变了就整个重读。返回是否有变化
   async setZoteroFolders(folders: unknown[] | null | undefined): Promise<boolean>{ const next = [...new Set((folders || []).map(f => String(f).replace(/^\/+|\/+$/g, '')).filter(Boolean))].sort();
-    if (JSON.stringify(next) === JSON.stringify(ZOTERO)) return false; ZOTERO = next; this.zoteroFolders = next; if (this.off) await this.rebuild(); return true; }
+    if (JSON.stringify(next) === JSON.stringify(this.zoteroFolders)) return false; this.zoteroFolders = next; if (this.off) await this.rebuild(); return true; }
   subscribe(fn: (version: number) => void){ this.subs.add(fn); return () => this.subs.delete(fn); }
   emit(){ this.version++; for (const fn of this.subs) fn(this.version); }
   async build(){
@@ -104,18 +105,18 @@ export class Index implements IndexLike {
     this.off = this.source.onChange((path, change) => { void this.update(path, change); });
     this.emit();
   }
-  async loadAll(){ const t0 = performance.now(), files = this.source.files().filter(f => kindOf(f.path));
+  async loadAll(){ const t0 = performance.now(), files = this.source.files().filter(f => this.kindOf(f.path));
     for (const [t] of TABLES) this[t].clear(); this.days.clear(); this.quarters.clear();
     await Promise.all(files.map(f => this.load(f.path))); this.stats.built = performance.now() - t0; this.stats.files = files.length; }
   // 全部重新读一遍（不重复注册改动监听）
   async rebuild(){ await this.loadAll(); this.emit(); }
   async update(path: string, change: ChangeKind){
-    const kind = kindOf(path); if (!kind) return;
+    const kind = this.kindOf(path); if (!kind) return;
     const t0 = performance.now();
     if (change === 'delete') this.drop(path); else await this.load(path);
     this.stats.lastUpdate = performance.now() - t0; this.emit();
   }
-  drop(path: string){ const k = kindOf(path); if (TABLE_OF[k!]) this[TABLE_OF[k!]!].delete(path); else if (k === 'day') this.days.delete(base(path)); else if (k === 'quarter') this.quarters.delete(base(path)); }
+  drop(path: string){ const k = this.kindOf(path); if (TABLE_OF[k!]) this[TABLE_OF[k!]!].delete(path); else if (k === 'day') this.days.delete(base(path)); else if (k === 'quarter') this.quarters.delete(base(path)); }
   parseConfig(fm: Frontmatter): IndexConfig{
     const aiDefaults = defaultLists(this.source.configDir), ai = fm.ai as Frontmatter | null | undefined;
     // 下面的 l、v、a 是配置笔记里手写的条目（属性块的值是 unknown），逐项转成字符串、布尔；
@@ -128,7 +129,7 @@ export class Index implements IndexLike {
       ai: {askRead: ai?.askRead ? list(ai.askRead) : aiDefaults.askRead, noWrite: ai?.noWrite ? list(ai.noWrite) : aiDefaults.noWrite, autoWrite: list(ai?.autoWrite)}};
   }
   async load(path: string){
-    const kind = kindOf(path), fm: Frontmatter = this.source.frontmatter(path) || {};
+    const kind = this.kindOf(path), fm: Frontmatter = this.source.frontmatter(path) || {};
     if (kind === 'config') { this.config = this.parseConfig(fm); return; }
     if (kind === 'calendar') { this.noteEvents = ((fm.events || []) as Frontmatter[]).map((e, i) => ({id: 'e' + i, date: date(e.date), time: looseString(e.time || ''), title: looseString(e.title || ''), description: (e.description || '') as string})); return; }
     const title = base(path);
@@ -161,7 +162,7 @@ export class Index implements IndexLike {
         conclusion: firstPara(text), abstract: sectionText(text, '摘要'), points: section(text, '要点').map(l => { const i = l.indexOf('：'); return i > 0 ? [l.slice(0, i), l.slice(i + 1)] : ['', l]; }),
         marks: section(text, '摘录'), note: sectionText(text, '笔记')};
       // Zotero Integration 导进来的：按它常见的模板字段补上作者、年份、类型、标签、摘要、标注和 zotero:// 链接
-      if (kind === 'literature' && (inZotero(path) || fm.citekey || fm.citationKey)) {
+      if (kind === 'literature' && (this.inZotero(path) || fm.citekey || fm.citationKey)) {
         const z = zoteroFields(fm, text, bodyOf(text)); item.zotero = z.zotero || ''; item.citekey = z.citekey; item.source = 'zotero';
         if (z.title) item.title = z.title.slice(0, 200); // 文件名常是 citekey，显示用条目标题
         if (!fm.authors || typeof fm.authors !== 'string') item.authors = z.authors; if (!item.year) item.year = z.year; if (!item.type) item.type = z.type;

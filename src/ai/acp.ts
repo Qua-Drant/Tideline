@@ -1,6 +1,6 @@
 // AI 供应商：ACP（Agent Client Protocol）客户端。0.3 起替代直接打包的 Claude Agent SDK（使用者 2026-11-08 决定）。
 // 插件只做 ACP 的“客户端”：在本机启动一个 ACP 代理程序（stdin / stdout 上逐行 JSON-RPC），工作目录是仓库。
-//   Claude Code → claude-agent-acp；Codex → codex-acp；Gemini CLI → gemini --experimental-acp；Antigravity → agy acp；CodeBuddy → codebuddy --acp；
+//   Claude Code → claude-agent-acp；Codex → codex-acp；Antigravity → agy acp；CodeBuddy → codebuddy --acp；
 //   DeepSeek Harness → dsh --profile acp；也可以填任意 ACP 代理的命令。
 // askMode：代理自己的“权限模式”里会把每次改动交给客户端问的那一档。有的代理默认自己放行（CodeBuddy 的 auto、Codex 的 agent），
 //   那样 session/request_permission 不会发过来、潮线的保护名单就管不到，所以开会话后先切到这一档。
@@ -15,6 +15,7 @@ import type {
   AcpConfigOption, AcpContentItem, AcpInitResult, AcpLegacyModels, AcpPermissionOption, AcpSession, AcpSessionOptions, AcpSessionResult, AcpSessionUpdate,
   AcpToolCall, ModelOption, NormalizedTool, ProbeResult, ProviderConf, ProviderPreset, ResolvedProvider, RpcMessage, ToolInput,
 } from './types.ts';
+import type {AISettings} from '../plugin-types.ts';
 
 // Node 的类型：只写这里用到的几样，不引 @types/node。tsconfig.json 的 "types": [] 与官方预检用的 TypeScript 6 一样不自动带 Node 类型，
 // 引了会在预检里成为 any（报一串 no-unsafe-*）。运行时照旧：Node 模块在用到时才 require，process 是 Electron 渲染进程的全局
@@ -44,7 +45,6 @@ const win = () => typeof process !== 'undefined' && process.platform === 'win32'
 export const PRESETS: Record<string, ProviderPreset> = {
   claude: {name: 'Claude Agent', vendor: 'Anthropic', command: 'claude-agent-acp', args: [], install: 'npm install -g @agentclientprotocol/claude-agent-acp', login: 'claude auth login', keyEnv: 'ANTHROPIC_API_KEY', claudeRules: true},
   codex: {name: 'Codex', vendor: 'OpenAI', command: 'codex-acp', args: [], install: 'npm install -g @agentclientprotocol/codex-acp', login: 'codex login', keyEnv: 'OPENAI_API_KEY', askMode: 'read-only'},
-  gemini: {name: 'Gemini CLI', vendor: 'Google', command: 'gemini', args: ['--experimental-acp'], install: 'npm install -g @google/gemini-cli', login: 'gemini', keyEnv: 'GEMINI_API_KEY'},
   antigravity: {name: 'Antigravity', vendor: 'Google', command: 'agy', args: ['acp'], install: 'curl -fsSL https://antigravity.google/cli/install.sh | bash', installWin: 'irm https://antigravity.google/cli/install.ps1 | iex', login: 'agy acp --login', keyEnv: 'GEMINI_API_KEY', keyAuthMethod: 'gemini-api-key', askMode: 'default'},
   codebuddy: {name: 'CodeBuddy', vendor: '腾讯云', command: 'codebuddy', args: ['--acp'], install: 'npm install -g @tencent-ai/codebuddy-code', login: 'codebuddy', keyEnv: 'CODEBUDDY_API_KEY', askMode: 'default'},
   // DeepSeek Harness：官方 README 没写安装命令、也没写 API 密钥的环境变量名。不给可复制的安装命令；
@@ -54,6 +54,89 @@ export const PRESETS: Record<string, ProviderPreset> = {
   custom: {name: '自定义', vendor: '', command: '', args: [], install: '', login: '', keyEnv: ''},
 };
 export const PROVIDERS = Object.keys(PRESETS);
+const isRecord = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
+const hasOwn = (o: object, k: string) => Object.prototype.hasOwnProperty.call(o, k);
+
+export interface MigrateAIResult {
+  ai: AISettings;
+  changed: boolean;
+  hadGemini: boolean;
+  geminiOn: boolean;
+  noticeSet: boolean;
+}
+
+const FALLBACK_AI_DEFAULTS: Omit<AISettings, 'providers'> & {providers: null} = {
+  enabled: false, provider: 'claude', providers: null, model: 'sonnet', effort: 'high',
+  permission: 'confirm', send: 'enter', notice: false, archiveDays: 30, saveFolder: '收件箱/',
+};
+
+// 存量本机 AI 设置迁移与容错：清理已移除的 gemini 孤儿键、默认供应商优先回退首个已开启预设（绝不偷开未启用预设），
+// 仅原单开 gemini 且其余全关时置一次性温和提示标记，绝不触碰 Obsidian secretStorage。
+export function migrateAISettings(rawAI: unknown, fallbackAI?: unknown, defaults = FALLBACK_AI_DEFAULTS): MigrateAIResult{
+  const base = Object.assign({}, defaults, isRecord(fallbackAI) ? fallbackAI : null, isRecord(rawAI) ? rawAI : null) as unknown as AISettings;
+  const rawProvidersField = isRecord(rawAI) && hasOwn(rawAI, 'providers') ? rawAI.providers : undefined;
+  const rawProviders = isRecord(base.providers) ? base.providers as Record<string, unknown> : null;
+  const hadGemini = !!rawProviders && hasOwn(rawProviders, 'gemini');
+  const rawGemini = hadGemini ? rawProviders.gemini : undefined;
+  const geminiOn = isRecord(rawGemini) && rawGemini.on === true;
+  let changed = false;
+
+  const malformedProviders = rawProvidersField !== undefined && !isRecord(rawProvidersField);
+  const freshInstall = !rawProviders && !malformedProviders;
+  if (malformedProviders) changed = true;
+
+  const providers: Record<string, ProviderConf> = {};
+  if (rawProviders) {
+    for (const [k, v] of Object.entries(rawProviders)) {
+      if (k === 'gemini') { changed = true; continue; }
+      if (isRecord(v)) providers[k] = {...(v as unknown as ProviderConf)};
+    }
+  }
+  for (const id of PROVIDERS) {
+    const raw = rawProviders && hasOwn(rawProviders, id) ? rawProviders[id] : undefined;
+    const prev = isRecord(raw) ? raw : null;
+    const defOn = freshInstall && id === 'claude';
+    const cur = Object.assign({on: defOn, command: '', args: '', apiKeySecret: '', name: ''}, prev) as ProviderConf;
+    cur.on = prev && typeof prev.on === 'boolean' ? prev.on : defOn;
+    providers[id] = cur;
+  }
+  base.providers = providers;
+
+  // 0.2 的 Claude Agent SDK 设置搬到 ACP：API 密钥归到 Claude Code 名下；旧的 claude 程序路径不再用
+  if (typeof base.apiKeySecret === 'string' && base.apiKeySecret && !base.providers.claude.apiKeySecret) {
+    base.providers.claude.apiKeySecret = base.apiKeySecret;
+  }
+  delete base.apiKeySecret;
+  delete base.exe;
+
+  const firstOn = PROVIDERS.find(id => base.providers[id]?.on);
+  if (typeof base.provider !== 'string' || !hasOwn(PRESETS, base.provider)) {
+    base.provider = firstOn || 'claude';
+    changed = true;
+  }
+
+  if (base.geminiRemovedNotice !== true && hasOwn(base, 'geminiRemovedNotice')) {
+    delete base.geminiRemovedNotice;
+    changed = true;
+  }
+
+  let noticeSet = false;
+  if (geminiOn && !firstOn) {
+    if (!base.geminiRemovedNotice) { base.geminiRemovedNotice = true; changed = true; }
+    noticeSet = true;
+  } else if (base.geminiRemovedNotice && firstOn) {
+    delete base.geminiRemovedNotice;
+    changed = true;
+  }
+
+  return {ai: base, changed, hadGemini, geminiOn, noticeSet};
+}
+
+export function dismissGeminiRemovedNotice(ai: AISettings | null | undefined): boolean{
+  if (!ai || !ai.geminiRemovedNotice) return false;
+  delete ai.geminiRemovedNotice;
+  return true;
+}
 // 设置里每家一份：{command, args}（留空用预设），API 密钥只存密钥库里的名字
 export function resolveProvider(id: string, conf: Record<string, Partial<ProviderConf> | undefined> = {}): ResolvedProvider{
   const p = PRESETS[id] || PRESETS.custom, c = conf[id] || {};

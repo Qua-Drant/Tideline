@@ -6,8 +6,8 @@
 import {createGuidance} from '../draw/proto/paper-guidance-r28.ts';
 import {createAIController} from '../ai/controller.ts';
 import {HOST} from '../host.ts';
-import {h, svg} from '../draw/dom.ts';
-import {PRESETS, PROVIDERS} from '../ai/acp.ts';
+import {h, svg, setNodes} from '../draw/dom.ts';
+import {PRESETS, PROVIDERS, dismissGeminiRemovedNotice} from '../ai/acp.ts';
 import type {ModelOption, ProviderConf} from '../ai/types.ts';
 import type {AISettings} from '../plugin-types.ts';
 import type {Model, ModelAI} from '../data/types.ts';
@@ -41,7 +41,8 @@ export function aiShell(){
         svg('svg', {id: 'handoff-outline', viewBox: '0 0 601 83', preserveAspectRatio: 'none', 'aria-hidden': 'true'}),
         h('textarea', {id: 'handoff-input', placeholder: '写下问题，或补充你的思路…（@ 提到笔记）', 'aria-label': '对话草稿', rows: 2}),
         h('button', {id: 'native-send', type: 'submit', 'aria-label': '发送对话草稿'})),
-      h('div', {id: 'native-error', role: 'status', hidden: true})));
+      h('div', {id: 'native-error', role: 'status', hidden: true}),
+      h('div', {id: 'ai-migration-notice', class: 'ai-migration-notice', role: 'status', hidden: true})));
 }
 
 // 0.3：经 ACP 接入的各家（设置里开着的）。0.7：模型清单是代理自己报的（设置里点“检查”、打开这一家或开过一段对话后记下，
@@ -92,17 +93,43 @@ export function createAI({core, r12Art, view}: {core: AICore; r12Art: R12Art; vi
     openSettings: () => 'openSettings' in plugin ? plugin.openSettings() : core.announce('设置在 Obsidian 的“第三方插件 → 潮线”里'),
     update: () => { if (d.ui.page === 'ai') view.drawScenery(); }});
   const root = view.root;
+  function renderMigrationNotice(){
+    const el = root.querySelector<HTMLElement>('#ai-migration-notice');
+    if (!el) return;
+    const show = !!plugin.settings.ai?.geminiRemovedNotice;
+    el.hidden = !show;
+    if (!show) { setNodes(el, () => []); return; }
+    setNodes(el, () => [
+      h('span', null, 'Gemini CLI 预设已移除，请启用其他预设或使用自定义。'),
+      h('span', {class: 'ai-migration-notice-actions'},
+        h('button', {type: 'button', class: 'text-button', 'data-ai-notice': 'settings'}, '打开设置'),
+        h('button', {type: 'button', class: 'text-button', 'data-ai-notice': 'dismiss'}, '知道了')),
+    ]);
+  }
+  view.registerDomEvent(root, 'click', e => {
+    const b = (e.target as Element).closest<HTMLElement>('[data-ai-notice]');
+    if (!b || !b.closest('#ai-migration-notice')) return;
+    if (b.dataset.aiNotice === 'settings') {
+      if ('openSettings' in plugin) plugin.openSettings();
+      else core.announce('设置在 Obsidian 的“第三方插件 → 潮线”里');
+    } else if (b.dataset.aiNotice === 'dismiss' && dismissGeminiRemovedNotice(plugin.settings.ai)) {
+      if (typeof plugin.saveLocal === 'function') { try { plugin.saveLocal(); } catch { /* 本机存储写不进去 */ } }
+      else void plugin.saveSettings?.();
+      renderMigrationNotice();
+      if (d.ui.page === 'ai') view.drawScenery();
+    }
+  });
   // 原型里这几处由 paper.js 挂事件：提示词搜索、发送
   root.querySelector('#prompt-query')!.addEventListener('input', e => { d.ui.query = (e.target as HTMLInputElement).value; guidance.render(); });
   root.querySelector('.prompt-search')!.addEventListener('submit', e => e.preventDefault());
   root.querySelector('#handoff-form')!.addEventListener('submit', e => { e.preventDefault(); guidance.send(); });
   // 给开着的各家做一次 ACP 握手（第一次打开指引页时，不发起对话）
   let detected = false;
-  async function detect(){ if (detected || !aiAutoDetect(plugin.settings.ai) || !('detectAI' in plugin)) return; detected = true; await plugin.detectAI(); syncSettings(d, plugin); if (d.ui.page === 'ai') { guidance.render(); view.drawScenery(); } }
+  async function detect(){ if (detected || !aiAutoDetect(plugin.settings.ai) || !('detectAI' in plugin)) return; detected = true; await plugin.detectAI(); syncSettings(d, plugin); if (d.ui.page === 'ai') { guidance.render(); renderMigrationNotice(); view.drawScenery(); } }
   return {
-    render(){ syncSettings(d, plugin); guidance.render(); void detect(); },
+    render(){ syncSettings(d, plugin); guidance.render(); renderMigrationNotice(); void detect(); },
     // 疑似问题批 F2：close() 断开了顶部的观察器，随即重新 watch，不然要等发出一句话或重开视图才补上“存成笔记 · 对话”和两个开关
-    refresh(){ detected = false; controller.close(); controller.watch(); syncSettings(d, plugin, true); if (d.ui.page === 'ai') { guidance.render(); view.drawScenery(); } void detect(); },
+    refresh(){ detected = false; controller.close(); controller.watch(); syncSettings(d, plugin, true); if (d.ui.page === 'ai') { guidance.render(); renderMigrationNotice(); view.drawScenery(); } else renderMigrationNotice(); void detect(); },
     scenery(box: {left: number; top: number}): Part[]{ return r12Art.guidanceV(box); },
     syncScenery(svg: SVGSVGElement, box: {left: number; top: number}): boolean{ return r12Art.guidanceResize(svg, box); },
     /** 疑似问题批 F3：设置 › 指引 › 上下文 里列出的 MCP 服务（controller 握手时记下的） */

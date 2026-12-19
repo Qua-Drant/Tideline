@@ -10,7 +10,7 @@
 // 结构、属性及其先后一一对应；用户写的文字（清单项、订阅名、文件夹……）直接成为文本节点或属性值。
 // 重画仍是“整张设置纸换成新的一张”（refresh：replaceWithNodes），保留滚动位置、is-still、密钥框、手绘框的重画与输入框聚焦，和原来一样。
 // 第 4b 期：pages/ai.js 转成 ai.ts，模型清单与默认模型有了类型，去掉这里的类型断言和自写的 ModelOption（已用不着）。
-import {PRESETS, PROVIDERS} from '../ai/acp.ts';
+import {PRESETS, PROVIDERS, dismissGeminiRemovedNotice} from '../ai/acp.ts';
 import {providerName, modelsOf, defaultModelOf} from './ai.ts';
 import {SecretComponent} from 'obsidian';
 import {inkEl, circleEl, iconEl} from '../draw/ink.ts';
@@ -71,7 +71,13 @@ export function createSettingsPage({view, plugin}: {view: CompassView; plugin: C
       row('习惯旁的最近 7 天', mark('device.week', D.week, '习惯旁的最近 7 天')),
       row('悬停功能提示', mark('device.tooltips', D.tooltips, '悬停功能提示'), '本机')]; }
   // ——— 指引（AI 助手）———
-  function enableRow(){ return row('启用 AI 助手', [mark('ai.enabled', A().enabled, '启用 AI 助手'), note('关掉后指引页只留桅顶和提示词库，不启动程序、不联网。开启后，对话里提到的、AI 读到的笔记内容会经由你选的 ACP 代理发给对应的服务商（Claude Agent → Anthropic，Codex → OpenAI，Gemini CLI → Google，Antigravity → Google，CodeBuddy → 腾讯云，DeepSeek Harness → DeepSeek）。')], '本机'); }
+  function geminiNotice(): Child{
+    if (!A().geminiRemovedNotice) return null;
+    return h('div', {class: 'set-migration-notice hand-panel', role: 'status', 'data-gemini-notice': 'settings'},
+      h('span', null, 'Gemini CLI 预设已移除，请启用其他预设或使用自定义。'),
+      mini('dismiss-gemini-notice', '知道了'));
+  }
+  function enableRow(){ return row('启用 AI 助手', [mark('ai.enabled', A().enabled, '启用 AI 助手'), note('关掉后指引页只留桅顶和提示词库，不启动程序、不联网。开启后，对话里提到的、AI 读到的笔记内容会经由你选的 ACP 代理发给对应的服务商（Claude Agent → Anthropic，Codex → OpenAI，Antigravity → Google，CodeBuddy → 腾讯云，DeepSeek Harness → DeepSeek）。')], '本机'); }
   // 每家的默认模型：清单是代理自己报的（点“检查”时读）；“代理默认”= 不改它自己的默认
   function modelRow(id: string, checking: boolean): Child{
     const ms = modelsOf(plugin, id), cur = defaultModelOf(plugin, id), st = plugin.ai.status?.[id];
@@ -115,7 +121,7 @@ export function createSettingsPage({view, plugin}: {view: CompassView; plugin: C
       row('由谁来拦', h('ul', {class: 'set-note set-guard-who', 'data-guard-who': true},
         h('li', null, h('b', null, 'Claude Agent'), '：三档权限、“读取前先问”“不能改”由潮线交给它运行的 Claude Code 当规则执行，它自己读写文件时也会先问或拒绝；对照卡由潮线出。'),
         h('li', null, h('b', null, 'Codex、CodeBuddy、Antigravity'), '：开对话时潮线把代理切到“改动先问”的模式，改动、运行命令经潮线的三档与名单决定；代理自己读文件通常不问，“读取前先问”不一定拦得到。'),
-        h('li', null, h('b', null, 'Gemini CLI、DeepSeek Harness、自定义'), '：只有代理主动请求许可、或请潮线代读代写文件时才拦得到；其余取决于代理自己的设置。')), ''),
+        h('li', null, h('b', null, 'DeepSeek Harness、自定义'), '：只有代理主动请求许可、或请潮线代读代写文件时才拦得到；其余取决于代理自己的设置。')), ''),
       row('改动可以回退', meta('经 ACP 接入时，代理改过的文件不能由潮线还原；改前改后的对照卡仍会先问你'), '本机')];
     if (tab === 'context') { const mcp = view.lower?.ai?.mcp() || []; // 疑似问题批 F3：原来读的 ai.mcp() 在 createAI 里并不存在（列表永远为空）；现在由 pages/ai.ts 交出 controller 握手时记下的 MCP 服务，按正式类型调用
       const STATUS: Record<string, string> = {connected: '已连接', failed: '连不上', 'needs-auth': '要登录', pending: '连接中', disabled: '关了'};
@@ -213,7 +219,7 @@ export function createSettingsPage({view, plugin}: {view: CompassView; plugin: C
   const tabs = () => h('nav', {class: 'set-tabs', role: 'tablist', 'aria-label': '设置分页'}, PAGES.map(([id, label]) => h('button', {type: 'button', role: 'tab', 'data-settings-act': `page|${id}`, 'aria-selected': String(S.page === id)}, label)));
   const aiTabs = () => h('nav', {class: 'set-aitabs', role: 'tablist', 'aria-label': '指引的分页'}, AI_TABS.map(([id, label]) => h('button', {type: 'button', role: 'tab', 'data-settings-act': `aitab|${id}`, 'aria-selected': String(S.aiTab === id)}, label)));
   function pageBody(): Child{ const p = S.page;
-    if (p === 'guidance') return group('guidance', G.helm(), '指引（AI 助手）', '按接入的步骤排列；每项后面写明存在哪里', [enableRow(), A().enabled ? [aiTabs(), guidance(S.aiTab)] : null]);
+    if (p === 'guidance') return group('guidance', G.helm(), '指引（AI 助手）', '按接入的步骤排列；每项后面写明存在哪里', [enableRow(), geminiNotice(), A().enabled ? [aiTabs(), guidance(S.aiTab)] : null]);
     if (p === 'notes') return group('notes', G.note(), '写在笔记里', `存在 ${CONFIG}，所有设备同步`, notes(), fold(CONFIG, '配置笔记'));
     if (p === 'secret') return group('secret', G.lock(), '日历', '只在这台设备上', secret());
     if (p === 'data') return group('data', G.data(), '数据', '索引、检查与示例', dataGroup());
@@ -242,6 +248,7 @@ export function createSettingsPage({view, plugin}: {view: CompassView; plugin: C
     const parts = path.split('.'), scope = parts[0], key = parts.at(-1)!; let obj = (scope === 'device' ? dev() : scope === 'zotero' ? (plugin.local.zotero ??= {on: true, folder: ''}) : A()) as unknown as Record<string, unknown>;
     for (const k of parts.slice(1, -1)) obj = (obj[k] ??= {}) as Record<string, unknown>;
     const next = v === 'toggle' ? !obj[key] : key === 'archiveDays' ? Number(v) : v; obj[key] = next;
+    if (scope === 'ai' && parts[1] === 'providers' && key === 'on' && next) dismissGeminiRemovedNotice(A());
     await plugin.saveSettings();
     if (scope === 'device') view.applyDevice?.();
     else if (scope === 'zotero') { await plugin.syncZotero?.(); }
@@ -275,6 +282,7 @@ export function createSettingsPage({view, plugin}: {view: CompassView; plugin: C
     if (act === 'page') { S.page = a[0]; S.aiTab = 'vendor'; S.menu = S.rename = S.adding = null; resetScroll = true; }
     else if (act === 'aitab') { S.aiTab = a[0]; resetScroll = true; }
     else if (act === 'card') S.open = S.open === a[0] ? null : a[0];
+    else if (act === 'dismiss-gemini-notice') { if (dismissGeminiRemovedNotice(A())) { await plugin.saveSettings(); plugin.refreshAI(); } }
     else if (act === 'detect') { S.checking = a[0]; refresh(); await plugin.detectAI(true, a[0]); S.checking = null; plugin.refreshAI(); }
     else if (act === 'copy') { void navigator.clipboard?.writeText(a.join('|')); view.frame.feedback('已复制：' + a.join('|')); return true; }
     else if (act === 'menu') S.menu = S.menu === a.join('|') ? null : a.join('|');

@@ -1,11 +1,14 @@
-// Antigravity（agy acp）接入回归检查：预设与跨平台安装命令、既有 6 家基线不变、Windows/POSIX 路径兜底、
+// Antigravity（agy acp）接入与 Gemini CLI 预设移除回归检查：6 家预设与跨平台安装命令、其余 5 家基线不变、
+// 存量 gemini 配置 S1 平滑迁移与畸形容错、旧对话跨家 sessionId 清零与无痛重开、Windows/POSIX 路径兜底、
 // probe -32000 透出 authRequired 与可选 keyAuthMethod、choose xhigh↔Extra 映射、asTool 后置兜底与既有载荷基线、
 // permission 空 optionId 回退 cancelled、Windows 进程树清理、controller commandsCache 切源清空。
-// 纯 Node 运行，不启动本机真实 agy；路径全部使用虚构盘符 X:/Y: 与 /home/u/vault。
+// 纯 Node 运行，不启动本机真实代理；路径全部使用虚构盘符 X:/Y: 与 /home/u/vault。
 // 夹具载荷形态依据 agy 1.6.1 acp 协议实测（initialize、session/new、tool_call、session/request_permission）。
 //   node test/check-ai-agy.mjs
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import path from 'node:path';
+import * as acp from '../src/ai/acp.ts';
 import {asTool, createAcpSession, findCommand, pickOption, PRESETS, probe, PROVIDERS, resolveProvider} from '../src/ai/acp.ts';
 import {createAIController} from '../src/ai/controller.ts';
 import {HOST} from '../src/host.ts';
@@ -41,9 +44,11 @@ async function withPlatformAsync(plat, envPatch, fn) {
   }
 }
 
-// —— 一、预设、跨平台安装命令与既有 6 家供应商基线不变 ——
-await ok('PROVIDERS 含 antigravity 且总数 7 家', () => {
-  assert.equal(PROVIDERS.length, 7);
+// —— 一、预设、跨平台安装命令、移除 Gemini CLI 与其余 5 家供应商基线不变 ——
+await ok('PROVIDERS 共 6 家（已移除 gemini，完整保留 antigravity 及其 Google/GEMINI_API_KEY/gemini-api-key 配置）', () => {
+  assert.equal(PROVIDERS.length, 6);
+  assert.ok(!PROVIDERS.includes('gemini'), 'PROVIDERS 不应再包含 gemini');
+  assert.equal(PRESETS.gemini, undefined, 'PRESETS.gemini 应已移除');
   assert.ok(PROVIDERS.includes('antigravity'));
   assert.deepEqual(PRESETS.antigravity, {
     name: 'Antigravity',
@@ -57,6 +62,11 @@ await ok('PROVIDERS 含 antigravity 且总数 7 家', () => {
     keyAuthMethod: 'gemini-api-key',
     askMode: 'default',
   });
+  const settingsSrc = fs.readFileSync(path.resolve('src/pages/settings.ts'), 'utf8');
+  assert.ok(settingsSrc.includes("'GEMINI.md'"), 'settings.ts 须保留 GEMINI.md 工作说明检测');
+  assert.ok(settingsSrc.includes('Antigravity → Google'), 'settings.ts 须保留 Antigravity → Google');
+  assert.ok(!settingsSrc.includes('Gemini CLI → Google'), 'settings.ts 不应再列 Gemini CLI → Google');
+  assert.ok(!settingsSrc.includes('Gemini CLI、DeepSeek Harness'), 'settings.ts 由谁来拦不应再列 Gemini CLI');
 });
 
 await ok('resolveProvider("antigravity") 跨平台返回对应安装命令（install 保持 string）', () => {
@@ -70,11 +80,10 @@ await ok('resolveProvider("antigravity") 跨平台返回对应安装命令（ins
   assert.equal(u.install, 'curl -fsSL https://antigravity.google/cli/install.sh | bash');
 });
 
-await ok('既有 6 家供应商预设与 resolveProvider 基线完全不变', () => {
+await ok('其余 5 家供应商预设与 resolveProvider 基线完全不变', () => {
   const BASELINE = {
     claude: {name: 'Claude Agent', vendor: 'Anthropic', command: 'claude-agent-acp', args: [], install: 'npm install -g @agentclientprotocol/claude-agent-acp', login: 'claude auth login', keyEnv: 'ANTHROPIC_API_KEY', claudeRules: true},
     codex: {name: 'Codex', vendor: 'OpenAI', command: 'codex-acp', args: [], install: 'npm install -g @agentclientprotocol/codex-acp', login: 'codex login', keyEnv: 'OPENAI_API_KEY', askMode: 'read-only'},
-    gemini: {name: 'Gemini CLI', vendor: 'Google', command: 'gemini', args: ['--experimental-acp'], install: 'npm install -g @google/gemini-cli', login: 'gemini', keyEnv: 'GEMINI_API_KEY'},
     codebuddy: {name: 'CodeBuddy', vendor: '腾讯云', command: 'codebuddy', args: ['--acp'], install: 'npm install -g @tencent-ai/codebuddy-code', login: 'codebuddy', keyEnv: 'CODEBUDDY_API_KEY', askMode: 'default'},
     deepseek: {name: 'DeepSeek Harness', vendor: 'DeepSeek', command: 'dsh', args: ['--profile', 'acp'], install: '', login: '', keyEnv: 'DEEPSEEK_API_KEY',
       unverified: {install: '官方说明没有给出安装命令，请按 DeepSeek Harness 自己的说明安装（潮线没有验证过安装办法）', keyEnv: '这个变量名没有在官方文档里确认；不生效时改用它自己的凭据文件（$DSH_HOME/.credentials.yaml 或 .env）'}},
@@ -940,11 +949,376 @@ await ok('controller.ts：冷启动（conv === null）与切换新对话（conv.
   }
 });
 
+// —— 九、存量 gemini 配置 S1 平滑迁移全分支、畸形容错与提示清除 ——
+await ok('S1 迁移 ①：单开 gemini → 回退 claude、绝不偷开任何预设、删孤儿键、置一次性提示、零触碰 secretStorage', () => {
+  assert.equal(typeof acp.migrateAISettings, 'function', 'acp.ts 须导出纯函数 migrateAISettings');
+  const secretCalls = [];
+  const secretStorage = {
+    getSecret(k) { secretCalls.push(['get', k]); return 'kept-key'; },
+    setSecret(k, v) { secretCalls.push(['set', k, v]); },
+    deleteSecret(k) { secretCalls.push(['del', k]); },
+  };
+  const stored = {
+    enabled: true,
+    provider: 'gemini',
+    providers: {
+      claude: {on: false, command: '', args: '', apiKeySecret: '', name: ''},
+      codex: {on: false, command: '', args: '', apiKeySecret: '', name: ''},
+      gemini: {on: true, command: 'gemini', args: '--experimental-acp', apiKeySecret: 'shared-google-key', name: ''},
+      antigravity: {on: false, command: '', args: '', apiKeySecret: 'shared-google-key', name: ''},
+      codebuddy: {on: false, command: '', args: '', apiKeySecret: '', name: ''},
+      deepseek: {on: false, command: '', args: '', apiKeySecret: '', name: ''},
+      custom: {on: false, command: '', args: '', apiKeySecret: '', name: ''},
+    },
+    extraKeep: 'preserve-me',
+  };
+  const res = acp.migrateAISettings(stored);
+  assert.equal(res.changed, true);
+  assert.equal(res.hadGemini, true);
+  assert.equal(res.geminiOn, true);
+  assert.equal(res.noticeSet, true);
+  assert.equal(res.ai.provider, 'claude');
+  assert.equal('gemini' in res.ai.providers, false, '孤儿键 providers.gemini 须删除');
+  for (const id of PROVIDERS) assert.equal(res.ai.providers[id].on, false, `不得偷开 ${id}`);
+  assert.equal(res.ai.providers.antigravity.apiKeySecret, 'shared-google-key', '保留 antigravity 密钥引用');
+  assert.equal(res.ai.geminiRemovedNotice, true, '单开 gemini 且其余全关时须置一次性提示标记');
+  assert.equal(res.ai.extraKeep, 'preserve-me', '无关字段保持原样');
+  assert.deepEqual(secretCalls, [], '迁移过程绝不触碰 secretStorage');
+  void secretStorage;
+});
+
+await ok('S1 迁移 ②：antigravity + gemini 双开且默认 gemini → 优先回退 antigravity、不偷开其他、不置空供应商提示', () => {
+  assert.equal(typeof acp.migrateAISettings, 'function');
+  const stored = {
+    enabled: true,
+    provider: 'gemini',
+    providers: {
+      claude: {on: false, command: '', args: '', apiKeySecret: '', name: ''},
+      gemini: {on: true, command: '', args: '', apiKeySecret: 'k-gem', name: ''},
+      antigravity: {on: true, command: 'agy', args: 'acp', apiKeySecret: 'k-gem', name: ''},
+    },
+  };
+  const res = acp.migrateAISettings(stored);
+  assert.equal(res.changed, true);
+  assert.equal(res.ai.provider, 'antigravity');
+  assert.equal('gemini' in res.ai.providers, false);
+  assert.equal(res.ai.providers.antigravity.on, true);
+  assert.equal(res.ai.providers.claude.on, false, '不得偷开 claude');
+  assert.equal(res.ai.geminiRemovedNotice, undefined, '仍有已开启供应商时不置空供应商提示');
+  assert.equal(res.noticeSet, false);
+});
+
+await ok('S1 迁移 ③：其余预设已开 + gemini 关（仅清孤儿键）；全关 + provider=gemini（回退 claude 且不置提示）', () => {
+  assert.equal(typeof acp.migrateAISettings, 'function');
+  const r1 = acp.migrateAISettings({
+    enabled: true,
+    provider: 'claude',
+    providers: {
+      claude: {on: true, command: '', args: '', apiKeySecret: '', name: ''},
+      gemini: {on: false, command: '', args: '', apiKeySecret: '', name: ''},
+    },
+  });
+  assert.equal(r1.changed, true);
+  assert.equal(r1.ai.provider, 'claude');
+  assert.equal('gemini' in r1.ai.providers, false);
+  assert.equal(r1.ai.geminiRemovedNotice, undefined);
+
+  const r2 = acp.migrateAISettings({
+    enabled: true,
+    provider: 'gemini',
+    providers: {
+      claude: {on: false, command: '', args: '', apiKeySecret: '', name: ''},
+      gemini: {on: false, command: '', args: '', apiKeySecret: '', name: ''},
+    },
+  });
+  assert.equal(r2.changed, true);
+  assert.equal(r2.ai.provider, 'claude');
+  assert.equal(r2.ai.providers.claude.on, false);
+  assert.equal('gemini' in r2.ai.providers, false);
+  assert.equal(r2.ai.geminiRemovedNotice, undefined);
+
+  // 已迁移干净的再次执行为幂等无变更
+  const r3 = acp.migrateAISettings(r1.ai);
+  assert.equal(r3.changed, false);
+});
+
+await ok('S1 迁移 ④：畸形 localStorage（ai: null / providers: null / providers.gemini: "bad" / 原型键）安全容错不崩不污染', () => {
+  assert.equal(typeof acp.migrateAISettings, 'function');
+  for (const bad of [
+    null,
+    'bad-string',
+    123,
+    [],
+    {provider: 'gemini', providers: null},
+    {provider: 'gemini', providers: 'bad'},
+    {provider: 'toString', providers: {gemini: 'bad', claude: 'corrupt'}},
+    {provider: 'gemini', providers: {gemini: {on: 'yes'}, claude: null}},
+  ]) {
+    const res = acp.migrateAISettings(bad);
+    assert.ok(PROVIDERS.includes(res.ai.provider), `畸形输入 ${JSON.stringify(bad)} 回退后 provider 须合法`);
+    assert.equal('gemini' in res.ai.providers, false);
+    assert.equal('0' in res.ai, false, '不得把字符串拆成索引污染 ai');
+    assert.equal('0' in res.ai.providers.claude, false, '不得把字符串拆成索引污染 providers.claude');
+    for (const id of PROVIDERS) assert.equal(typeof res.ai.providers[id].on, 'boolean');
+  }
+});
+
+await ok('S1 迁移 ⑤：提示标记关闭与开启任一预设自动清除', () => {
+  assert.equal(typeof acp.dismissGeminiRemovedNotice, 'function', 'acp.ts 须导出 dismissGeminiRemovedNotice');
+  const single = acp.migrateAISettings({
+    enabled: true,
+    provider: 'gemini',
+    providers: {claude: {on: false}, gemini: {on: true}},
+  });
+  assert.equal(single.ai.geminiRemovedNotice, true);
+  assert.equal(acp.dismissGeminiRemovedNotice(single.ai), true);
+  assert.equal(single.ai.geminiRemovedNotice, undefined);
+  assert.equal(acp.dismissGeminiRemovedNotice(single.ai), false);
+
+  // 若用户开启了任意预设后再次迁移校验，自动清除遗留提示标记
+  const withNotice = {...single.ai, geminiRemovedNotice: true, providers: {...single.ai.providers, antigravity: {...single.ai.providers.antigravity, on: true}}};
+  const cleared = acp.migrateAISettings(withNotice);
+  assert.equal(cleared.ai.geminiRemovedNotice, undefined);
+  assert.equal(cleared.changed, true);
+});
+
+// —— 十、历史对话打开/续聊回归：移除供应商旧 sessionId 零跨家复用、新开 session/new、插一次提示与边界容错 ——
+await ok('controller.ts：打开并续聊 providerId=gemini 旧会话 → 零跨家 session/load|resume、清零 sessionId 并落盘、用当前供应商 session/new 且不重复插提示', async () => {
+  const prevProviders = HOST.aiProviders;
+  const origMO = globalThis.MutationObserver;
+  const origRAF = globalThis.window?.requestAnimationFrame;
+  globalThis.MutationObserver = class { observe() {} disconnect() {} };
+  globalThis.window = {
+    setTimeout: (f, ms) => setTimeout(f, ms).unref(),
+    clearTimeout: id => clearTimeout(id),
+    requestAnimationFrame: () => 0,
+  };
+  const listeners = new Map();
+  class MiniEl {
+    constructor(tag = 'div') { this.tagName = tag; this.attrs = new Map(); this.children = []; this.ownerDocument = miniDoc; this.nodeType = 1; }
+    setAttribute(k, v) { this.attrs.set(k, String(v)); }
+    getAttribute(k) { return this.attrs.get(k) ?? null; }
+    get lastChild() { return this.children.at(-1) ?? null; }
+    append(...cs) { for (const c of cs) { if (c?.nodeType === 11) this.children.push(...c.children); else this.children.push(c); } }
+    appendChild(c) { this.append(c); return c; }
+    remove() {}
+    getClientRects() { return []; }
+    closest() { return null; }
+  }
+  const miniDoc = {
+    createElement: t => new MiniEl(t),
+    createElementNS: (_, t) => new MiniEl(t),
+    createTextNode: s => ({nodeType: 3, data: s, appendData(x) { this.data += x; }}),
+    createDocumentFragment: () => Object.assign(new MiniEl('#frag'), {nodeType: 11}),
+  };
+  const root = {ownerDocument: miniDoc, querySelector: () => null};
+  let storedConvs = [{
+    id: 'conv-gem-1',
+    title: '旧的 Gemini 对话',
+    created: 1700000000000,
+    updated: 1700000001000,
+    sessionId: 'old-gemini-sid',
+    resumeAt: null,
+    model: 'Gemini CLI · 默认',
+    label: 'Gemini CLI · 默认',
+    providerId: 'gemini',
+    effort: 'high',
+    mode: 'confirm',
+    mentions: [],
+    items: [{role: 'user', text: '旧问题'}, {role: 'ai', model: 'Gemini CLI · 默认', text: '旧回答', tools: [], meta: '', cont: false}],
+  }];
+  const d = {ai: {thread: [], model: 'Antigravity · 默认', agent: '', draft: ''}, ui: {}, settingsR27: {ai: {enabled: true}}};
+  const view = {
+    root,
+    lower: {data: d, ai: {render() {}}},
+    frame: {feedback() {}},
+    frames() {},
+    registerDomEvent(_el, ev, fn) { listeners.set(ev, fn); },
+  };
+  const plugin = {
+    settings: {
+      ai: {
+        enabled: true,
+        provider: 'antigravity',
+        providers: {
+          claude: {on: false, command: '', args: '', apiKeySecret: '', name: ''},
+          codex: {on: false, command: '', args: '', apiKeySecret: '', name: ''},
+          antigravity: {on: true, command: '', args: '', apiKeySecret: '', name: ''},
+          codebuddy: {on: false, command: '', args: '', apiKeySecret: '', name: ''},
+          deepseek: {on: false, command: '', args: '', apiKeySecret: '', name: ''},
+          custom: {on: false, command: '', args: '', apiKeySecret: '', name: ''},
+        },
+        effort: 'high',
+        permission: 'confirm',
+        archiveDays: 30,
+        saveFolder: '收件箱/',
+      },
+    },
+    index: {config: {ai: {askRead: ['日记/'], noWrite: ['潮线/配置.md'], autoWrite: []}}, source: {files: () => []}},
+    vaultRoot: () => 'X:\\Vault',
+    localStore: {
+      load: () => structuredClone(storedConvs),
+      save: (_k, v) => { storedConvs = structuredClone(v); },
+    },
+    aiApiKey: () => '',
+    aiModels: () => null,
+    aiProviderInfo: id => resolveProvider(id),
+  };
+
+  // 使用真实 createAcpSession + 假子进程验证底层 RPC 零 session/load、零 session/resume、改走 session/new
+  const rpcMethods = [];
+  const createCalls = [];
+  await withPlatformAsync('win32', {LOCALAPPDATA: 'X:\\Local'}, async () => {
+    makeFakeEnv({
+      onClientRpc(m, reply) {
+        rpcMethods.push({method: m.method, params: m.params});
+        if (m.method === 'initialize') {
+          reply({jsonrpc: '2.0', id: m.id, result: {protocolVersion: 1, agentInfo: {name: 'Antigravity', version: '1.6.1'}, agentCapabilities: {loadSession: true, sessionCapabilities: {resume: {}}}}});
+        } else if (m.method === 'session/new') {
+          reply({jsonrpc: '2.0', id: m.id, result: {sessionId: 'new-agy-sid'}});
+        } else if (m.method === 'session/prompt') {
+          reply({jsonrpc: '2.0', id: m.id, result: {stopReason: 'end_turn'}});
+        }
+      },
+    });
+    // 同时保留 controller 所需的定时器/RAF
+    globalThis.window.clearTimeout = id => clearTimeout(id);
+    globalThis.window.requestAnimationFrame = () => 0;
+
+    const provider = {
+      caps: {rewind: false},
+      create(opts) {
+        createCalls.push({providerId: opts.providerId, resume: opts.resume});
+        return createAcpSession({
+          ...opts,
+          provider: resolveProvider(opts.providerId, plugin.settings.ai.providers),
+          files: {read: async () => null, write: async () => null},
+        });
+      },
+    };
+    HOST.aiProviders = () => ({antigravity: ['Antigravity', ['默认']]});
+    try {
+      const ctl = createAIController({view, plugin, provider});
+      const onClick = listeners.get('click');
+      // 模拟点开历史对话 conv-gem-1
+      const fakeOpenBtn = {dataset: {ai: 'open', id: 'conv-gem-1'}, closest(sel) { return sel.includes('[data-ai]') ? fakeOpenBtn : null; }};
+      onClick({target: fakeOpenBtn});
+
+      // 打开后持久化记录的 sessionId 已同步清零、providerId 与 label 已刷新、且插入一条清晰 note
+      const afterOpen = storedConvs.find(c => c.id === 'conv-gem-1');
+      assert.ok(afterOpen);
+      assert.equal(afterOpen.sessionId, null, '打开旧 gemini 对话后持久化 sessionId 须同步清零');
+      assert.equal(afterOpen.providerId, 'antigravity', 'providerId 须刷新为当前可用供应商');
+      assert.equal(afterOpen.label, 'Antigravity · 默认', 'label 须刷新为当前供应商标签');
+      const notesAfterOpen = afterOpen.items.filter(x => x.role === 'note');
+      assert.equal(notesAfterOpen.length, 1, '须插入 1 条移除提示 note');
+      assert.match(notesAfterOpen[0].text, /Antigravity/);
+
+      // 续聊第 1 轮：绝不调用 session/load 或 session/resume，且改走 session/new
+      ctl.send('续聊第一句', d);
+      await new Promise(r => setTimeout(r, 80));
+      assert.equal(createCalls.length, 1);
+      assert.equal(createCalls[0].providerId, 'antigravity');
+      assert.equal(createCalls[0].resume, undefined, '严禁把旧 gemini sessionId 传给 resume');
+      assert.equal(rpcMethods.some(r => r.method === 'session/load' || r.method === 'session/resume'), false, '底层 RPC 不得发 session/load 或 session/resume');
+      assert.equal(rpcMethods.filter(r => r.method === 'session/new').length, 1, '须走 session/new 开启新会话');
+
+      // 续聊第 2 轮：不重复插入移除提示
+      ctl.send('续聊第二句', d);
+      await new Promise(r => setTimeout(r, 80));
+      ctl.close();
+      const afterTurn2 = storedConvs.find(c => c.id === 'conv-gem-1');
+      const notesAfterTurn2 = afterTurn2.items.filter(x => x.role === 'note');
+      assert.equal(notesAfterTurn2.length, 1, '续聊第二轮不得重复插入提示');
+      assert.equal(afterTurn2.sessionId, 'new-agy-sid');
+    } finally {
+      HOST.aiProviders = prevProviders;
+      globalThis.MutationObserver = origMO;
+      if (origRAF && globalThis.window) globalThis.window.requestAnimationFrame = origRAF;
+    }
+  });
+});
+
+await ok('controller.ts：无已开启供应商时打开/续聊旧 gemini 对话不崩溃、零启动进程且清零旧 sessionId；畸形会话存储容错', async () => {
+  const prevProviders = HOST.aiProviders;
+  const origMO = globalThis.MutationObserver;
+  const origRAF = globalThis.window?.requestAnimationFrame;
+  globalThis.MutationObserver = class { observe() {} disconnect() {} };
+  globalThis.window = {
+    setTimeout: (f, ms) => setTimeout(f, ms).unref(),
+    clearTimeout: id => clearTimeout(id),
+    requestAnimationFrame: () => 0,
+  };
+  const listeners = new Map();
+  const root = {ownerDocument: {}, querySelector: () => null};
+  let storedConvs = [{
+    id: 'conv-gem-empty',
+    title: '无可用供应商时的旧对话',
+    created: 1700000000000,
+    updated: 1700000001000,
+    sessionId: 'stale-gem-sid-2',
+    resumeAt: null,
+    model: 'Gemini CLI · 默认',
+    label: 'Gemini CLI · 默认',
+    providerId: 'gemini',
+    effort: 'high',
+    mode: 'confirm',
+    mentions: [],
+    items: [{role: 'user', text: '旧问题'}],
+  }];
+  const d = {ai: {thread: [], model: '', agent: '', draft: ''}, ui: {}, settingsR27: {ai: {enabled: false}}};
+  const view = {root, lower: {data: d, ai: {render() {}}}, frame: {feedback() {}}, frames() {}, registerDomEvent(_el, ev, fn) { listeners.set(ev, fn); }};
+  const plugin = {
+    settings: {
+      ai: {
+        enabled: true,
+        provider: 'claude',
+        providers: Object.fromEntries(PROVIDERS.map(id => [id, {on: false, command: '', args: '', apiKeySecret: '', name: ''}])),
+        effort: 'high',
+        permission: 'confirm',
+        archiveDays: 30,
+        saveFolder: '收件箱/',
+      },
+    },
+    index: {config: {ai: {askRead: ['日记/'], noWrite: ['潮线/配置.md'], autoWrite: []}}, source: {files: () => []}},
+    vaultRoot: () => 'X:\\Vault',
+    localStore: {
+      load: () => storedConvs,
+      save: (_k, v) => { storedConvs = structuredClone(v); },
+    },
+    aiApiKey: () => '',
+    aiModels: () => null,
+    aiProviderInfo: id => resolveProvider(id),
+  };
+  let spawnCount = 0;
+  const provider = {caps: {rewind: false}, create() { spawnCount++; throw new Error('无可用供应商时不应创建会话'); }};
+  HOST.aiProviders = () => ({claude: ['Claude Agent', ['默认']]});
+  try {
+    const ctl = createAIController({view, plugin, provider});
+    const onClick = listeners.get('click');
+    const fakeOpenBtn = {dataset: {ai: 'open', id: 'conv-gem-empty'}, closest(sel) { return sel.includes('[data-ai]') ? fakeOpenBtn : null; }};
+    onClick({target: fakeOpenBtn});
+    assert.equal(storedConvs[0].sessionId, null, '无可用供应商时也须清零旧 sessionId');
+    assert.equal(storedConvs[0].items.filter(x => x.role === 'note').length, 1);
+    // 尝试发送不崩溃、不启动任何供应商
+    ctl.send('再发一句', d);
+    assert.equal(spawnCount, 0, '无可用供应商时零启动');
+    // 畸形存储（非数组）也不崩溃
+    storedConvs = 'corrupted-not-array';
+    onClick({target: fakeOpenBtn});
+    ctl.close();
+  } finally {
+    HOST.aiProviders = prevProviders;
+    globalThis.MutationObserver = origMO;
+    if (origRAF && globalThis.window) globalThis.window.requestAnimationFrame = origRAF;
+  }
+});
+
 // 还原全局
 Object.defineProperty(process, 'platform', origPlatform);
 for (const k of Object.keys(process.env)) delete process.env[k];
 Object.assign(process.env, origEnv);
 globalThis.window = origWindow;
 
-console.log(bad ? `✗ 失败 ${bad} / ${n} 项` : `✓ Antigravity ACP 接入：${n} 项全部通过`);
+console.log(bad ? `✗ 失败 ${bad} / ${n} 项` : `✓ Antigravity ACP 与移除 Gemini CLI 回归：${n} 项全部通过`);
 process.exitCode = bad ? 1 : 0;

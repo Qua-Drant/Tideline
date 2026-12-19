@@ -1,0 +1,207 @@
+import YAML, {isMap, YAMLMap} from 'yaml';
+import type {Frontmatter} from '../../src/data/types.ts';
+import {TidelineMcpError} from './config.ts';
+
+const FM_RE = /^---[ \t]*(\r?\n)(?:---|([\s\S]*?)\r?\n---)[ \t]*(\r?\n|$)/;
+const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
+export interface SplitRawFm {
+  hasFm: boolean;
+  rawYaml: string;
+  body: string;
+  eol: '\r\n' | '\n';
+}
+
+export function detectEol(text: string): '\r\n' | '\n' {
+  return text.includes('\r\n') ? '\r\n' : '\n';
+}
+
+export function stripBom(text: string): string {
+  return text.charCodeAt(0) === 0xfeff ? text.slice(1) : text;
+}
+
+export function splitRawFrontmatter(rawText: string): SplitRawFm {
+  const text = stripBom(String(rawText ?? ''));
+  const eol = detectEol(text);
+  const m = FM_RE.exec(text);
+  if (!m) {
+    return {hasFm: false, rawYaml: '', body: text, eol};
+  }
+  const rawYaml = (m[2] ?? '').replace(/\r\n/g, '\n');
+  const body = text.slice(m[0].length);
+  return {hasFm: true, rawYaml, body, eol};
+}
+
+export function parseFrontmatterObject(rawText: string): Frontmatter {
+  const split = splitRawFrontmatter(rawText);
+  if (!split.hasFm || !split.rawYaml.trim()) return {};
+  const doc = YAML.parseDocument(split.rawYaml);
+  if (doc.errors.length > 0) {
+    throw new TidelineMcpError('INVALID_YAML', `Invalid YAML frontmatter: ${doc.errors[0].message}`);
+  }
+  const val = doc.toJS() as unknown;
+  if (val === null || val === undefined) return {};
+  if (typeof val !== 'object' || Array.isArray(val)) {
+    throw new TidelineMcpError('INVALID_YAML', 'YAML frontmatter must be a mapping object.');
+  }
+  return val as Frontmatter;
+}
+
+function isPlainRecord(v: unknown): v is Record<string, unknown> {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return false;
+  const proto = Object.getPrototypeOf(v);
+  return proto === Object.prototype || proto === null;
+}
+
+function deepCloneJson<T>(v: T): T {
+  return v === undefined ? v : (JSON.parse(JSON.stringify(v)) as T);
+}
+
+function eqJson(a: unknown, b: unknown): boolean {
+  return JSON.stringify(a) === JSON.stringify(b);
+}
+
+function assertCleanKeys(obj: unknown): void {
+  if (!obj || typeof obj !== 'object') return;
+  if (Array.isArray(obj)) {
+    for (const item of obj) assertCleanKeys(item);
+    return;
+  }
+  for (const k of Object.getOwnPropertyNames(obj)) {
+    if (FORBIDDEN_KEYS.has(k)) {
+      throw new TidelineMcpError('PROTOTYPE_POLLUTION_DENIED', `Forbidden key "${k}" in frontmatter.`);
+    }
+    assertCleanKeys((obj as Record<string, unknown>)[k]);
+  }
+}
+
+function applyMapDiff(
+  doc: YAML.Document,
+  mapNode: YAMLMap,
+  before: Record<string, unknown>,
+  after: Record<string, unknown>,
+): boolean {
+  let mutated = false;
+
+  // Delete removed keys
+  for (const k of Object.keys(before)) {
+    if (!Object.prototype.hasOwnProperty.call(after, k) || after[k] === undefined) {
+      mapNode.delete(k);
+      mutated = true;
+    }
+  }
+
+  // Add or update changed keys
+  for (const k of Object.keys(after)) {
+    if (FORBIDDEN_KEYS.has(k)) {
+      throw new TidelineMcpError('PROTOTYPE_POLLUTION_DENIED', `Forbidden key "${k}" in frontmatter.`);
+    }
+    const nextVal = after[k];
+    if (nextVal === undefined) {
+      if (mapNode.has(k)) {
+        mapNode.delete(k);
+        mutated = true;
+      }
+      continue;
+    }
+    const hadKey = Object.prototype.hasOwnProperty.call(before, k);
+    const prevVal = before[k];
+    if (hadKey && eqJson(prevVal, nextVal)) {
+      continue;
+    }
+
+    // Preserve nested map comments/order/quotes when both before and after are plain objects
+    const existingNode = mapNode.get(k, true);
+    if (hadKey && isPlainRecord(prevVal) && isPlainRecord(nextVal) && isMap(existingNode)) {
+      if (applyMapDiff(doc, existingNode, prevVal, nextVal)) {
+        mutated = true;
+      }
+      continue;
+    }
+
+    mapNode.set(k, doc.createNode(nextVal));
+    mutated = true;
+  }
+
+  return mutated;
+}
+
+export interface FmUpdateResult {
+  text: string;
+  changed: boolean;
+}
+
+/**
+ * Updates YAML frontmatter in-place using YAML.parseDocument() AST:
+ * - Preserves comments, key order, quote styles, untouched keys, body verbatim, and CRLF/LF EOL.
+ * - Never writes UTF-8 BOM.
+ * - Round-trip validates generated YAML in memory before returning.
+ * - Returns changed=false when no semantic or byte change occurred.
+ */
+export function updateFrontmatterAst(
+  originalText: string,
+  mutate: (fm: Frontmatter) => void,
+): FmUpdateResult {
+  const cleanOriginal = stripBom(originalText);
+  const split = splitRawFrontmatter(cleanOriginal);
+  const eol = split.eol;
+
+  const doc: YAML.Document = YAML.parseDocument(split.hasFm ? split.rawYaml : '');
+  if (doc.errors.length > 0) {
+    throw new TidelineMcpError('INVALID_YAML', `Cannot edit malformed YAML frontmatter: ${doc.errors[0].message}`);
+  }
+
+  const rawBefore = doc.toJS() as unknown;
+  if (rawBefore !== null && rawBefore !== undefined && !isPlainRecord(rawBefore)) {
+    throw new TidelineMcpError('INVALID_YAML', 'YAML frontmatter root must be a key-value mapping.');
+  }
+  const beforeObj: Frontmatter = rawBefore ? deepCloneJson(rawBefore) : {};
+  const workingObj: Frontmatter = deepCloneJson(beforeObj);
+
+  mutate(workingObj);
+  assertCleanKeys(workingObj);
+
+  // Strip undefined entries for comparison
+  const normalizedAfter: Frontmatter = {};
+  for (const [k, v] of Object.entries(workingObj)) {
+    if (v !== undefined) normalizedAfter[k] = v;
+  }
+
+  if (split.hasFm && eqJson(beforeObj, normalizedAfter)) {
+    return {text: cleanOriginal, changed: false};
+  }
+
+  if (!doc.contents || !isMap(doc.contents)) {
+    doc.contents = doc.createNode({}) as YAMLMap;
+  }
+  const mutated = applyMapDiff(doc, doc.contents as YAMLMap, beforeObj, normalizedAfter);
+  if (split.hasFm && !mutated) {
+    return {text: cleanOriginal, changed: false};
+  }
+
+  let yamlBody = '';
+  if (Object.keys(normalizedAfter).length > 0) {
+    yamlBody = doc.toString({lineWidth: 0});
+    if (yamlBody.trim() === '{}') {
+      yamlBody = '';
+    } else if (!yamlBody.endsWith('\n')) {
+      yamlBody += '\n';
+    }
+  }
+
+  // In-memory YAML roundtrip validation before writing to disk
+  if (yamlBody) {
+    const checkDoc = YAML.parseDocument(yamlBody);
+    if (checkDoc.errors.length > 0) {
+      throw new TidelineMcpError('INVALID_YAML', `Serialized YAML failed validation: ${checkDoc.errors[0].message}`);
+    }
+  }
+
+  const fmBlock = (`---\n${yamlBody}---\n`).replace(/\n/g, eol);
+  const nextText = fmBlock + split.body;
+
+  if (nextText === cleanOriginal) {
+    return {text: cleanOriginal, changed: false};
+  }
+  return {text: nextText, changed: true};
+}

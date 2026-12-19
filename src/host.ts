@@ -2,6 +2,7 @@
 // 同一时刻只有一个潮线视图在用（打开命令会复用已有的那个），视图打开时 attach，关闭时 detach 并摘掉原型模块挂的事件。
 // 第 4b 期：HostAI 的 thread（返回 HTML）与 fillThread 换成节点版 threadInto；指引页注释里的 pages/ai.js、controller.js 改成 .ts。
 import type {Clock, Model, ModelPerson, ModelProject, ModelTask} from './data/types.ts';
+import {weekStart, weekEnd, monthEnd} from './data/dates.ts';
 import type {dropTasks} from './data/trash.ts';
 import type {Attrs, Child} from './draw/dom.ts';
 
@@ -141,8 +142,6 @@ export interface Host {
 const WINDOW_EVENTS = new Set(['pointermove', 'pointerup', 'pointercancel']); // 拖动时指针可能离开插件区域
 // requestFrame 排的帧：编号 → [窗口, 那个窗口给的编号]
 const frames = new Map<number, [Window, number]>(); let frameSeq = 0;
-const pad = (n: number) => String(n).padStart(2, '0');
-const iso = (d: Date) => `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())}`;
 
 export const HOST: Host = {
   root: null,
@@ -169,7 +168,7 @@ export const HOST: Host = {
   get innerHeight(){ return this.root?.clientHeight || 0; },
   get bottom(){ return this.root ? this.root.getBoundingClientRect().bottom : 0; },
   // 原型里写死的日期改成按时钟算
-  weekStart(date){ const d = new Date(date + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() - (d.getUTCDay() + 6) % 7); return iso(d); },
-  weekEnd(date){ const d = new Date(HOST.weekStart(date) + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() + 6); return iso(d); },
-  monthEnd(date){ const d = new Date(date + 'T12:00:00Z'); d.setUTCMonth(d.getUTCMonth() + 1, 0); return iso(d); },
+  weekStart,
+  weekEnd,
+  monthEnd,
 };

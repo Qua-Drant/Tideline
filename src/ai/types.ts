@@ -31,10 +31,10 @@ export interface PolicyResult {
 /** 一家 ACP 代理的预设 */
 export interface ProviderPreset {
   name: string; vendor: string; command: string; args: string[];
-  /** 安装与登录命令（显示在设置的供应商卡上；空 = 不给） */
-  install: string; login: string;
-  /** API 密钥交给代理时用的环境变量名 */
-  keyEnv: string;
+  /** 安装与登录命令（显示在设置的供应商卡上；空 = 不给）；Windows 与 Unix 不同时另写 installWin */
+  install: string; installWin?: string; login: string;
+  /** API 密钥交给代理时用的环境变量名；需要显式调 ACP authenticate 切换密钥认证时写 keyAuthMethod */
+  keyEnv: string; keyAuthMethod?: string;
   /** 是 Claude Code：给它传权限规则（它自己读写文件，不经插件） */
   claudeRules?: boolean;
   /** 开会话后切到的“每次改动都问客户端”的权限模式 */
@@ -63,7 +63,7 @@ export interface ProviderConf {
 
 /** probe() 的结果：握手成功（带代理的名称、版本、可选的模型清单）或失败原因 */
 export interface ProbeResult {
-  ok: boolean; error?: string; path?: string | null;
+  ok: boolean; error?: string; authRequired?: boolean; path?: string | null;
   models?: ModelOption[] | null; name?: string; version?: string; protocol?: unknown; auth?: unknown[]; loadSession?: boolean;
 }
 
@@ -100,7 +100,11 @@ export interface AcpSessionResult {
 export interface AcpPermissionOption { optionId: string; kind: string; name?: string }
 
 /** 代理传来的工具参数：policy 看的几项之外，命令可能写在 cmd 或 argv 里 */
-export interface AcpRawInput extends ToolInput { cmd?: string; argv?: unknown }
+export interface AcpRawInput extends ToolInput {
+  cmd?: string; argv?: unknown; CommandLine?: string;
+  Path?: string; Content?: string; filePath?: string; TargetFile?: string; target_file?: string; AbsolutePath?: string;
+  SearchPath?: string; DirectoryPath?: string; directory?: string; dir?: string;
+}
 
 /** 工具调用里的一块内容（type 'diff' 时带改前改后） */
 export interface AcpContentItem { type?: string; path?: string; oldText?: string | null; newText?: string }

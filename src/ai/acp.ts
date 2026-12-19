@@ -1,6 +1,6 @@
 // AI 供应商：ACP（Agent Client Protocol）客户端。0.3 起替代直接打包的 Claude Agent SDK（使用者 2026-11-08 决定）。
 // 插件只做 ACP 的“客户端”：在本机启动一个 ACP 代理程序（stdin / stdout 上逐行 JSON-RPC），工作目录是仓库。
-//   Claude Code → claude-agent-acp；Codex → codex-acp；Gemini CLI → gemini --experimental-acp；CodeBuddy → codebuddy --acp；
+//   Claude Code → claude-agent-acp；Codex → codex-acp；Gemini CLI → gemini --experimental-acp；Antigravity → agy acp；CodeBuddy → codebuddy --acp；
 //   DeepSeek Harness → dsh --profile acp；也可以填任意 ACP 代理的命令。
 // askMode：代理自己的“权限模式”里会把每次改动交给客户端问的那一档。有的代理默认自己放行（CodeBuddy 的 auto、Codex 的 agent），
 //   那样 session/request_permission 不会发过来、潮线的保护名单就管不到，所以开会话后先切到这一档。
@@ -22,12 +22,13 @@ type NodeEnv = Record<string, string | undefined>;
 interface NodeReadable { setEncoding(encoding: 'utf8'): unknown; on(event: 'data', listener: (chunk: string) => void): unknown }
 interface NodeWritable { write(chunk: string): unknown; end(): unknown }
 interface NodeChildProcess {
+  pid?: number;
   stdin: NodeWritable; stdout: NodeReadable; stderr: NodeReadable; kill(): unknown;
   on(event: 'error', listener: (error: Error & {code?: string}) => void): unknown;
   on(event: 'exit', listener: (code: number | null) => void): unknown;
 }
 interface ChildProcessModule {
-  spawn(command: string, args: string[], options: {cwd: string; env: NodeEnv; shell?: boolean; windowsHide: boolean; stdio: ['pipe', 'pipe', 'pipe']}): NodeChildProcess;
+  spawn(command: string, args: string[], options: {cwd?: string; env?: NodeEnv; shell?: boolean; windowsHide: boolean; stdio: ['pipe', 'pipe', 'pipe'] | 'ignore'}): NodeChildProcess;
   execFileSync(file: string, args: string[], options: {encoding: 'utf8'; timeout: number; windowsHide: boolean}): string;
 }
 interface FsModule { existsSync(path: string): boolean; readFileSync(path: string, encoding: 'utf8'): string }
@@ -37,13 +38,14 @@ declare const process: {platform: string; env: NodeEnv};
 // Node 模块在用到时才取（Obsidian 桌面版的渲染进程有 require；测试工具是纯浏览器，不会走到这里）
 const nodeRequire = (name: string): unknown => window.require(name);
 const cp = () => nodeRequire('child_process') as ChildProcessModule, fs = () => nodeRequire('fs') as FsModule, pathm = () => nodeRequire('path') as PathModule, os = () => nodeRequire('os') as OsModule;
-const win = () => process.platform === 'win32';
+const win = () => typeof process !== 'undefined' && process.platform === 'win32';
 
 // 各家的预设：启动命令、安装与登录办法、API 密钥用的环境变量
 export const PRESETS: Record<string, ProviderPreset> = {
   claude: {name: 'Claude Agent', vendor: 'Anthropic', command: 'claude-agent-acp', args: [], install: 'npm install -g @agentclientprotocol/claude-agent-acp', login: 'claude auth login', keyEnv: 'ANTHROPIC_API_KEY', claudeRules: true},
   codex: {name: 'Codex', vendor: 'OpenAI', command: 'codex-acp', args: [], install: 'npm install -g @agentclientprotocol/codex-acp', login: 'codex login', keyEnv: 'OPENAI_API_KEY', askMode: 'read-only'},
   gemini: {name: 'Gemini CLI', vendor: 'Google', command: 'gemini', args: ['--experimental-acp'], install: 'npm install -g @google/gemini-cli', login: 'gemini', keyEnv: 'GEMINI_API_KEY'},
+  antigravity: {name: 'Antigravity', vendor: 'Google', command: 'agy', args: ['acp'], install: 'curl -fsSL https://antigravity.google/cli/install.sh | bash', installWin: 'irm https://antigravity.google/cli/install.ps1 | iex', login: 'agy acp --login', keyEnv: 'GEMINI_API_KEY', keyAuthMethod: 'gemini-api-key', askMode: 'default'},
   codebuddy: {name: 'CodeBuddy', vendor: '腾讯云', command: 'codebuddy', args: ['--acp'], install: 'npm install -g @tencent-ai/codebuddy-code', login: 'codebuddy', keyEnv: 'CODEBUDDY_API_KEY', askMode: 'default'},
   // DeepSeek Harness：官方 README 没写安装命令、也没写 API 密钥的环境变量名。不给可复制的安装命令；
   // 密钥变量名按惯例填 DEEPSEEK_API_KEY，但标明未验证（unverified 里的话会显示在设置的供应商卡上）
@@ -56,21 +58,37 @@ export const PROVIDERS = Object.keys(PRESETS);
 export function resolveProvider(id: string, conf: Record<string, Partial<ProviderConf> | undefined> = {}): ResolvedProvider{
   const p = PRESETS[id] || PRESETS.custom, c = conf[id] || {};
   const args = typeof c.args === 'string' ? splitArgs(c.args) : Array.isArray(c.args) ? c.args : p.args;
-  return {...p, id, command: (c.command || '').trim() || p.command, args: c.args === undefined || c.args === '' ? p.args : args};
+  const install = win() && p.installWin ? p.installWin : p.install;
+  return {...p, id, install, command: (c.command || '').trim() || p.command, args: c.args === undefined || c.args === '' ? p.args : args};
 }
 function splitArgs(s: string | null | undefined): string[]{ const out: string[] = []; for (const m of String(s || '').matchAll(/"([^"]*)"|'([^']*)'|(\S+)/g)) out.push(m[1] ?? m[2] ?? m[3]); return out; }
 
-// 找命令：写了路径就用它；否则 PATH（where / which），再看 npm 全局目录（Obsidian 拿到的 PATH 常常不含它）
-function findCommand(command: string): {path: string | null; error?: string}{
+// 找命令：写了路径就用它；否则 PATH（where / which），再看常见安装目录（Obsidian 拿到的 PATH 常常不含它们）
+export function findCommand(command: string): {path: string | null; error?: string}{
   if (!command) return {path: null, error: '还没有填启动命令'};
   const looksPath = /[\\/]/.test(command);
   if (looksPath) return fs().existsSync(command) ? {path: command} : {path: null, error: `找不到“${command}”`};
   const cands: string[] = [];
-  try { const out = cp().execFileSync(win() ? 'where.exe' : 'which', [command], {encoding: 'utf8', timeout: 5000, windowsHide: true}); cands.push(...out.split(/\r?\n/).map(s => s.trim()).filter(Boolean)); } catch { /* where / which 找不到会报错：接着看 npm 全局目录 */ }
-  if (win()) { const npm = pathm().join(process.env.APPDATA || '', 'npm'); cands.push(...['.cmd', '.exe', '.bat', ''].map(x => pathm().join(npm, command + x))); }
+  try { const out = cp().execFileSync(win() ? 'where.exe' : 'which', [command], {encoding: 'utf8', timeout: 5000, windowsHide: true}); cands.push(...out.split(/\r?\n/).map(s => s.trim()).filter(Boolean)); } catch { /* where / which 找不到会报错：接着看常见安装目录 */ }
+  if (win()) {
+    const dirs = [
+      process.env.APPDATA ? pathm().join(process.env.APPDATA, 'npm') : '',
+      process.env.LOCALAPPDATA ? pathm().join(process.env.LOCALAPPDATA, 'agy', 'bin') : '',
+      process.env.LOCALAPPDATA ? pathm().join(process.env.LOCALAPPDATA, 'Programs', 'Antigravity') : '',
+      process.env.USERPROFILE ? pathm().join(process.env.USERPROFILE, '.local', 'bin') : '',
+    ].filter(Boolean);
+    for (const d of dirs) cands.push(...['.exe', '.cmd', '.bat', ''].map(x => pathm().join(d, command + x)));
+  }
   else cands.push(...['/opt/homebrew/bin', '/usr/local/bin', pathm().join(os().homedir(), '.local/bin'), pathm().join(os().homedir(), '.npm-global/bin')].map(d => pathm().join(d, command)));
-  // Windows：where 会同时列出没有扩展名的 sh 脚本和 .cmd，取能直接运行的那个
-  const ok = cands.filter(c => fs().existsSync(c) && (!win() || /\.(cmd|exe|bat)$/i.test(c)));
+  // Windows：去重（不分大小写），过滤掉不能直接运行的无扩展名脚本；保持目录先后顺序，仅在同一目录内让 .exe 优先于 .cmd / .bat
+  const seen = new Set<string>(), uniq = cands.filter(c => { const k = win() ? c.toLowerCase() : c; if (seen.has(k)) return false; seen.add(k); return true; });
+  const ok = uniq.filter(c => fs().existsSync(c) && (!win() || /\.(exe|cmd|bat)$/i.test(c)));
+  if (win()) {
+    const dirOf = (p: string) => p.replace(/[\\/][^\\/]+$/, '').toLowerCase();
+    const rank = new Map<string, number>();
+    for (const c of ok) { const d = dirOf(c); if (!rank.has(d)) rank.set(d, rank.size); }
+    ok.sort((a, b) => (rank.get(dirOf(a))! - rank.get(dirOf(b))!) || (Number(/\.exe$/i.test(b)) - Number(/\.exe$/i.test(a))));
+  }
   return ok.length ? {path: ok[0]} : {path: null, error: `没有找到 ${command}`};
 }
 
@@ -99,14 +117,14 @@ function connect({path, args, cwd, env, onNotify, onRequest, onExit, onStderr}: 
   const quote = (s: string) => /[\s"&|<>^]/.test(s) ? `"${String(s).replace(/"/g, '""')}"` : s;
   const child = shell ? cp().spawn(quote(path), args.map(quote), {cwd, env, shell: true, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe']})
     : cp().spawn(path, args, {cwd, env, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe']});
-  let buf = '', seq = 0, dead: ConnError | null = null; const waiting = new Map<number | string, {resolve(v: unknown): void; reject(e: unknown): void}>();
+  let buf = '', seq = 0, dead: ConnError | null = null, exited = false; const waiting = new Map<number | string, {resolve(v: unknown): void; reject(e: unknown): void}>();
   const write = (m: RpcMessage) => { if (!dead) try { child.stdin.write(JSON.stringify(m) + '\n'); } catch { /* 管道已经关了：这条消息不发 */ } };
   child.stdout.setEncoding('utf8');
   child.stdout.on('data', (chunk: string) => { buf += chunk; let i; while ((i = buf.indexOf('\n')) >= 0) { const line = buf.slice(0, i).trim(); buf = buf.slice(i + 1); if (!line) continue; let m: RpcMessage; try { m = JSON.parse(line) as RpcMessage; } catch { continue; } void handle(m); } });
   child.stderr.setEncoding('utf8'); child.stderr.on('data', (s: string) => onStderr?.(s));
   const fail = (error: ConnError) => { if (dead) return; dead = error; for (const w of waiting.values()) w.reject(error); waiting.clear(); onExit?.(error); };
   child.on('error', e => fail(e));
-  child.on('exit', code => fail(Object.assign(new Error(`代理程序已退出（${code}）`), {code: 'EXIT'})));
+  child.on('exit', code => { exited = true; fail(Object.assign(new Error(`代理程序已退出（${code}）`), {code: 'EXIT'})); });
   async function handle(m: RpcMessage){
     if (m.method === undefined && m.id !== undefined) { const w = waiting.get(m.id); waiting.delete(m.id); if (!w) return; if (m.error) w.reject(Object.assign(new Error(m.error.message || '代理程序出错'), {rpc: m.error})); else w.resolve(m.result); return; }
     if (m.id === undefined) { onNotify?.(m.method, m.params || {}); return; }
@@ -117,7 +135,26 @@ function connect({path, args, cwd, env, onNotify, onRequest, onExit, onStderr}: 
     call<T = unknown>(method: string, params: unknown, timeout = 0): Promise<T>{ if (dead) return Promise.reject(dead); const id = ++seq; write({jsonrpc: '2.0', id, method, params: params as Record<string, unknown>});
       return new Promise<T>((resolve, reject) => { waiting.set(id, {resolve, reject}); if (timeout) window.setTimeout(() => { if (waiting.delete(id)) reject(new Error('代理程序没有回应')); }, timeout); }); },
     notify(method: string, params: unknown){ write({jsonrpc: '2.0', method, params: params as Record<string, unknown>}); },
-    close(){ dead ??= new Error('closed'); try { child.stdin.end(); } catch { /* 已经关了 */ } try { child.kill(); } catch { /* 已经退出了 */ } },
+    close(){
+      dead ??= new Error('closed');
+      try { child.stdin.end(); } catch { /* 已经关了 */ }
+      const fallback = () => { if (!exited) try { child.kill(); } catch { /* 已经退出了 */ } };
+      const pid = child.pid;
+      if (!exited && win() && typeof pid === 'number' && Number.isInteger(pid) && pid > 0) {
+        const root = process.env.SystemRoot || process.env.SYSTEMROOT || '';
+        const sys = root ? pathm().join(root, 'System32', 'taskkill.exe') : '';
+        const cmd = sys && fs().existsSync(sys) ? sys : 'taskkill';
+        let spawned = false;
+        try {
+          const tk: Partial<Pick<NodeChildProcess, 'on'>> | undefined = cp().spawn(cmd, ['/PID', String(pid), '/T', '/F'], {windowsHide: true, stdio: 'ignore'});
+          spawned = true;
+          tk?.on?.('error', fallback);
+          tk?.on?.('exit', code => { if (code) fallback(); });
+        } catch { /* taskkill 不可用时退回直接结束 */ }
+        if (spawned) return;
+      }
+      fallback();
+    },
     get alive(){ return !dead; },
   };
 }
@@ -131,6 +168,8 @@ export function modelList(configs: AcpConfigOption[] | null | undefined, legacy:
   return raw.filter((m): m is ModelOption => m.value != null && m.value !== '').map(m => seen.get(m.name)! > 1 ? {...m, name: `${m.name} (${m.value})`} : m);
 }
 const CLIENT = {protocolVersion: 1, clientCapabilities: {fs: {readTextFile: true, writeTextFile: true}, terminal: false}, clientInfo: {name: 'tideline', title: '潮线', version: '0.3'}};
+const isAuthError = (e: {message?: string; rpc?: {code?: number}} | null | undefined) =>
+  e?.rpc?.code === -32000 || /auth|log ?in|credential|api[_ ]?key|401/i.test(String(e?.message || ''));
 
 // 检查：只做握手（initialize），不开会话、不花用量
 // models: true 时再开一个空会话读模型清单（使用者在设置里点“检查”或打开这一家时；不发提示，不花用量）
@@ -140,9 +179,18 @@ export async function probe(provider: ResolvedProvider, {cwd, apiKey, models = f
   let stderr = '';
   const c = connect({path: f.path, args: provider.args, cwd: cwd || os().homedir(), env, onRequest: async () => { throw Object.assign(new Error('not supported'), {code: 'NOT_FOUND'}); }, onStderr: s => { stderr += s; }});
   try { const r = await c.call<AcpInitResult>('initialize', CLIENT, 20000);
-    let list: ModelOption[] | null = null;
-    if (models) { try { const s = await c.call<AcpSessionResult | null>('session/new', {cwd: cwd || os().homedir(), mcpServers: []}, 30000); list = modelList(s?.configOptions, s?.models); } catch { /* 读不到模型清单就不给，握手结果照常 */ } }
-    return {ok: true, models: list, path: f.path, name: r.agentInfo?.title || r.agentInfo?.name || provider.name, version: r.agentInfo?.version || '', protocol: r.protocolVersion, auth: (r.authMethods || []).map(a => a.name || a.id), loadSession: !!r.agentCapabilities?.loadSession}; }
+    let list: ModelOption[] | null = null, authRequired = false;
+    if (models) {
+      if (apiKey && provider.keyAuthMethod && (r.authMethods || []).some(a => a.id === provider.keyAuthMethod)) {
+        try { await c.call('authenticate', {methodId: provider.keyAuthMethod}, 20000); }
+        catch (e) { if (isAuthError(e as {message?: string; rpc?: {code?: number}})) authRequired = true; }
+      }
+      if (!authRequired) {
+        try { const s = await c.call<AcpSessionResult | null>('session/new', {cwd: cwd || os().homedir(), mcpServers: []}, 30000); list = modelList(s?.configOptions, s?.models); }
+        catch (e) { if (isAuthError(e as {message?: string; rpc?: {code?: number}})) authRequired = true; }
+      }
+    }
+    return {ok: true, ...(authRequired ? {authRequired: true} : {}), models: list, path: f.path, name: r.agentInfo?.title || r.agentInfo?.name || provider.name, version: r.agentInfo?.version || '', protocol: r.protocolVersion, auth: (r.authMethods || []).map(a => a.name || a.id), loadSession: !!r.agentCapabilities?.loadSession}; }
   catch (e) { return {ok: false, path: f.path, error: String((e as Error).message || e).slice(0, 200) + (stderr ? '：' + stderr.trim().split('\n').pop()!.slice(0, 160) : '')}; }
   finally { c.close(); }
 }
@@ -156,15 +204,35 @@ function claudeRules(lists: Partial<PolicyLists>){
 }
 // ACP 的工具调用 → policy.ts 认得的工具名与参数
 // session/update 里的 tool_call、tool_call_update 也按工具调用读（它们的 content 是内容块数组）
-function asTool(tc: AcpToolCall | AcpSessionUpdate): NormalizedTool{
+export function asTool(tc: AcpToolCall | AcpSessionUpdate): NormalizedTool{
   const raw = tc.rawInput || {}, name = tc._meta?.claudeCode?.toolName || tc.name || '', loc = tc.locations?.[0]?.path, diff = ((tc.content || []) as AcpContentItem[]).find(c => c.type === 'diff');
-  const file = raw.file_path || raw.path || raw.notebook_path || diff?.path || loc;
-  if (tc.kind === 'execute' || /^(Bash|PowerShell|shell|exec)/i.test(name)) return {tool: 'Bash', input: {command: raw.command ?? raw.cmd ?? (Array.isArray(raw.argv) ? raw.argv.join(' ') : tc.title || '')}};
-  if (tc.kind === 'edit' || tc.kind === 'delete' || tc.kind === 'move' || /^(Write|Edit|MultiEdit|NotebookEdit)$/.test(name)) return {tool: /^(Write|Edit|MultiEdit|NotebookEdit)$/.test(name) ? name : 'Write', input: {...raw, file_path: file}, diff};
-  if (tc.kind === 'search' || /^(Grep|Glob|LS)$/.test(name)) return {tool: /^(Grep|Glob|LS)$/.test(name) ? name : 'Grep', input: {...raw, path: raw.path ?? loc ?? ''}};
-  if (tc.kind === 'read' || name === 'Read') return {tool: 'Read', input: {file_path: file}};
+  const file = raw.file_path || raw.path || raw.notebook_path || diff?.path || loc || raw.Path || raw.filePath || raw.TargetFile || raw.target_file || raw.AbsolutePath;
+  if (tc.kind === 'execute' || /^(Bash|PowerShell|shell|exec)/i.test(name) || /^(run_command|execute_command)$/i.test(name)) return {tool: 'Bash', input: {command: raw.command ?? raw.cmd ?? (Array.isArray(raw.argv) ? raw.argv.join(' ') : (raw.CommandLine ?? tc.title) || '')}};
+  if (tc.kind === 'edit' || tc.kind === 'delete' || tc.kind === 'move' || /^(Write|Edit|MultiEdit|NotebookEdit)$/.test(name) || /^(write_file|write_to_file|edit_file|replace_file_content|multi_replace_file_content)$/i.test(name)) return {tool: /^(Write|Edit|MultiEdit|NotebookEdit)$/.test(name) ? name : 'Write', input: {...raw, file_path: file, ...(raw.content === undefined && raw.Content !== undefined ? {content: raw.Content} : {})}, diff};
+  if (tc.kind === 'search' || /^(Grep|Glob|LS)$/.test(name) || /^(grep_search|find_by_name|list_dir|search_files)$/i.test(name)) return {tool: /^(Grep|Glob|LS)$/.test(name) ? name : 'Grep', input: {...raw, path: raw.path ?? loc ?? raw.SearchPath ?? raw.DirectoryPath ?? raw.directory ?? raw.dir ?? raw.Path ?? ''}};
+  if (tc.kind === 'read' || name === 'Read' || /^(read_file|view_file)$/i.test(name)) return {tool: 'Read', input: {file_path: file}};
   if (/^mcp__/.test(name)) return {tool: name, input: raw};
   return {tool: name || tc.kind || 'other', input: raw, other: true};
+}
+
+const THOUGHT_ALIAS: Record<string, string[]> = {
+  xhigh: ['xhigh', 'extra', 'extra_high', 'extra-high'],
+  extra: ['extra', 'xhigh', 'extra_high', 'extra-high'],
+};
+export function pickOption(o: AcpConfigOption | undefined, cat: string, want: string | undefined): string | null{
+  if (!o || !want) return null;
+  const opts = flat(o).map(x => ({v: x.value ?? x.id, n: x.name || ''})).filter((x): x is {v: string; n: string} => x.v != null && x.v !== '');
+  const w = String(want).toLowerCase();
+  const hit = opts.find(x => x.v === want) || opts.find(x => x.v.toLowerCase() === w);
+  if (hit) return hit.v;
+  if (cat === 'thought_level') {
+    const aliases = THOUGHT_ALIAS[w];
+    if (aliases) {
+      const byAlias = opts.find(x => aliases.includes(x.v.toLowerCase()) || aliases.includes(x.n.toLowerCase()));
+      if (byAlias) return byAlias.v;
+    }
+  }
+  return opts.find(x => x.v.toLowerCase().includes(w))?.v || null;
 }
 
 // 一段对话（接口和以前的 claude.js 一样，controller.js 不用知道底下是哪家）
@@ -175,7 +243,7 @@ export function createAcpSession({provider, cwd, model, effort, mode, lists, api
   const policy = (tool: string, input: ToolInput) => decide({tool, input, root: cwd, lists, mode: perm, allowed});
   const flush = () => { if (msgText) onEvent({type: 'text', text: msgText}); msgText = ''; msgId = null; };
   const option = (cat: string) => configs.find(o => o.category === cat || o.id === cat);
-  const choose = (cat: string, want: string | undefined) => { const o = option(cat); if (!o || !want) return null; const vals = (o.options || []).flatMap(x => x.options ? x.options : [x]).map(x => x.value ?? x.id); return vals.find(v => v === want) || vals.find(v => String(v).toLowerCase().includes(String(want).toLowerCase())) || null; };
+  const choose = (cat: string, want: string | undefined) => pickOption(option(cat), cat, want);
   const setConfig = async (cat: string, want: string | undefined) => { const v = choose(cat, want); if (!v || !sessionId) return; try { const r = await conn!.call<{configOptions?: AcpConfigOption[]} | null>('session/set_config_option', {sessionId, configId: option(cat)!.id, value: v}); if (r?.configOptions) configs = r.configOptions; } catch { /* 代理不认这一项：保持原样 */ } };
   let legacy: AcpLegacyModels | null = null; // 旧接口的 models（没有 configOptions 里的模型项时用）
   const modelLabel = () => { const o = option('model'), cur = o ? o.currentValue : legacy?.currentModelId; return modelList(configs, legacy).find(m => m.value === cur)?.name || cur || ''; };
@@ -186,8 +254,9 @@ export function createAcpSession({provider, cwd, model, effort, mode, lists, api
   async function permission({toolCall, options}: {toolCall: AcpToolCall; options: AcpPermissionOption[]}){
     const tc = asTool(toolCall), p = policy(tc.tool, tc.input);
     const pick = (kinds: string[]) => (options.find(o => kinds.includes(o.kind)) || options.find(o => /allow/.test(o.kind) === kinds.some(k => /allow/.test(k))))?.optionId;
-    const allow = (always: boolean) => ({outcome: {outcome: 'selected', optionId: pick(always ? ['allow_always', 'allow_once'] : ['allow_once'])}});
-    const reject = () => ({outcome: {outcome: 'selected', optionId: pick(['reject_once', 'reject_always'])}});
+    const select = (optionId: string | undefined) => optionId ? {outcome: {outcome: 'selected', optionId}} : {outcome: {outcome: 'cancelled'}};
+    const allow = (always: boolean) => select(pick(always ? ['allow_always', 'allow_once'] : ['allow_once']));
+    const reject = () => select(pick(['reject_once', 'reject_always']));
     if (p.decision === 'deny') return reject();
     if (p.decision === 'allow') return allow(false);
     const token: {cancelled?: boolean} = {}; pendingPerm.add(token);
@@ -246,6 +315,9 @@ export function createAcpSession({provider, cwd, model, effort, mode, lists, api
       // 代理的 stderr 只是它自己的日志（如 Claude 的 [authStatus]），不当作出错；只留最后几行，代理意外退出时附在提示里
       onStderr: s => { stderrTail = (stderrTail + s).slice(-600); }});
     const init = await conn.call<AcpInitResult>('initialize', CLIENT, 30000);
+    if (apiKey && P.keyAuthMethod && (init.authMethods || []).some(a => a.id === P.keyAuthMethod)) {
+      await conn.call('authenticate', {methodId: P.keyAuthMethod}, 20000);
+    }
     const caps = init.agentCapabilities || {}, meta = P.claudeRules ? {claudeCode: {options: {settings: claudeRules(lists)}}} : undefined;
     let r: AcpSessionResult | null = null;
     if (resume && caps.sessionCapabilities?.resume) { try { r = await conn.call<AcpSessionResult>('session/resume', {sessionId: resume, cwd, mcpServers: [], _meta: meta}); sessionId = resume; } catch { r = null; } }
@@ -256,7 +328,7 @@ export function createAcpSession({provider, cwd, model, effort, mode, lists, api
     await setModel(model); await setConfig('thought_level', effort);
     onEvent({type: 'init', model: modelLabel(), agent: init.agentInfo?.title || P.name, sessionId, mcp: []});
   }
-  ready = start().catch((e: ConnError & {rpc?: {code?: number}}) => { const auth = e.rpc?.code === -32000 || /auth|log ?in|credential|401/i.test(e.message);
+  ready = start().catch((e: ConnError & {rpc?: {code?: number}}) => { const auth = isAuthError(e);
     onEvent({type: 'error', message: e.message, code: e.code || (auth ? 'AUTH' : ''), provider: P}); throw e; });
   ready.catch(() => {});
   return {

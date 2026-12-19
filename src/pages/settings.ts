@@ -71,17 +71,17 @@ export function createSettingsPage({view, plugin}: {view: CompassView; plugin: C
       row('习惯旁的最近 7 天', mark('device.week', D.week, '习惯旁的最近 7 天')),
       row('悬停功能提示', mark('device.tooltips', D.tooltips, '悬停功能提示'), '本机')]; }
   // ——— 指引（AI 助手）———
-  function enableRow(){ return row('启用 AI 助手', [mark('ai.enabled', A().enabled, '启用 AI 助手'), note('关掉后指引页只留桅顶和提示词库，不启动程序、不联网。开启后，对话里提到的、AI 读到的笔记内容会经由你选的 ACP 代理发给对应的服务商（Claude Agent → Anthropic，Codex → OpenAI，Gemini CLI → Google，CodeBuddy → 腾讯云，DeepSeek Harness → DeepSeek）。')], '本机'); }
+  function enableRow(){ return row('启用 AI 助手', [mark('ai.enabled', A().enabled, '启用 AI 助手'), note('关掉后指引页只留桅顶和提示词库，不启动程序、不联网。开启后，对话里提到的、AI 读到的笔记内容会经由你选的 ACP 代理发给对应的服务商（Claude Agent → Anthropic，Codex → OpenAI，Gemini CLI → Google，Antigravity → Google，CodeBuddy → 腾讯云，DeepSeek Harness → DeepSeek）。')], '本机'); }
   // 每家的默认模型：清单是代理自己报的（点“检查”时读）；“代理默认”= 不改它自己的默认
   function modelRow(id: string, checking: boolean): Child{
-    const ms = modelsOf(plugin, id), cur = defaultModelOf(plugin, id);
-    if (!ms?.length) return [meta(checking ? '正在读取模型清单…' : '还没读到模型清单'), mini(`detect|${id}`, [refreshIcon(), h('span', null, '读取')]), note('读取时会让代理开一个空会话，不发消息、不花用量')];
+    const ms = modelsOf(plugin, id), cur = defaultModelOf(plugin, id), st = plugin.ai.status?.[id];
+    if (!ms?.length) return [meta(checking ? '正在读取模型清单…' : st?.authRequired ? '需先登录后再读取模型清单' : '还没读到模型清单'), mini(`detect|${id}`, [refreshIcon(), h('span', null, '读取')]), note('读取时会让代理开一个空会话，不发消息、不花用量')];
     const opts: Option[] = [['', '代理默认'], ...ms.map((m): Option => [m.value, m.name])];
     return [h('span', {class: 'set-seg set-models'}, opts.map(([v, l]) => h('button', {type: 'button', role: 'radio', 'data-set': `ai.providers.${id}.model|${v}`, 'aria-checked': String(String(cur) === String(v) || (!cur && !v))}, l))), note('指引页的模型菜单里也可以为一段对话另选')];
   }
   function providerCard(id: string): Child{
     const a = A(), P = a.providers || {}, conf = P[id] || {} as Partial<typeof P[string]>, info = plugin.aiProviderInfo(id), st = plugin.ai.status?.[id], open = S.open === id, checking = S.checking === id, name = providerName(plugin, id);
-    const state: Child = !conf.on ? h('span', null, '关') : checking ? h('span', null, '检查中…') : !st ? h('span', null, '还没检查') : !st.ok ? h('span', {class: 'is-bad'}, st.error || '没有回应') : [h('span', null, st.name || ''), h('span', {class: 'mono'}, st.version || '')];
+    const state: Child = !conf.on ? h('span', null, '关') : checking ? h('span', null, '检查中…') : !st ? h('span', null, '还没检查') : !st.ok ? h('span', {class: 'is-bad'}, st.error || '没有回应') : st.authRequired ? h('span', {class: 'is-bad'}, '需登录') : [h('span', null, st.name || ''), h('span', {class: 'mono'}, st.version || '')];
     const preset = PRESETS[id];
     const body: Child = open ? h('div', {class: 'sp-body'},
       id === 'custom' ? row('名称', h('form', {class: 'set-inline', 'data-settings-form': `pname|${id}`}, h('input', {name: 'v', value: conf.name || '', placeholder: '在模型菜单里显示的名字', 'aria-label': '名称'})), '本机') : null,
@@ -90,7 +90,7 @@ export function createSettingsPage({view, plugin}: {view: CompassView; plugin: C
       conf.on ? row('默认模型', modelRow(id, checking), '本机') : null,
       info.install ? row('安装', [h('span', {class: 'set-code'}, info.install), mini(`copy|${info.install}`, '复制')], '终端')
         : info.unverified?.install ? row('安装', h('span', {class: 'set-meta', 'data-unverified': 'install'}, info.unverified.install), '未验证') : null,
-      info.login ? row('登录', [h('span', {class: 'set-code'}, info.login), mini(`copy|${info.login}`, '复制'), note('用它自己的登录，凭据不经过潮线')], '各家程序自己保存') : null,
+      info.login ? row('登录', [h('span', {class: 'set-code'}, info.login), mini(`copy|${info.login}`, '复制'), note(st?.authRequired ? '还没登录，先在终端运行这条命令登录，再点一次“检查”' : '用它自己的登录，凭据不经过潮线', st?.authRequired ? 'is-bad' : '')], '各家程序自己保存') : null,
       info.keyEnv ? row('API 密钥（可选）', [h('span', {class: 'set-secret', 'data-secret-slot': id}), note(`填了就按 API 用量计费（作为 ${info.keyEnv} 交给代理）；存在 Obsidian 的密钥库里，不同步`), info.unverified?.keyEnv ? h('small', {class: 'set-note is-warn', 'data-unverified': 'keyEnv'}, info.unverified.keyEnv) : null], '私密') : null,
       row('数据去向', meta(`对话里提到的、代理读到的笔记内容会发给 ${info.vendor || '这个代理对应的服务'}`), '')) : null;
     return h('li', {class: `set-provider hand-panel ${open ? 'is-open' : ''}`},
@@ -114,14 +114,15 @@ export function createSettingsPage({view, plugin}: {view: CompassView; plugin: C
       // P2-4：如实写出各家由谁拦。潮线只能在代理发来许可请求（或请潮线代读代写文件）时按三档与名单决定；代理自己直接读写时拦不到
       row('由谁来拦', h('ul', {class: 'set-note set-guard-who', 'data-guard-who': true},
         h('li', null, h('b', null, 'Claude Agent'), '：三档权限、“读取前先问”“不能改”由潮线交给它运行的 Claude Code 当规则执行，它自己读写文件时也会先问或拒绝；对照卡由潮线出。'),
-        h('li', null, h('b', null, 'Codex、CodeBuddy'), '：开对话时潮线把代理切到“改动先问”的模式，改动、运行命令经潮线的三档与名单决定；代理自己读文件通常不问，“读取前先问”不一定拦得到。'),
+        h('li', null, h('b', null, 'Codex、CodeBuddy、Antigravity'), '：开对话时潮线把代理切到“改动先问”的模式，改动、运行命令经潮线的三档与名单决定；代理自己读文件通常不问，“读取前先问”不一定拦得到。'),
         h('li', null, h('b', null, 'Gemini CLI、DeepSeek Harness、自定义'), '：只有代理主动请求许可、或请潮线代读代写文件时才拦得到；其余取决于代理自己的设置。')), ''),
       row('改动可以回退', meta('经 ACP 接入时，代理改过的文件不能由潮线还原；改前改后的对照卡仍会先问你'), '本机')];
     if (tab === 'context') { const mcp = view.lower?.ai?.mcp() || []; // 疑似问题批 F3：原来读的 ai.mcp() 在 createAI 里并不存在（列表永远为空）；现在由 pages/ai.ts 交出 controller 握手时记下的 MCP 服务，按正式类型调用
       const STATUS: Record<string, string> = {connected: '已连接', failed: '连不上', 'needs-auth': '要登录', pending: '连接中', disabled: '关了'};
+      const ctxFile = ['CLAUDE.md', 'AGENTS.md', 'GEMINI.md'].find(f => plugin.writer.exists?.(f));
       return [row('自动附带当前页的内容', [mark('ai.attach', (a as typeof a & {attach?: boolean}).attach, '自动附带当前页的内容'), note('日记正文不会自动附带')], '本机'),
-        row('工作说明', [h('span', {class: 'set-code'}, 'CLAUDE.md · AGENTS.md'), plugin.writer.exists?.('CLAUDE.md') ? fold('CLAUDE.md', '工作说明') : note('仓库里还没有这两篇')], '仓库本身'),
-        row('技能与命令', [h('span', {class: 'set-code'}, '.claude/skills/ · .claude/commands/'), note('对话里输入 / 列出')], '同步'),
+        row('工作说明', [h('span', {class: 'set-code'}, 'CLAUDE.md · AGENTS.md · GEMINI.md'), ctxFile ? fold(ctxFile, '工作说明') : note('仓库里还没有这几篇')], '仓库本身'),
+        row('技能与命令', [h('span', {class: 'set-code'}, '.claude/skills/ · .claude/commands/ · .agents/skills/'), note('对话里输入 / 列出')], '同步'),
         row('MCP 服务', mcp.length ? [mcp.map(m => h('span', {class: 'set-chip hand-pill'}, `${m.name.replace(/^claude\.ai /, '')} · ${STATUS[m.status] || m.status}`)), note('用之前都会先问你')] : meta('发出第一句话后显示'), '各家程序')]; }
     return [row('发送方式', seg('ai.send', [['enter', '回车发送'], ['mod', 'Ctrl + 回车发送']], a.send), '本机'),
       row('自动归档', seg('ai.archiveDays', [[7, '7 天'], [30, '30 天'], [90, '90 天'], [0, '不归档']], a.archiveDays), '本机'),

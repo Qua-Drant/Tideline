@@ -11,7 +11,7 @@
 - 八页：今日（`pages/today.ts`）、思索（`pages/thought.ts`，周规划 + 想法星空）、指引（`pages/ai.ts`，提示词库 + AI 对话）、任务（`draw/proto/paper-tasks.ts` + `ui/task-plus.ts`：优先级、日期与重复、子任务、检查项、拖放、批量、到点提醒）、项目（`paper-projects.ts`）、复盘（`paper-review.ts`：日/周/季）、知识库（`paper-library-r25.ts`，含 Zotero Integration 导入文件夹，`data/zotero.ts`）、大脑（`paper-brain-r31.ts`）。`frame.ts` 的 `READY` 里八页全部启用。
 - 目标（`ui/goals.ts`）、人物与邮包/见面（`ui/people.ts`）。
 - 日历 iCal 订阅（`data/calendar.ts`、`data/ical.ts`）：本机缓存，按间隔刷新，单次联网 60 秒上限。
-- AI 助手（`src/ai/`，经 ACP 接本机代理：Claude Agent、Codex、Gemini CLI、CodeBuddy、DeepSeek Harness、自定义），三档权限 + 三张保护名单。
+- AI 助手（`src/ai/`，经 ACP 接本机代理：Claude Agent、Codex、Gemini CLI、Antigravity、CodeBuddy、DeepSeek Harness、自定义），三档权限 + 三张保护名单。
 - 首次起航与示例航程（`pages/onboarding.ts`、`data/examples.ts`），升级纸条（`src/changes.ts`），潮线自己的设置页（`pages/settings.ts`），纸/夜航配色、字号、过场开关、弹出窗口。
 
 ## 最近四个质量批

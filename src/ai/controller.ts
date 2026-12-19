@@ -20,6 +20,7 @@ import {plainText as T, plainAttr as A} from './html-text.ts';
 import {lineDiff} from './diff.ts';
 import type {DiffRow} from './diff.ts';
 import {relPath, DEFAULT_LISTS} from './policy.ts';
+import {PRESETS, PROVIDERS} from './acp.ts';
 import {HOST} from '../host.ts';
 import type {AcpSession, AIProviderFactory, AskAnswer, AskRequest, PermissionMode, ResolvedProvider, SessionEvent, ToolInput} from './types.ts';
 import type {Model, ModelAI} from '../data/types.ts';
@@ -94,22 +95,52 @@ export function createAIController({view, plugin, provider}: {view: CompassView;
   const vaultRoot = () => plugin.vaultRoot();
   const rel = (p: string) => relPath(p, vaultRoot()) ?? String(p);
   // 模型菜单里的“供应商 · 模型” → 哪一家、哪个模型（“默认”就不改代理自己的默认）
-  const pickOf = (label: string | null | undefined) => { const [name, model = ''] = String(label || '').split(' · '), list = HOST.aiProviders?.() || {}, ids = Object.keys(list);
+  const hasPreset = (id: unknown): id is string => typeof id === 'string' && Object.prototype.hasOwnProperty.call(PRESETS, id);
+  const enabledIds = (): string[] => {
+    const P = settings()?.providers;
+    if (P && typeof P === 'object') return PROVIDERS.filter(id => P[id]?.on === true);
+    return Object.keys(HOST.aiProviders?.() || {}).filter(hasPreset);
+  };
+  const activeTarget = (): {id: string; name: string; label: string} | null => {
+    const on = enabledIds();
+    if (!on.length) return null;
+    const list = HOST.aiProviders?.() || {}, pref = settings()?.provider;
+    const id = hasPreset(pref) && on.includes(pref) ? pref : on[0];
+    const entry = list[id];
+    const name = entry?.[0] || (id === 'custom' ? (settings()?.providers?.custom?.name || '').trim() || PRESETS.custom.name : PRESETS[id].name);
+    const firstModel = entry?.[1]?.[0] || '默认';
+    return {id, name, label: `${name} · ${firstModel}`};
+  };
+  const REMOVED_NOTICE_RE = /^原供应商预设已移除/;
+  const isRemovedGeminiLabel = (label: unknown): boolean => typeof label === 'string' && /^Gemini CLI(?:\s*·|$)/.test(label.trim());
+  const findRemovedNote = (items: ConvItem[]): NoteItem | null => {
+    for (let i = items.length - 1; i >= 0; i--) {
+      if (items[i].role === 'user') break;
+      if (items[i].role === 'note' && REMOVED_NOTICE_RE.test((items[i] as NoteItem).text)) return items[i] as NoteItem;
+    }
+    return null;
+  };
+  const pickOf = (label: string | null | undefined) => { const [name, model = ''] = String(label || '').split(' · '), list = HOST.aiProviders?.() || {}, on = enabledIds(), ids = Object.keys(list).filter(k => hasPreset(k) && (!settings()?.providers || on.includes(k)));
     const id = ids.find(k => list[k][0] === name || (k === 'claude' && name === 'Claude Code')) || // 0.9.5 前这一家叫 Claude Code：旧对话的标签照样认
-      (list[settings().provider] ? settings().provider : ids[0]) || 'claude';
-    const live = (plugin.aiModels?.(id) || plugin.ai?.models?.[id])?.find(m => m.name === model);
+      (hasPreset(settings().provider) && on.includes(settings().provider) ? settings().provider : on[0]) || '';
+    const live = id ? (plugin.aiModels?.(id) || plugin.ai?.models?.[id])?.find(m => m.name === model) : undefined;
     return {id, model: live ? live.value : MODELS[model] || (model && model !== '默认' ? model : (id === 'claude' ? settings().model : null))}; };
   const canRewind = () => provider.caps?.rewind !== false;
 
   // —— 本机存储的对话列表 ——
-  const loadAll = (): SavedConv[] => { try { return (plugin.localStore.load(STORE) || []) as SavedConv[]; } catch { return []; } };
+  const loadAll = (): SavedConv[] => {
+    try {
+      const raw = plugin.localStore.load(STORE);
+      return Array.isArray(raw) ? raw.filter((x): x is SavedConv => !!x && typeof x === 'object' && typeof (x as SavedConv).id === 'string') : [];
+    } catch { return []; }
+  };
   // 存的是“那一段”对话（不是存的时候正好打开着的那段）：切到别的对话前也会先存
   function saveSoon(c = conv){ window.clearTimeout(saveTimer); saveTimer = window.setTimeout(() => saveNow(c), 400); }
-  function saveNow(c = conv){
+  function saveNow(c = conv, keepUpdated = false){
     if (!c) return;
     // 回退到一句不剩的对话：从列表里拿掉
     if (!c.items.some(x => x.role === 'user')) { const all = loadAll(); if (all.some(x => x.id === c.id)) try { plugin.localStore.save(STORE, all.filter(x => x.id !== c.id)); } catch { /* 本机存储写不进去：这次不存 */ } return; }
-    c.updated = Date.now();
+    if (!keepUpdated) c.updated = Date.now();
     const plain: SavedConv = {id: c.id, title: c.title, created: c.created, updated: c.updated, sessionId: c.sessionId, resumeAt: c.resumeAt || null, model: c.model, label: c.label, providerId: c.providerId || null, effort: c.effort, mode: c.mode, mentions: [...c.mentions],
       items: c.items.map((x): ConvItem => x.role === 'card' ? {role: 'card', id: x.id, kind: x.kind, title: x.title, answer: x.answer || 'deny', doneText: x.doneText || `没有回答：${x.title}`} : x.role === 'ai' ? {role: 'ai', model: x.model, text: x.text, tools: x.tools.map(t => ({...t, state: t.state === 'running' ? 'failed' : t.state})), meta: x.meta, cont: x.cont} : {...x})};
     const all = loadAll().filter(x => x.id !== c.id); all.unshift(plain);
@@ -269,11 +300,32 @@ export function createAIController({view, plugin, provider}: {view: CompassView;
   // —— 会话 ——
   function fresh(d: ChatModel): Conv { return {id: uid(), d, ref: d.ai.thread, items: [], title: '', created: Date.now(), updated: Date.now(), sessionId: null, resumeAt: null, model: d.ai.model || 'Claude', label: d.ai.model,
     effort: settings().effort, mode: settings().permission, mentions: new Set(), busy: false, session: null, current: null}; }
-  function ensure(d: ChatModel): Conv & {session: AcpSession} {
+  function resetRemovedProvider(c: Conv, d: ChatModel, persist: boolean){
+    c.sessionId = null; c.resumeAt = null;
+    const target = activeTarget();
+    const noteText = target
+      ? `原供应商预设已移除，已改用 ${target.name} 开始新会话`
+      : '原供应商预设已移除，当前没有已启用的供应商，请在设置 › 指引中启用其他预设或使用自定义';
+    if (target) {
+      c.providerId = target.id; c.label = target.label; c.model = target.label; d.ai.model = target.label;
+    } else {
+      c.providerId = null; c.label = ''; c.model = ''; d.ai.model = '';
+    }
+    const existing = findRemovedNote(c.items);
+    if (existing) existing.text = noteText;
+    else c.items.push({role: 'note', text: noteText});
+    if (persist) saveNow(c, true);
+  }
+  function ensure(d: ChatModel): (Conv & {session: AcpSession}) | null {
     if (!conv || conv.ref !== d.ai.thread) { if (conv) { window.clearTimeout(saveTimer); saveNow(conv); } closeSession(); conv = fresh(d); }
     const c = conv;
     if (!c.session) {
-      const pick = pickOf(c.label || d.ai.model); c.providerId = pick.id;
+      const prevProviderId = c.providerId;
+      if ((prevProviderId !== undefined && !hasPreset(prevProviderId)) || isRemovedGeminiLabel(c.label)) resetRemovedProvider(c, d, true);
+      const pick = pickOf(c.label || d.ai.model);
+      if (!hasPreset(pick.id)) { c.sessionId = null; c.resumeAt = null; return null; }
+      if (!hasPreset(prevProviderId) || prevProviderId !== pick.id) { c.sessionId = null; c.resumeAt = null; }
+      c.providerId = pick.id;
       c.session = provider.create({providerId: pick.id, cwd: vaultRoot(), model: pick.model ?? undefined, effort: c.effort, mode: c.mode, lists: lists(), apiKey: plugin.aiApiKey?.(pick.id),
         resume: c.sessionId || undefined, resumeAt: c.resumeAt || undefined, onEvent: e => onEvent(c, e), ask: q => askUser(c, q)});
       c.resumeAt = null; // 截断只做一次：之后那段会话记录本身就截好了
@@ -337,12 +389,14 @@ export function createAIController({view, plugin, provider}: {view: CompassView;
   // —— 发送（原型的 send 在清空草稿前调这里）——
   function send(text: string, model: Model){
     const d = model as ChatModel;
-    let c = ensure(d); const mentions = resolveMentions(text);
+    let c = ensure(d);
+    if (!c) { refresh(); return; }
+    const mentions = resolveMentions(text);
     // 模型菜单里换了模型：同一家就地换；换了一家，就关掉旧会话、新开一段（旧代理记得的上下文带不过去）
     if (d.ai.model && d.ai.model !== c.label) {
       const pick = pickOf(d.ai.model);
-      if (pick.id !== c.providerId) { closeSession(); c.sessionId = null; c.label = d.ai.model; c.items.push({role: 'note', text: `换到 ${d.ai.model.split(' · ')[0]}，从这里开始是新的一段会话`}); c = ensure(d); }
-      else { c.label = d.ai.model; if (pick.model) void c.session.setModel?.(pick.model); }
+      if (hasPreset(pick.id) && pick.id !== c.providerId) { closeSession(); c.sessionId = null; c.label = d.ai.model; c.items.push({role: 'note', text: `换到 ${d.ai.model.split(' · ')[0]}，从这里开始是新的一段会话`}); c = ensure(d); if (!c) { refresh(); return; } }
+      else if (hasPreset(pick.id)) { c.label = d.ai.model; if (pick.model) void c.session.setModel?.(pick.model); }
     }
     for (const p of mentions) { c.mentions.add(p); c.session.allowed.add(p); }
     let prompt = text;
@@ -369,9 +423,13 @@ export function createAIController({view, plugin, provider}: {view: CompassView;
   function open(id: string | undefined){
     const saved = loadAll().find(c => c.id === id); if (!saved) return;
     const d = view.lower!.data as ChatModel; if (conv) { window.clearTimeout(saveTimer); saveNow(conv); } closeSession();
-    d.ai.thread = [{role: 'user', text: saved.title}]; d.ui.aiView = 'chat'; if (saved.label) d.ai.model = saved.label;
-    conv = {...fresh(d), ...saved, d, ref: d.ai.thread, mentions: new Set(saved.mentions || []), busy: false, session: null, current: null, lastAssistant: findLast(saved.items, (x): x is UserItem => x.role === 'user')?.after ?? null};
+    const safeItems = Array.isArray(saved.items) ? saved.items.filter((x): x is ConvItem => !!x && typeof x === 'object' && typeof x.role === 'string') : [];
+    const safeMentions = Array.isArray(saved.mentions) ? saved.mentions.filter((x): x is string => typeof x === 'string') : [];
+    const safeTitle = typeof saved.title === 'string' ? saved.title : '';
+    d.ai.thread = [{role: 'user', text: safeTitle}]; d.ui.aiView = 'chat'; if (typeof saved.label === 'string' && saved.label) d.ai.model = saved.label;
+    conv = {...fresh(d), ...saved, title: safeTitle, items: safeItems, d, ref: d.ai.thread, mentions: new Set(safeMentions), busy: false, session: null, current: null, lastAssistant: findLast(safeItems, (x): x is UserItem => x.role === 'user')?.after ?? null};
     conv.lastAssistant = null; // 接着聊时由会话记录接上，下一句的回退点等新回答来了再记
+    if (!hasPreset(saved.providerId) || isRemovedGeminiLabel(saved.label)) resetRemovedProvider(conv, d, true);
     panel = false; view.lower!.ai?.render?.(); refresh();
   }
   // —— 回退 ——
@@ -379,7 +437,7 @@ export function createAIController({view, plugin, provider}: {view: CompassView;
     if (!conv || conv.busy) return; const u = conv.items[at]; if (!u || u.role !== 'user') return;
     conv.items = conv.items.filter(x => x.role !== 'rewind');
     const r: RewindItem = {role: 'rewind', at, text: u.text, checking: true}; conv.items.push(r); conv.toEnd = true; refresh();
-    try { const c = ensure(conv.d), res = await c.session.rewindFiles(u.uuid, true) as RewindResult | null; r.files = res?.filesChanged || []; r.stats = res; if (res && res.canRewind === false && r.files.length) r.error = res.error || '这一句之前的文件留底找不到了，只能回到对话的这个位置'; }
+    try { const c = ensure(conv.d); if (!c) throw new Error('当前没有已启用的供应商'); const res = await c.session.rewindFiles(u.uuid, true) as RewindResult | null; r.files = res?.filesChanged || []; r.stats = res; if (res && res.canRewind === false && r.files.length) r.error = res.error || '这一句之前的文件留底找不到了，只能回到对话的这个位置'; }
     catch (e) { r.files = []; r.error = '查不到这之后改过的文件（' + String((e as Error | null)?.message || e).slice(0, 80) + '），只能回到对话的这个位置'; }
     r.checking = false; conv.toEnd = true; refresh();
   }
@@ -418,6 +476,7 @@ export function createAIController({view, plugin, provider}: {view: CompassView;
     else if (slash) {
       if (!commandsCache) {
         const d = view.lower!.data as ChatModel; const c = ensure(d);
+        if (!c) return;
         const p = c.session.commands().then(cs => { const list = cs || []; if (commandsCache === p) commandsCache = list.length ? list : null; return list; }, () => { if (commandsCache === p) commandsCache = null; return []; });
         commandsCache = p;
       }

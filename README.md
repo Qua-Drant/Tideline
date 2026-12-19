@@ -100,7 +100,7 @@
 
 - **本地工作流**：今日、任务、项目、知识库与复盘可离线使用，无需注册潮线账号或付费。潮线没有广告或遥测。
 - **日历订阅（可选）**：添加 iCal 地址后，潮线按设定的间隔请求该地址，并把日程缓存到本机。
-- **AI 助手（可选，默认关闭）**：指引页本身不包含任何 AI 模型或 SDK，而是一个 [ACP（Agent Client Protocol）](https://agentclientprotocol.com) 客户端，预设了 Claude Agent（`claude-agent-acp`）、Codex、Gemini CLI、Antigravity（`agy acp`）、CodeBuddy、DeepSeek Harness，也可以填自定义命令。先按各家说明安装并登录代理，再到「设置 › 指引」打开「启用 AI 助手」，在「供应商」里开启并点「检查」。启用后，潮线会启动你自行安装的命令行代理，把提示词和你选择附带的笔记信息交给它；代理可能按自身权限读取文件或调用工具，并把所需内容发给对应服务商（Claude Agent → Anthropic，Codex → OpenAI，Gemini CLI → Google，Antigravity → Google，CodeBuddy → 腾讯云，DeepSeek Harness → DeepSeek）。**这些是第三方服务，可能需要注册账号并付费**；账号、费用与数据处理方式取决于所选代理及服务商。
+- **AI 助手（可选，默认关闭）**：指引页本身不包含任何 AI 模型或 SDK，而是一个 [ACP（Agent Client Protocol）](https://agentclientprotocol.com) 客户端，预设了 Claude Agent（`claude-agent-acp`）、Codex、Antigravity（`agy acp`）、CodeBuddy、DeepSeek Harness，也可以填自定义命令。先按各家说明安装并登录代理，再到「设置 › 指引」打开「启用 AI 助手」，在「供应商」里开启并点「检查」。启用后，潮线会启动你自行安装的命令行代理，把提示词和你选择附带的笔记信息交给它；代理可能按自身权限读取文件或调用工具，并把所需内容发给对应服务商（Claude Agent → Anthropic，Codex → OpenAI，Antigravity → Google，CodeBuddy → 腾讯云，DeepSeek Harness → DeepSeek）。**这些是第三方服务，可能需要注册账号并付费**；账号、费用与数据处理方式取决于所选代理及服务商。
 - **仓库以外的访问**：只有启用 AI 助手之后（设置里打开，或首次起航第 3 步打开），潮线才会在系统路径及常见安装目录查找外部代理程序并启动它；新装的潮线默认不查找、不启动。从 0.9.x 升级的设备保留原来的开关（旧版默认开启），可以在「设置 › 指引」里关掉。外部代理进程的文件访问由代理权限和操作系统决定。
 - **API 密钥**：插件内的密钥选择依赖 Obsidian 1.11.4 起提供的密钥库。潮线保存密钥的引用，启动或检查对应代理时通过环境变量传递密钥。
 - **对话记录**：潮线把对话列表保存在 Obsidian 的本机存储中。代理或服务商可能另行保存会话，具体以其说明为准。你主动另存的对话会成为仓库笔记。

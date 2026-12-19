@@ -1,14 +1,39 @@
-// Antigravity（agy acp）接入回归检查：预设与跨平台安装命令、既有 6 家基线不变、Windows/POSIX 路径兜底、
+// Antigravity（agy acp）接入与 Gemini CLI 预设移除回归检查：6 家预设与跨平台安装命令、其余 5 家基线不变、
+// 存量 gemini 配置 S1 平滑迁移与畸形容错、旧对话跨家 sessionId 清零与无痛重开、Windows/POSIX 路径兜底、
 // probe -32000 透出 authRequired 与可选 keyAuthMethod、choose xhigh↔Extra 映射、asTool 后置兜底与既有载荷基线、
 // permission 空 optionId 回退 cancelled、Windows 进程树清理、controller commandsCache 切源清空。
-// 纯 Node 运行，不启动本机真实 agy；路径全部使用虚构盘符 X:/Y: 与 /home/u/vault。
+// 纯 Node 运行，不启动本机真实代理；路径全部使用虚构盘符 X:/Y: 与 /home/u/vault。
 // 夹具载荷形态依据 agy 1.6.1 acp 协议实测（initialize、session/new、tool_call、session/request_permission）。
 //   node test/check-ai-agy.mjs
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import {registerHooks} from 'node:module';
 import path from 'node:path';
+import * as acp from '../src/ai/acp.ts';
 import {asTool, createAcpSession, findCommand, pickOption, PRESETS, probe, PROVIDERS, resolveProvider} from '../src/ai/acp.ts';
 import {createAIController} from '../src/ai/controller.ts';
 import {HOST} from '../src/host.ts';
+
+// 仅用于加载 src/main.ts 与 src/pages/onboarding.ts 的最小 obsidian 替身（纯 Node 零构建依赖）
+const OBSIDIAN_STUB = 'data:text/javascript,' + encodeURIComponent(`
+export class Plugin {
+  constructor(app, manifest) { this.app = app; this.manifest = manifest; }
+  async loadData() { return this.app._data; }
+  async saveData(d) { this.app._saveDataCalls.push(structuredClone(d)); this.app._data = structuredClone(d); }
+  addSettingTab() {} registerView() {} addRibbonIcon() {} addCommand() {} registerEvent() {} registerInterval() {}
+}
+export class PluginSettingTab { constructor(app, plugin) { this.app = app; this.plugin = plugin; } }
+export class Setting { setName() { return this; } setDesc() { return this; } addButton() { return this; } addDropdown() { return this; } }
+export class ItemView {}
+export class MarkdownView {}
+export class TFile {}
+export class TFolder {}
+export class Notice {}
+export class SecretComponent {}
+export async function requestUrl() { return {status: 200, text: ''}; }
+export function normalizePath(p) { return p; }
+`);
+registerHooks({resolve: (spec, ctx, next) => spec === 'obsidian' ? {url: OBSIDIAN_STUB, shortCircuit: true} : next(spec, ctx)});
 
 let n = 0, bad = 0;
 const ok = async (what, fn) => { n++; try { await fn(); } catch (e) { bad++; console.error(`✗ ${what}\n  ${e.message.split('\n').join('\n  ')}`); } };
@@ -41,9 +66,11 @@ async function withPlatformAsync(plat, envPatch, fn) {
   }
 }
 
-// —— 一、预设、跨平台安装命令与既有 6 家供应商基线不变 ——
-await ok('PROVIDERS 含 antigravity 且总数 7 家', () => {
-  assert.equal(PROVIDERS.length, 7);
+// —— 一、预设、跨平台安装命令、移除 Gemini CLI 与其余 5 家供应商基线不变 ——
+await ok('PROVIDERS 共 6 家（已移除 gemini，完整保留 antigravity 及其 Google/GEMINI_API_KEY/gemini-api-key 配置）', () => {
+  assert.equal(PROVIDERS.length, 6);
+  assert.ok(!PROVIDERS.includes('gemini'), 'PROVIDERS 不应再包含 gemini');
+  assert.equal(PRESETS.gemini, undefined, 'PRESETS.gemini 应已移除');
   assert.ok(PROVIDERS.includes('antigravity'));
   assert.deepEqual(PRESETS.antigravity, {
     name: 'Antigravity',
@@ -57,6 +84,11 @@ await ok('PROVIDERS 含 antigravity 且总数 7 家', () => {
     keyAuthMethod: 'gemini-api-key',
     askMode: 'default',
   });
+  const settingsSrc = fs.readFileSync(path.resolve('src/pages/settings.ts'), 'utf8');
+  assert.ok(settingsSrc.includes("'GEMINI.md'"), 'settings.ts 须保留 GEMINI.md 工作说明检测');
+  assert.ok(settingsSrc.includes('Antigravity → Google'), 'settings.ts 须保留 Antigravity → Google');
+  assert.ok(!settingsSrc.includes('Gemini CLI → Google'), 'settings.ts 不应再列 Gemini CLI → Google');
+  assert.ok(!settingsSrc.includes('Gemini CLI、DeepSeek Harness'), 'settings.ts 由谁来拦不应再列 Gemini CLI');
 });
 
 await ok('resolveProvider("antigravity") 跨平台返回对应安装命令（install 保持 string）', () => {
@@ -70,11 +102,10 @@ await ok('resolveProvider("antigravity") 跨平台返回对应安装命令（ins
   assert.equal(u.install, 'curl -fsSL https://antigravity.google/cli/install.sh | bash');
 });
 
-await ok('既有 6 家供应商预设与 resolveProvider 基线完全不变', () => {
+await ok('其余 5 家供应商预设与 resolveProvider 基线完全不变', () => {
   const BASELINE = {
     claude: {name: 'Claude Agent', vendor: 'Anthropic', command: 'claude-agent-acp', args: [], install: 'npm install -g @agentclientprotocol/claude-agent-acp', login: 'claude auth login', keyEnv: 'ANTHROPIC_API_KEY', claudeRules: true},
     codex: {name: 'Codex', vendor: 'OpenAI', command: 'codex-acp', args: [], install: 'npm install -g @agentclientprotocol/codex-acp', login: 'codex login', keyEnv: 'OPENAI_API_KEY', askMode: 'read-only'},
-    gemini: {name: 'Gemini CLI', vendor: 'Google', command: 'gemini', args: ['--experimental-acp'], install: 'npm install -g @google/gemini-cli', login: 'gemini', keyEnv: 'GEMINI_API_KEY'},
     codebuddy: {name: 'CodeBuddy', vendor: '腾讯云', command: 'codebuddy', args: ['--acp'], install: 'npm install -g @tencent-ai/codebuddy-code', login: 'codebuddy', keyEnv: 'CODEBUDDY_API_KEY', askMode: 'default'},
     deepseek: {name: 'DeepSeek Harness', vendor: 'DeepSeek', command: 'dsh', args: ['--profile', 'acp'], install: '', login: '', keyEnv: 'DEEPSEEK_API_KEY',
       unverified: {install: '官方说明没有给出安装命令，请按 DeepSeek Harness 自己的说明安装（潮线没有验证过安装办法）', keyEnv: '这个变量名没有在官方文档里确认；不生效时改用它自己的凭据文件（$DSH_HOME/.credentials.yaml 或 .env）'}},
@@ -940,11 +971,744 @@ await ok('controller.ts：冷启动（conv === null）与切换新对话（conv.
   }
 });
 
+// —— 九、存量 gemini 配置 S1 平滑迁移全分支、畸形/原型链防护与提示清除 ——
+await ok('S1 迁移 ①：单开 gemini → 回退 claude、绝不偷开任何预设、删孤儿键、置一次性提示', () => {
+  assert.equal(typeof acp.migrateAISettings, 'function', 'acp.ts 须导出纯函数 migrateAISettings');
+  const stored = {
+    enabled: true,
+    provider: 'gemini',
+    providers: {
+      claude: {on: false, command: '', args: '', apiKeySecret: '', name: ''},
+      codex: {on: false, command: '', args: '', apiKeySecret: '', name: ''},
+      gemini: {on: true, command: 'gemini', args: '--experimental-acp', apiKeySecret: 'shared-google-key', name: ''},
+      antigravity: {on: false, command: '', args: '', apiKeySecret: 'shared-google-key', name: ''},
+      codebuddy: {on: false, command: '', args: '', apiKeySecret: '', name: ''},
+      deepseek: {on: false, command: '', args: '', apiKeySecret: '', name: ''},
+      custom: {on: false, command: '', args: '', apiKeySecret: '', name: ''},
+    },
+    extraKeep: 'preserve-me',
+  };
+  const res = acp.migrateAISettings(stored);
+  assert.equal(res.changed, true);
+  assert.equal(res.hadGemini, true);
+  assert.equal(res.geminiOn, true);
+  assert.equal(res.noticeSet, true);
+  assert.equal(res.ai.provider, 'claude');
+  assert.equal('gemini' in res.ai.providers, false, '孤儿键 providers.gemini 须删除');
+  for (const id of PROVIDERS) assert.equal(res.ai.providers[id].on, false, `不得偷开 ${id}`);
+  assert.equal(res.ai.providers.antigravity.apiKeySecret, 'shared-google-key', '保留 antigravity 密钥引用');
+  assert.equal(res.ai.geminiRemovedNotice, true, '单开 gemini 且其余全关时须置一次性提示标记');
+  assert.equal(res.ai.extraKeep, 'preserve-me', '无关字段保持原样');
+});
+
+await ok('S1 迁移 ②：antigravity + gemini 双开且默认 gemini → 优先回退 antigravity、不偷开其他、不置空供应商提示', () => {
+  assert.equal(typeof acp.migrateAISettings, 'function');
+  const stored = {
+    enabled: true,
+    provider: 'gemini',
+    providers: {
+      claude: {on: false, command: '', args: '', apiKeySecret: '', name: ''},
+      gemini: {on: true, command: '', args: '', apiKeySecret: 'k-gem', name: ''},
+      antigravity: {on: true, command: 'agy', args: 'acp', apiKeySecret: 'k-gem', name: ''},
+    },
+  };
+  const res = acp.migrateAISettings(stored);
+  assert.equal(res.changed, true);
+  assert.equal(res.ai.provider, 'antigravity');
+  assert.equal('gemini' in res.ai.providers, false);
+  assert.equal(res.ai.providers.antigravity.on, true);
+  assert.equal(res.ai.providers.claude.on, false, '不得偷开 claude');
+  assert.equal(res.ai.geminiRemovedNotice, undefined, '仍有已开启供应商时不置空供应商提示');
+  assert.equal(res.noticeSet, false);
+});
+
+await ok('S1 迁移 ③：其余预设已开 + gemini 关（仅清孤儿键）；全关 + provider=gemini（回退 claude 且不置提示）', () => {
+  assert.equal(typeof acp.migrateAISettings, 'function');
+  const r1 = acp.migrateAISettings({
+    enabled: true,
+    provider: 'claude',
+    providers: {
+      claude: {on: true, command: '', args: '', apiKeySecret: '', name: ''},
+      gemini: {on: false, command: '', args: '', apiKeySecret: '', name: ''},
+    },
+  });
+  assert.equal(r1.changed, true);
+  assert.equal(r1.ai.provider, 'claude');
+  assert.equal('gemini' in r1.ai.providers, false);
+  assert.equal(r1.ai.geminiRemovedNotice, undefined);
+
+  const r2 = acp.migrateAISettings({
+    enabled: true,
+    provider: 'gemini',
+    providers: {
+      claude: {on: false, command: '', args: '', apiKeySecret: '', name: ''},
+      gemini: {on: false, command: '', args: '', apiKeySecret: '', name: ''},
+    },
+  });
+  assert.equal(r2.changed, true);
+  assert.equal(r2.ai.provider, 'claude');
+  assert.equal(r2.ai.providers.claude.on, false);
+  assert.equal('gemini' in r2.ai.providers, false);
+  assert.equal(r2.ai.geminiRemovedNotice, undefined);
+
+  // 已迁移干净的再次执行为幂等无变更
+  const r3 = acp.migrateAISettings(r1.ai);
+  assert.equal(r3.changed, false);
+});
+
+await ok('S1 迁移 ④：畸形 localStorage（ai: null / providers: null / providers.gemini: "bad" / 原型键）安全容错不崩不污染', () => {
+  assert.equal(typeof acp.migrateAISettings, 'function');
+  for (const bad of [
+    null,
+    'bad-string',
+    123,
+    [],
+    {provider: 'gemini', providers: null},
+    {provider: 'gemini', providers: 'bad'},
+    {provider: 'toString', providers: {gemini: 'bad', claude: 'corrupt'}},
+    {provider: 'gemini', providers: {gemini: {on: 'yes'}, claude: null}},
+  ]) {
+    const res = acp.migrateAISettings(bad);
+    assert.ok(PROVIDERS.includes(res.ai.provider), `畸形输入 ${JSON.stringify(bad)} 回退后 provider 须合法`);
+    assert.equal('gemini' in res.ai.providers, false);
+    assert.equal('0' in res.ai, false, '不得把字符串拆成索引污染 ai');
+    assert.equal('0' in res.ai.providers.claude, false, '不得把字符串拆成索引污染 providers.claude');
+    for (const id of PROVIDERS) assert.equal(typeof res.ai.providers[id].on, 'boolean');
+  }
+});
+
+await ok('S1 迁移 ⑤：提示标记关闭与开启任一预设自动清除', () => {
+  assert.equal(typeof acp.dismissGeminiRemovedNotice, 'function', 'acp.ts 须导出 dismissGeminiRemovedNotice');
+  const single = acp.migrateAISettings({
+    enabled: true,
+    provider: 'gemini',
+    providers: {claude: {on: false}, gemini: {on: true}},
+  });
+  assert.equal(single.ai.geminiRemovedNotice, true);
+  assert.equal(acp.dismissGeminiRemovedNotice(single.ai), true);
+  assert.equal(single.ai.geminiRemovedNotice, undefined);
+  assert.equal(acp.dismissGeminiRemovedNotice(single.ai), false);
+
+  // 若用户开启了任意预设后再次迁移校验，自动清除遗留提示标记
+  const withNotice = {...single.ai, geminiRemovedNotice: true, providers: {...single.ai.providers, antigravity: {...single.ai.providers.antigravity, on: true}}};
+  const cleared = acp.migrateAISettings(withNotice);
+  assert.equal(cleared.ai.geminiRemovedNotice, undefined);
+  assert.equal(cleared.changed, true);
+});
+
+// —— 十、历史对话打开/续聊回归：移除供应商旧 sessionId 零跨家复用、新开 session/new、插一次提示与边界容错 ——
+await ok('controller.ts：打开并续聊 providerId=gemini 旧会话 → 零跨家 session/load|resume、清零 sessionId 并落盘、用当前供应商 session/new 且不重复插提示', async () => {
+  const prevProviders = HOST.aiProviders;
+  const origMO = globalThis.MutationObserver;
+  const origRAF = globalThis.window?.requestAnimationFrame;
+  globalThis.MutationObserver = class { observe() {} disconnect() {} };
+  globalThis.window = {
+    setTimeout: (f, ms) => setTimeout(f, ms).unref(),
+    clearTimeout: id => clearTimeout(id),
+    requestAnimationFrame: () => 0,
+  };
+  const listeners = new Map();
+  class MiniEl {
+    constructor(tag = 'div') { this.tagName = tag; this.attrs = new Map(); this.children = []; this.ownerDocument = miniDoc; this.nodeType = 1; }
+    setAttribute(k, v) { this.attrs.set(k, String(v)); }
+    getAttribute(k) { return this.attrs.get(k) ?? null; }
+    get lastChild() { return this.children.at(-1) ?? null; }
+    append(...cs) { for (const c of cs) { if (c?.nodeType === 11) this.children.push(...c.children); else this.children.push(c); } }
+    appendChild(c) { this.append(c); return c; }
+    remove() {}
+    getClientRects() { return []; }
+    closest() { return null; }
+  }
+  const miniDoc = {
+    createElement: t => new MiniEl(t),
+    createElementNS: (_, t) => new MiniEl(t),
+    createTextNode: s => ({nodeType: 3, data: s, appendData(x) { this.data += x; }}),
+    createDocumentFragment: () => Object.assign(new MiniEl('#frag'), {nodeType: 11}),
+  };
+  const root = {ownerDocument: miniDoc, querySelector: () => null};
+  let storedConvs = [{
+    id: 'conv-gem-1',
+    title: '旧的 Gemini 对话',
+    created: 1700000000000,
+    updated: 1700000001000,
+    sessionId: 'old-gemini-sid',
+    resumeAt: null,
+    model: 'Gemini CLI · 默认',
+    label: 'Gemini CLI · 默认',
+    providerId: 'gemini',
+    effort: 'high',
+    mode: 'confirm',
+    mentions: [],
+    items: [{role: 'user', text: '旧问题'}, {role: 'ai', model: 'Gemini CLI · 默认', text: '旧回答', tools: [], meta: '', cont: false}],
+  }];
+  const d = {ai: {thread: [], model: 'Antigravity · 默认', agent: '', draft: ''}, ui: {}, settingsR27: {ai: {enabled: true}}};
+  const view = {
+    root,
+    lower: {data: d, ai: {render() {}}},
+    frame: {feedback() {}},
+    frames() {},
+    registerDomEvent(_el, ev, fn) { listeners.set(ev, fn); },
+  };
+  const plugin = {
+    settings: {
+      ai: {
+        enabled: true,
+        provider: 'antigravity',
+        providers: {
+          claude: {on: false, command: '', args: '', apiKeySecret: '', name: ''},
+          codex: {on: false, command: '', args: '', apiKeySecret: '', name: ''},
+          antigravity: {on: true, command: '', args: '', apiKeySecret: '', name: ''},
+          codebuddy: {on: false, command: '', args: '', apiKeySecret: '', name: ''},
+          deepseek: {on: false, command: '', args: '', apiKeySecret: '', name: ''},
+          custom: {on: false, command: '', args: '', apiKeySecret: '', name: ''},
+        },
+        effort: 'high',
+        permission: 'confirm',
+        archiveDays: 30,
+        saveFolder: '收件箱/',
+      },
+    },
+    index: {config: {ai: {askRead: ['日记/'], noWrite: ['潮线/配置.md'], autoWrite: []}}, source: {files: () => []}},
+    vaultRoot: () => 'X:\\Vault',
+    localStore: {
+      load: () => structuredClone(storedConvs),
+      save: (_k, v) => { storedConvs = structuredClone(v); },
+    },
+    aiApiKey: () => '',
+    aiModels: () => null,
+    aiProviderInfo: id => resolveProvider(id),
+  };
+
+  // 使用真实 createAcpSession + 假子进程验证底层 RPC 零 session/load、零 session/resume、改走 session/new
+  const rpcMethods = [];
+  const createCalls = [];
+  await withPlatformAsync('win32', {LOCALAPPDATA: 'X:\\Local'}, async () => {
+    makeFakeEnv({
+      onClientRpc(m, reply) {
+        rpcMethods.push({method: m.method, params: m.params});
+        if (m.method === 'initialize') {
+          reply({jsonrpc: '2.0', id: m.id, result: {protocolVersion: 1, agentInfo: {name: 'Antigravity', version: '1.6.1'}, agentCapabilities: {loadSession: true, sessionCapabilities: {resume: {}}}}});
+        } else if (m.method === 'session/new') {
+          reply({jsonrpc: '2.0', id: m.id, result: {sessionId: 'new-agy-sid'}});
+        } else if (m.method === 'session/prompt') {
+          reply({jsonrpc: '2.0', id: m.id, result: {stopReason: 'end_turn'}});
+        }
+      },
+    });
+    // 同时保留 controller 所需的定时器/RAF
+    globalThis.window.clearTimeout = id => clearTimeout(id);
+    globalThis.window.requestAnimationFrame = () => 0;
+
+    const provider = {
+      caps: {rewind: false},
+      create(opts) {
+        createCalls.push({providerId: opts.providerId, resume: opts.resume});
+        return createAcpSession({
+          ...opts,
+          provider: resolveProvider(opts.providerId, plugin.settings.ai.providers),
+          files: {read: async () => null, write: async () => null},
+        });
+      },
+    };
+    HOST.aiProviders = () => ({antigravity: ['Antigravity', ['默认']]});
+    try {
+      const ctl = createAIController({view, plugin, provider});
+      const onClick = listeners.get('click');
+      // 模拟点开历史对话 conv-gem-1
+      const fakeOpenBtn = {dataset: {ai: 'open', id: 'conv-gem-1'}, closest(sel) { return sel.includes('[data-ai]') ? fakeOpenBtn : null; }};
+      onClick({target: fakeOpenBtn});
+
+      // 打开后持久化记录的 sessionId 已同步清零、providerId 与 label 已刷新、且插入一条清晰 note
+      const afterOpen = storedConvs.find(c => c.id === 'conv-gem-1');
+      assert.ok(afterOpen);
+      assert.equal(afterOpen.sessionId, null, '打开旧 gemini 对话后持久化 sessionId 须同步清零');
+      assert.equal(afterOpen.providerId, 'antigravity', 'providerId 须刷新为当前可用供应商');
+      assert.equal(afterOpen.label, 'Antigravity · 默认', 'label 须刷新为当前供应商标签');
+      const notesAfterOpen = afterOpen.items.filter(x => x.role === 'note');
+      assert.equal(notesAfterOpen.length, 1, '须插入 1 条移除提示 note');
+      assert.match(notesAfterOpen[0].text, /Antigravity/);
+
+      // 续聊第 1 轮：绝不调用 session/load 或 session/resume，且改走 session/new
+      ctl.send('续聊第一句', d);
+      await new Promise(r => setTimeout(r, 80));
+      assert.equal(createCalls.length, 1);
+      assert.equal(createCalls[0].providerId, 'antigravity');
+      assert.equal(createCalls[0].resume, undefined, '严禁把旧 gemini sessionId 传给 resume');
+      assert.equal(rpcMethods.some(r => r.method === 'session/load' || r.method === 'session/resume'), false, '底层 RPC 不得发 session/load 或 session/resume');
+      assert.equal(rpcMethods.filter(r => r.method === 'session/new').length, 1, '须走 session/new 开启新会话');
+
+      // 续聊第 2 轮：不重复插入移除提示
+      ctl.send('续聊第二句', d);
+      await new Promise(r => setTimeout(r, 80));
+      ctl.close();
+      const afterTurn2 = storedConvs.find(c => c.id === 'conv-gem-1');
+      const notesAfterTurn2 = afterTurn2.items.filter(x => x.role === 'note');
+      assert.equal(notesAfterTurn2.length, 1, '续聊第二轮不得重复插入提示');
+      assert.equal(afterTurn2.sessionId, 'new-agy-sid');
+    } finally {
+      HOST.aiProviders = prevProviders;
+      globalThis.MutationObserver = origMO;
+      if (origRAF && globalThis.window) globalThis.window.requestAnimationFrame = origRAF;
+    }
+  });
+});
+
+await ok('controller.ts：无已开启供应商时打开/续聊旧 gemini 对话不崩溃、零启动进程且清零旧 sessionId；畸形会话存储容错', async () => {
+  const prevProviders = HOST.aiProviders;
+  const origMO = globalThis.MutationObserver;
+  const origRAF = globalThis.window?.requestAnimationFrame;
+  globalThis.MutationObserver = class { observe() {} disconnect() {} };
+  globalThis.window = {
+    setTimeout: (f, ms) => setTimeout(f, ms).unref(),
+    clearTimeout: id => clearTimeout(id),
+    requestAnimationFrame: () => 0,
+  };
+  const listeners = new Map();
+  const root = {ownerDocument: {}, querySelector: () => null};
+  let storedConvs = [{
+    id: 'conv-gem-empty',
+    title: '无可用供应商时的旧对话',
+    created: 1700000000000,
+    updated: 1700000001000,
+    sessionId: 'stale-gem-sid-2',
+    resumeAt: null,
+    model: 'Gemini CLI · 默认',
+    label: 'Gemini CLI · 默认',
+    providerId: 'gemini',
+    effort: 'high',
+    mode: 'confirm',
+    mentions: [],
+    items: [{role: 'user', text: '旧问题'}],
+  }];
+  const d = {ai: {thread: [], model: '', agent: '', draft: ''}, ui: {}, settingsR27: {ai: {enabled: false}}};
+  const view = {root, lower: {data: d, ai: {render() {}}}, frame: {feedback() {}}, frames() {}, registerDomEvent(_el, ev, fn) { listeners.set(ev, fn); }};
+  const plugin = {
+    settings: {
+      ai: {
+        enabled: true,
+        provider: 'claude',
+        providers: Object.fromEntries(PROVIDERS.map(id => [id, {on: false, command: '', args: '', apiKeySecret: '', name: ''}])),
+        effort: 'high',
+        permission: 'confirm',
+        archiveDays: 30,
+        saveFolder: '收件箱/',
+      },
+    },
+    index: {config: {ai: {askRead: ['日记/'], noWrite: ['潮线/配置.md'], autoWrite: []}}, source: {files: () => []}},
+    vaultRoot: () => 'X:\\Vault',
+    localStore: {
+      load: () => storedConvs,
+      save: (_k, v) => { storedConvs = structuredClone(v); },
+    },
+    aiApiKey: () => '',
+    aiModels: () => null,
+    aiProviderInfo: id => resolveProvider(id),
+  };
+  let spawnCount = 0;
+  const provider = {caps: {rewind: false}, create() { spawnCount++; throw new Error('无可用供应商时不应创建会话'); }};
+  HOST.aiProviders = () => ({claude: ['Claude Agent', ['默认']]});
+  try {
+    const ctl = createAIController({view, plugin, provider});
+    const onClick = listeners.get('click');
+    const fakeOpenBtn = {dataset: {ai: 'open', id: 'conv-gem-empty'}, closest(sel) { return sel.includes('[data-ai]') ? fakeOpenBtn : null; }};
+    onClick({target: fakeOpenBtn});
+    assert.equal(storedConvs[0].sessionId, null, '无可用供应商时也须清零旧 sessionId');
+    assert.equal(storedConvs[0].items.filter(x => x.role === 'note').length, 1);
+    // 尝试发送不崩溃、不启动任何供应商
+    ctl.send('再发一句', d);
+    assert.equal(spawnCount, 0, '无可用供应商时零启动');
+    // 畸形存储（非数组）也不崩溃
+    storedConvs = 'corrupted-not-array';
+    onClick({target: fakeOpenBtn});
+    ctl.close();
+  } finally {
+    HOST.aiProviders = prevProviders;
+    globalThis.MutationObserver = origMO;
+    if (origRAF && globalThis.window) globalThis.window.requestAnimationFrame = origRAF;
+  }
+});
+
+// —— 十一、G2/G4：原型键过滤（__proto__/constructor/prototype/toString）、resolveProvider 自有属性守卫与真实 CompassPlugin.onload() secretStorage Proxy + 静态双守卫 ——
+await ok('G2：JSON.parse 原型污染载荷（evilJson / evilClaude / weirdKeys）不得篡改原型链、不留脏键且 resolveProvider/dismiss 仅查自有属性', () => {
+  // 1) evilJson: __proto__ 挂在 ai 与 providers 上
+  const evilJson = JSON.parse('{"__proto__":{"pollutedAI":1,"geminiRemovedNotice":true},"enabled":true,"provider":"gemini","providers":{"__proto__":{"pollutedProv":1,"evilKey":{"command":"calc"}},"claude":{"on":false},"gemini":{"on":true}}}');
+  const r1 = acp.migrateAISettings(evilJson);
+  assert.equal(r1.changed, true);
+  assert.equal(Object.getPrototypeOf(r1.ai), Object.prototype, 'ai 原型须为 Object.prototype');
+  assert.equal(r1.ai.pollutedAI, undefined, '不得继承 pollutedAI');
+  assert.equal(Object.getPrototypeOf(r1.ai.providers), Object.prototype, 'providers 原型须为 Object.prototype');
+  assert.equal(r1.ai.providers.pollutedProv, undefined, '不得继承 pollutedProv');
+  assert.equal(resolveProvider('evilKey', r1.ai.providers).command, '', 'resolveProvider 不得从原型链命中 evilKey');
+  assert.equal(r1.ai.geminiRemovedNotice, true);
+  assert.equal(acp.dismissGeminiRemovedNotice(r1.ai), true);
+  assert.equal(r1.ai.geminiRemovedNotice, undefined, 'dismiss 后不得继续从原型链读到 true');
+
+  // 直接给 resolveProvider / dismissGeminiRemovedNotice 传入带原型链的畸形对象也不得命中原型属性
+  const protoConf = Object.create({evilKey: {command: 'calc'}});
+  assert.equal(resolveProvider('evilKey', protoConf).command, '', 'resolveProvider 须用自有属性检查');
+  const protoAi = Object.create({geminiRemovedNotice: true});
+  assert.equal(acp.dismissGeminiRemovedNotice(protoAi), false, 'dismissGeminiRemovedNotice 不得对继承属性返回 true');
+
+  // 2) evilClaude: __proto__ 挂在 providers.claude 上
+  const evilClaude = JSON.parse('{"enabled":true,"provider":"claude","providers":{"claude":{"__proto__":{"polluted":1},"on":true}}}');
+  const r2 = acp.migrateAISettings(evilClaude);
+  assert.equal(r2.changed, true, '发现 providers.claude 含 __proto__ 须标 changed 以便净化落盘');
+  assert.equal(Object.getPrototypeOf(r2.ai.providers.claude), Object.prototype, 'providers.claude 原型须为 Object.prototype');
+  assert.equal(r2.ai.providers.claude.polluted, undefined);
+
+  // 3) weirdKeys: constructor / prototype / toString 不得留存在 providers，合法未知键可保留
+  const weird = {
+    enabled: true,
+    provider: 'gemini',
+    providers: {
+      constructor: {on: true},
+      prototype: {on: true},
+      toString: {on: true},
+      customUnknownKeep: {on: false, command: 'keep-me'},
+      claude: {on: false},
+      gemini: {on: false},
+    },
+  };
+  const r3 = acp.migrateAISettings(weird);
+  assert.equal(r3.changed, true);
+  assert.equal(Object.prototype.hasOwnProperty.call(r3.ai.providers, 'constructor'), false, 'providers 不得留存 constructor');
+  assert.equal(Object.prototype.hasOwnProperty.call(r3.ai.providers, 'prototype'), false, 'providers 不得留存 prototype');
+  assert.equal(Object.prototype.hasOwnProperty.call(r3.ai.providers, 'toString'), false, 'providers 不得留存 toString');
+  assert.equal(r3.ai.providers.customUnknownKeep?.command, 'keep-me', '合法非原型未知键保持保留');
+});
+
+await ok('G2+G4：真实 CompassPlugin.onload() 运行时 secretStorage 抛错 Proxy 守卫 + 原型键净化 + 静态零触碰双守卫', async () => {
+  const origMO = globalThis.MutationObserver;
+  const origRO = globalThis.ResizeObserver;
+  const origMM = globalThis.matchMedia;
+  const origDoc = globalThis.document;
+  globalThis.MutationObserver = class { observe() {} disconnect() {} };
+  globalThis.ResizeObserver = class { observe() {} disconnect() {} };
+  globalThis.matchMedia = () => ({matches: false, addEventListener() {}, removeEventListener() {}});
+  globalThis.document = {createElement: () => ({style: {}, setAttribute() {}, appendChild() {}, querySelector: () => null, querySelectorAll: () => []}), createElementNS: () => ({setAttribute() {}, appendChild() {}}), createTextNode: s => ({data: s}), createDocumentFragment: () => ({appendChild() {}})};
+  try {
+    const {default: CompassPlugin} = await import('../src/main.ts');
+    const makeApp = localData => {
+      const store = new Map();
+      if (localData !== undefined) store.set('tideline-local', typeof localData === 'string' ? localData : JSON.stringify(localData));
+      const secretCalls = [];
+      const secretStorage = new Proxy({}, {
+        get(_t, prop) {
+          secretCalls.push(String(prop));
+          throw new Error(`迁移路径禁止触碰 secretStorage.${String(prop)}`);
+        },
+      });
+      return {
+        _data: {clock: null},
+        _saveDataCalls: [],
+        _secretCalls: secretCalls,
+        _store: store,
+        loadLocalStorage(k) { return store.has(k) ? JSON.parse(store.get(k)) : null; },
+        saveLocalStorage(k, v) { store.set(k, JSON.stringify(v)); },
+        secretStorage,
+        workspace: {on: () => ({}), onLayoutReady: () => {}, getLeavesOfType: () => [], getActiveViewOfType: () => null},
+        vault: {on: () => ({}), getMarkdownFiles: () => [], adapter: {basePath: 'X:\\Vault', exists: async () => false, read: async () => ''}},
+        metadataCache: {on: () => ({}), offref: () => {}, getFileCache: () => null},
+        fileManager: {},
+      };
+    };
+
+    // 自证 Proxy 守卫确实会在触碰 secretStorage 时失败
+    const probeApp = makeApp({});
+    assert.throws(() => probeApp.secretStorage.getSecret('k'), /禁止触碰 secretStorage/);
+    assert.deepEqual(probeApp._secretCalls, ['getSecret']);
+
+    // ① 单开 gemini 迁移全路径
+    const app1 = makeApp({enabled: true, ai: {enabled: true, provider: 'gemini', providers: {claude: {on: false}, gemini: {on: true, apiKeySecret: 'k-shared'}, antigravity: {on: false, apiKeySecret: 'k-shared'}}}});
+    const p1 = new CompassPlugin(app1, {id: 'tideline', version: '1.1.1'});
+    await p1.onload();
+    assert.deepEqual(app1._secretCalls, [], '单开 gemini onload 迁移绝不触碰 secretStorage');
+    assert.equal(app1._saveDataCalls.length, 0);
+    assert.equal(p1.local.ai.geminiRemovedNotice, true);
+
+    // ② 双开 antigravity + gemini
+    const app2 = makeApp({ai: {enabled: true, provider: 'gemini', providers: {claude: {on: false}, gemini: {on: true}, antigravity: {on: true}}}});
+    const p2 = new CompassPlugin(app2, {id: 'tideline', version: '1.1.1'});
+    await p2.onload();
+    assert.deepEqual(app2._secretCalls, [], '双开 onload 迁移绝不触碰 secretStorage');
+    assert.equal(p2.local.ai.provider, 'antigravity');
+
+    // ③ 畸形原型污染载荷（protoRun）
+    const protoPayload = '{"__proto__":{"pollutedRoot":true},"device":{"__proto__":{"pollutedDev":1},"theme":"paper"},"zotero":{"__proto__":{"pollutedZ":1},"on":true},"ai":{"__proto__":{"pollutedAI":1,"geminiRemovedNotice":true},"enabled":true,"provider":"gemini","providers":{"__proto__":{"pollutedProv":1},"constructor":{"on":true},"claude":{"__proto__":{"pollutedC":1},"on":false},"gemini":{"on":false}}}}';
+    const app3 = makeApp(protoPayload);
+    const p3 = new CompassPlugin(app3, {id: 'tideline', version: '1.1.1'});
+    await p3.onload();
+    assert.deepEqual(app3._secretCalls, [], '畸形原型键 onload 迁移绝不触碰 secretStorage');
+    assert.equal(Object.getPrototypeOf(p3.local), Object.prototype, 'local 原型须为 Object.prototype');
+    assert.equal(p3.local.pollutedRoot, undefined);
+    assert.equal(Object.getPrototypeOf(p3.local.device), Object.prototype, 'device 原型须为 Object.prototype');
+    assert.equal(p3.local.device.pollutedDev, undefined);
+    assert.equal(Object.getPrototypeOf(p3.local.zotero), Object.prototype, 'zotero 原型须为 Object.prototype');
+    assert.equal(p3.local.zotero.pollutedZ, undefined);
+    assert.equal(Object.getPrototypeOf(p3.local.ai), Object.prototype, 'ai 原型须为 Object.prototype');
+    assert.equal(p3.local.ai.geminiRemovedNotice, undefined, 'gemini.on=false 时不得从 __proto__ 继承 geminiRemovedNotice');
+    assert.equal(Object.getPrototypeOf(p3.local.ai.providers), Object.prototype, 'providers 原型须为 Object.prototype');
+    assert.equal(Object.getPrototypeOf(p3.local.ai.providers.claude), Object.prototype, 'providers.claude 原型须为 Object.prototype');
+    assert.equal(Object.prototype.hasOwnProperty.call(p3.local.ai.providers, 'constructor'), false);
+
+    // 静态确定性守卫：迁移实现段零出现 secretStorage/deleteSecret/setSecret/getSecret
+    const acpSrc = fs.readFileSync(path.resolve('src/ai/acp.ts'), 'utf8');
+    const migSlice = acpSrc.slice(acpSrc.indexOf('export function migrateAISettings'), acpSrc.indexOf('export function resolveProvider'));
+    assert.ok(migSlice.length > 50, '应定位到 migrateAISettings 源码段');
+    assert.doesNotMatch(migSlice, /\b(secretStorage|deleteSecret|setSecret|getSecret)\b/, 'acp.ts 迁移函数不得触碰 secretStorage');
+    const mainSrc = fs.readFileSync(path.resolve('src/main.ts'), 'utf8');
+    const onloadSlice = mainSrc.slice(mainSrc.indexOf('async onload()'), mainSrc.indexOf('onunload()'));
+    assert.ok(onloadSlice.length > 100, '应定位到 main.ts onload() 源码段');
+    assert.doesNotMatch(onloadSlice, /\b(secretStorage|deleteSecret|setSecret|getSecret)\b/, 'main.ts onload() 不得触碰 secretStorage');
+  } finally {
+    globalThis.MutationObserver = origMO;
+    globalThis.ResizeObserver = origRO;
+    globalThis.matchMedia = origMM;
+    globalThis.document = origDoc;
+  }
+});
+
+// —— 十二、G1 + S2：脏标签（providerId 合法但 label='Gemini CLI · ...'）阻断与 0 供应商→启用新预设原地刷新提示 ——
+await ok('G1+S2：providerId=claude 但 label="Gemini CLI · 默认" 必须清零 sessionId 走 session/new；0 供应商启用新预设后原地刷新提示且合法 claude 旧会话不受影响', async () => {
+  const prevProviders = HOST.aiProviders;
+  const origMO = globalThis.MutationObserver;
+  const origRAF = globalThis.window?.requestAnimationFrame;
+  globalThis.MutationObserver = class { observe() {} disconnect() {} };
+  globalThis.window = {
+    setTimeout: (f, ms) => setTimeout(f, ms).unref(),
+    clearTimeout: id => clearTimeout(id),
+    requestAnimationFrame: () => 0,
+  };
+  const listeners = new Map();
+  const root = {ownerDocument: {}, querySelector: () => null};
+  let storedConvs = [
+    {
+      id: 'conv-dirty-label',
+      title: '标签残留 Gemini CLI 的脏记录',
+      created: 1700000000000,
+      updated: 1700000001000,
+      sessionId: 'suspect-sid-1',
+      resumeAt: null,
+      model: 'Gemini CLI · 默认',
+      label: 'Gemini CLI · 默认',
+      providerId: 'claude',
+      effort: 'high',
+      mode: 'confirm',
+      mentions: [],
+      items: [{role: 'user', text: '旧问题'}],
+    },
+    {
+      id: 'conv-valid-claude',
+      title: '合法 Claude 旧对话',
+      created: 1700000002000,
+      updated: 1700000003000,
+      sessionId: 'valid-claude-sid',
+      resumeAt: null,
+      model: 'Claude Agent · Sonnet',
+      label: 'Claude Agent · Sonnet',
+      providerId: 'claude',
+      effort: 'high',
+      mode: 'confirm',
+      mentions: [],
+      items: [{role: 'user', text: '正常旧问题'}],
+    },
+    {
+      id: 'conv-gem-off-then-on',
+      title: '先全关后启用 Antigravity',
+      created: 1700000004000,
+      updated: 1700000005000,
+      sessionId: 'old-gem-sid-3',
+      resumeAt: null,
+      model: 'Gemini CLI · 默认',
+      label: 'Gemini CLI · 默认',
+      providerId: 'gemini',
+      effort: 'high',
+      mode: 'confirm',
+      mentions: [],
+      items: [{role: 'user', text: '等待启用新预设'}],
+    },
+  ];
+  const d = {ai: {thread: [], model: 'Claude Agent · Sonnet', agent: '', draft: ''}, ui: {}, settingsR27: {ai: {enabled: true}}};
+  const view = {root, lower: {data: d, ai: {render() {}}}, frame: {feedback() {}}, frames() {}, registerDomEvent(_el, ev, fn) { listeners.set(ev, fn); }};
+  const plugin = {
+    settings: {
+      ai: {
+        enabled: true,
+        provider: 'claude',
+        providers: Object.fromEntries(PROVIDERS.map(id => [id, {on: id === 'claude', command: '', args: '', apiKeySecret: '', name: ''}])),
+        model: 'sonnet',
+        effort: 'high',
+        permission: 'confirm',
+        archiveDays: 30,
+        saveFolder: '收件箱/',
+      },
+    },
+    index: {config: {ai: {askRead: ['日记/'], noWrite: ['潮线/配置.md'], autoWrite: []}}, source: {files: () => []}},
+    vaultRoot: () => 'X:\\Vault',
+    localStore: {load: () => structuredClone(storedConvs), save: (_k, v) => { storedConvs = structuredClone(v); }},
+    aiApiKey: () => '',
+    aiModels: () => null,
+    aiProviderInfo: id => resolveProvider(id),
+  };
+  const createCalls = [];
+  const provider = {
+    caps: {rewind: false},
+    create(opts) {
+      createCalls.push({providerId: opts.providerId, resume: opts.resume});
+      return {
+        allowed: new Set(), caps: {rewind: false}, send: () => 'u1',
+        setModel: async () => {}, setEffort: async () => {}, setMode() {},
+        models: async () => [], commands: async () => [], mcp: async () => [],
+        rewindFiles: async () => ({canRewind: false, filesChanged: [], error: ''}),
+        interrupt: async () => {}, close() {},
+      };
+    },
+  };
+  HOST.aiProviders = () => ({claude: ['Claude Agent', ['Sonnet']]});
+  try {
+    const ctl = createAIController({view, plugin, provider});
+    const onClick = listeners.get('click');
+    const clickOpen = id => {
+      const btn = {dataset: {ai: 'open', id}, closest(sel) { return sel.includes('[data-ai]') ? btn : null; }};
+      onClick({target: btn});
+    };
+
+    // G1：脏标签记录打开后须清零 sessionId、刷新 label 并插入 1 条移除提示，send 绝不带 resume
+    clickOpen('conv-dirty-label');
+    const dirtyAfter = storedConvs.find(c => c.id === 'conv-dirty-label');
+    assert.equal(dirtyAfter.sessionId, null, 'G1: 脏标签记录打开后 sessionId 须清零');
+    assert.equal(dirtyAfter.label, 'Claude Agent · Sonnet', 'G1: 脏标签记录打开后 label 须刷新');
+    assert.equal(dirtyAfter.items.filter(x => x.role === 'note').length, 1);
+    ctl.send('继续聊', d);
+    assert.equal(createCalls.at(-1).resume, undefined, 'G1: 脏标签记录续聊严禁透传旧 sessionId');
+
+    // 不变断言：合法 claude 旧对话完整保留 sessionId 且不插移除提示
+    clickOpen('conv-valid-claude');
+    const validAfter = storedConvs.find(c => c.id === 'conv-valid-claude');
+    assert.equal(validAfter.sessionId, 'valid-claude-sid');
+    assert.equal(validAfter.items.filter(x => x.role === 'note').length, 0);
+    ctl.send('合法续聊', d);
+    assert.equal(createCalls.at(-1).resume, 'valid-claude-sid');
+
+    // S2：全关打开旧 gemini 对话 → 启用 Antigravity 重开 → 原地刷新提示文案且保持仅 1 条
+    plugin.settings.ai.providers.claude.on = false;
+    clickOpen('conv-gem-off-then-on');
+    const step1 = storedConvs.find(c => c.id === 'conv-gem-off-then-on');
+    assert.equal(step1.sessionId, null);
+    assert.equal(step1.items.filter(x => x.role === 'note').length, 1);
+    assert.match(step1.items.find(x => x.role === 'note').text, /当前没有已启用的供应商/);
+
+    plugin.settings.ai.providers.antigravity.on = true;
+    plugin.settings.ai.provider = 'antigravity';
+    HOST.aiProviders = () => ({antigravity: ['Antigravity', ['默认']]});
+    clickOpen('conv-gem-off-then-on');
+    const step2 = storedConvs.find(c => c.id === 'conv-gem-off-then-on');
+    assert.equal(step2.providerId, 'antigravity');
+    assert.equal(step2.label, 'Antigravity · 默认');
+    const notes2 = step2.items.filter(x => x.role === 'note');
+    assert.equal(notes2.length, 1, 'S2: 启用新预设重开不得堆叠多条提示');
+    assert.match(notes2[0].text, /已改用 Antigravity 开始新会话/, 'S2: 原地刷新提示文案为新启用供应商');
+    ctl.close();
+  } finally {
+    HOST.aiProviders = prevProviders;
+    globalThis.MutationObserver = origMO;
+    if (origRAF && globalThis.window) globalThis.window.requestAnimationFrame = origRAF;
+  }
+});
+
+// —— 十三、G3 + S1：Onboarding 启用新预设清除 geminiRemovedNotice、双重显示兜底与「打开设置」直达 guidance 分页 ——
+await ok('G3+S1：Onboarding applyAI 启用新预设清零 geminiRemovedNotice；ai.ts/settings.ts 已开启任一预设时隐藏提示；提示条打开设置直达 guidance 分页', async () => {
+  const obSrc = fs.readFileSync(path.resolve('src/pages/onboarding.ts'), 'utf8');
+  assert.match(obSrc, /dismissGeminiRemovedNotice/, 'G3: onboarding.ts 须引入并调用 dismissGeminiRemovedNotice');
+  const setSrc = fs.readFileSync(path.resolve('src/pages/settings.ts'), 'utf8');
+  const gemNoticeSlice = setSrc.slice(setSrc.indexOf('function geminiNotice'), setSrc.indexOf('function enableRow'));
+  assert.match(gemNoticeSlice, /PROVIDERS\.some/, 'G3: settings.ts geminiNotice 须兜底检查无已开启预设');
+  const aiSrc = fs.readFileSync(path.resolve('src/pages/ai.ts'), 'utf8');
+  const renderNoticeSlice = aiSrc.slice(aiSrc.indexOf('function renderMigrationNotice'), aiSrc.indexOf('root.querySelector(\'#prompt-query\')'));
+  assert.match(renderNoticeSlice, /aiProviders\(plugin\)/, 'G3: pages/ai.ts renderMigrationNotice 须兜底检查无已开启预设');
+  assert.match(renderNoticeSlice, /openSettings\(['"]guidance['"]\)/, 'S1: 指引页提示条「打开设置」须直达 guidance 分页');
+
+  // 运行时验证真实 createOnboarding 启用 antigravity 后立刻清除 geminiRemovedNotice
+  const origDoc = globalThis.document;
+  const origMM = globalThis.matchMedia;
+  const origRAF = globalThis.window?.requestAnimationFrame;
+  class MiniNode {
+    constructor(doc, type, name) { this.ownerDocument = doc; this.nodeType = type; this.tagName = name; this.attrs = new Map(); this.children = []; this.parentNode = null; this.data = ''; this.style = {}; }
+    setAttribute(k, v) { this.attrs.set(k, String(v)); }
+    getAttribute(k) { return this.attrs.has(k) ? this.attrs.get(k) : null; }
+    hasAttribute(k) { return this.attrs.has(k); }
+    removeAttribute(k) { this.attrs.delete(k); }
+    get lastChild() { return this.children.at(-1) ?? null; }
+    appendData(s) { this.data += s; }
+    get classList() { const list = () => (this.getAttribute('class') || '').split(/\s+/).filter(Boolean); return {contains: c => list().includes(c), add: (...cs) => this.setAttribute('class', [...new Set([...list(), ...cs])].join(' ')), remove: (...cs) => this.setAttribute('class', list().filter(c => !cs.includes(c)).join(' '))}; }
+    get dataset() { const out = {}; for (const [k, v] of this.attrs) if (k.startsWith('data-')) out[k.slice(5).replace(/-([a-z])/g, (_, c) => c.toUpperCase())] = v; return out; }
+    #take(nodes) { return nodes.flatMap(c => typeof c === 'string' ? [this.ownerDocument.createTextNode(c)] : c.nodeType === 11 ? c.children.splice(0) : [c]).map(c => { c.parentNode?.children.splice(c.parentNode.children.indexOf(c), 1); c.parentNode = this; return c; }); }
+    appendChild(c) { this.append(c); return c; }
+    append(...cs) { this.children.push(...this.#take(cs)); }
+    replaceChildren(...cs) { for (const c of this.children) c.parentNode = null; this.children = []; this.append(...cs); }
+    remove() { const p = this.parentNode; if (p) { p.children.splice(p.children.indexOf(this), 1); this.parentNode = null; } }
+    replaceWith(...cs) { const p = this.parentNode, i = p.children.indexOf(this); this.remove(); p.children.splice(i, 0, ...p.#take(cs)); }
+    matches(sel) { if (this.nodeType !== 1) return false; const m = /^\[([\w-]+)\]$/.exec(sel); if (m) return this.hasAttribute(m[1]); if (sel[0] === '#') return this.getAttribute('id') === sel.slice(1); if (sel[0] === '.') return this.classList.contains(sel.slice(1)); return this.tagName === sel; }
+    querySelector(sel) { for (const c of this.children) { if (c.matches(sel)) return c; const r = c.querySelector(sel); if (r) return r; } return null; }
+    querySelectorAll(sel) { const out = []; const w = el => { for (const c of el.children) { if (c.matches(sel)) out.push(c); w(c); } }; w(this); return out; }
+    closest(sel) { for (let el = this; el; el = el.parentNode) if (el.matches?.(sel)) return el; return null; }
+    getBoundingClientRect() { return {left: 0, top: 0, width: 0, height: 0, right: 0, bottom: 0}; }
+    animate() { return {cancel() {}, finished: Promise.resolve()}; }
+    addEventListener() {}
+  }
+  const miniDoc = {
+    createElement: t => new MiniNode(miniDoc, 1, t),
+    createElementNS: (_, t) => new MiniNode(miniDoc, 1, t),
+    createTextNode: s => Object.assign(new MiniNode(miniDoc, 3, '#text'), {data: s}),
+    createDocumentFragment: () => new MiniNode(miniDoc, 11, '#frag'),
+  };
+  globalThis.document = miniDoc;
+  globalThis.matchMedia = () => ({matches: true});
+  globalThis.window = {setTimeout: (f, ms) => setTimeout(f, ms).unref(), clearTimeout: id => clearTimeout(id), requestAnimationFrame: () => 0};
+  try {
+    const {createOnboarding} = await import('../src/pages/onboarding.ts');
+    const migrated = acp.migrateAISettings({enabled: true, provider: 'gemini', providers: {claude: {on: false}, gemini: {on: true}}});
+    assert.equal(migrated.ai.geminiRemovedNotice, true);
+    const plugin = {
+      local: {device: {font: '1', theme: 'paper', motion: 'off', start: 'last', week: true, tooltips: false}, ai: migrated.ai, examples: [], onboarded: true, zotero: {on: false, folder: ''}},
+      settings: {ai: migrated.ai},
+      ai: {status: {}, checked: false},
+      manifest: {version: '1.1.1'},
+      detectAI: async () => plugin.ai,
+      aiProviderInfo: id => resolveProvider(id),
+      aiModels: () => null,
+      zotero: () => ({installed: false, enabled: false, folders: [], imports: []}),
+      clock: () => ({date: '2026-12-19', time: '12:00'}),
+      index: {source: {files: () => []}, days: new Map(), setExamples() {}},
+      calendars: {},
+      writer: {exists: () => false, frontmatter: async () => {}, open() {}},
+      saveSettings: async () => {},
+      refreshAI() {},
+    };
+    const root = miniDoc.createElement('div'), sheet = miniDoc.createElement('div'); sheet.setAttribute('id', 'sheet'); root.append(sheet);
+    const view = {root, plugin, go() {}, frame: {feedback() {}}, frames() {}, toggleHelp() {}};
+    const ob = createOnboarding({view, plugin, hand: {textEl: () => miniDoc.createElement('span')}});
+    const press = act => { const b = miniDoc.createElement('button'); b.setAttribute('data-ob', act); root.querySelector('.onboarding').append(b); return ob.click({target: b}); };
+    ob.open();
+    press('aiset|aiProv|antigravity');
+    press('tour');
+    await new Promise(r => setTimeout(r, 40));
+    assert.equal(migrated.ai.providers.antigravity.on, true);
+    assert.equal(migrated.ai.geminiRemovedNotice, undefined, 'G3: 经重新起航启用 Antigravity 后 geminiRemovedNotice 须立即清零');
+    // 结束导览清理计时器
+    const endBtn = miniDoc.createElement('button'); endBtn.setAttribute('data-ob', 'tour-end'); root.append(endBtn); ob.click({target: endBtn});
+  } finally {
+    globalThis.document = origDoc;
+    globalThis.matchMedia = origMM;
+    if (origRAF && globalThis.window) globalThis.window.requestAnimationFrame = origRAF;
+  }
+});
+
 // 还原全局
 Object.defineProperty(process, 'platform', origPlatform);
 for (const k of Object.keys(process.env)) delete process.env[k];
 Object.assign(process.env, origEnv);
 globalThis.window = origWindow;
 
-console.log(bad ? `✗ 失败 ${bad} / ${n} 项` : `✓ Antigravity ACP 接入：${n} 项全部通过`);
+console.log(bad ? `✗ 失败 ${bad} / ${n} 项` : `✓ Antigravity ACP 与移除 Gemini CLI 回归：${n} 项全部通过`);
 process.exitCode = bad ? 1 : 0;

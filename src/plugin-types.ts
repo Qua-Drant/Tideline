@@ -40,6 +40,8 @@ export interface AISettings {
   saveFolder: string;
   /** 0.2 的旧字段：API 密钥名（搬到 providers.claude 后删掉）、claude 程序路径（不再用） */
   apiKeySecret?: string; exe?: unknown;
+  /** 一次性迁移提示：原设备仅开启已移除的 Gemini CLI 预设且其余预设均关闭时显示，关闭或启用任一预设后清除 */
+  geminiRemovedNotice?: boolean;
 }
 
 /** Zotero 的本机设置：是否读 Zotero Integration 的导入文件夹、手动指定的文件夹 */

@@ -18,7 +18,7 @@ import {parts, partNodes} from '../draw/scene.ts';
 import type {Parts} from '../draw/scene.ts';
 import {FOLDERS} from '../data/index.ts';
 import {EXAMPLES, EXAMPLE_DATE} from '../data/examples.ts';
-import {PROVIDERS} from '../ai/acp.ts';
+import {PROVIDERS, dismissGeminiRemovedNotice} from '../ai/acp.ts';
 import {modelsOf, defaultModelOf, aiAutoDetect} from './ai.ts';
 import type {HandFont} from '../frame.ts';
 import type {CompassView} from '../view.ts';
@@ -140,7 +140,7 @@ export function createOnboarding({view, plugin, hand}: {view: CompassView; plugi
   if(!z.installed)return h('p',{class:'ob-small ob-zotero'},'文献：用 Zotero 管理文献的话，在 Obsidian 里装上 Zotero Integration 插件，它导入的文献笔记会出现在知识库（设置 › 笔记）。');
   return h('div',{class:'ob-ai-row ob-zotero'},h('b',null,'Zotero 文献'),h('button',{class:'ob-mark','data-ob':'zotero','aria-checked':String(O.zotero)},dot(O.zotero),h('span',null,O.zotero?'接入':'不接')),
    h('small',null,!z.enabled?'Zotero Integration 已安装，还没启用':z.folders.length?`读取 ${z.folders.map(f=>f+'/').join('、')} 里的文献笔记；知识库的“Zotero”按钮调它导入`:'没有找到它的导入文件夹，可以在 设置 › 笔记 里填'));}
- function applyAI(){const O=cur(),A=local().ai;A.enabled=O.ai;if(O.ai){A.permission=O.aiPerm as typeof A.permission;(A as typeof A & {attach?: boolean}).attach=O.aiAttach;A.provider=O.aiProv;A.providers??={};A.providers[O.aiProv]={...(A.providers[O.aiProv]||{}),on:true};if(O.aiModel!==undefined)A.providers[O.aiProv].model=O.aiModel as string;plugin.refreshAI?.();}return AI_FOUND().find(x=>x[0]===O.aiProv)?.[1];}
+ function applyAI(){const O=cur(),A=local().ai;A.enabled=O.ai;if(O.ai){A.permission=O.aiPerm as typeof A.permission;(A as typeof A & {attach?: boolean}).attach=O.aiAttach;A.provider=O.aiProv;A.providers??={};A.providers[O.aiProv]={...(A.providers[O.aiProv]||{}),on:true};dismissGeminiRemovedNotice(A);if(O.aiModel!==undefined)A.providers[O.aiProv].model=O.aiModel as string;plugin.refreshAI?.();}return AI_FOUND().find(x=>x[0]===O.aiProv)?.[1];}
 
  // 0.3 起只有“滑动 / 关闭”两档：起航插画的手绘动态在“滑动”时照常播放
  const motion=()=>(state?.motionPicked?state.motion:local().device.motion)==='off'?'off':'full';

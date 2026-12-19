@@ -5,7 +5,7 @@ import {CompassView, VIEW_TYPE} from './view.ts';
 import {Index} from './data/index.ts';
 import {obsidianSource, obsidianWriter} from './data/source-obsidian.ts';
 import {CompassSettingTab, DEFAULT_AI, DEFAULT_DEVICE} from './settings.ts';
-import {PROVIDERS, resolveProvider, probe, createAcpSession, migrateAISettings} from './ai/acp.ts';
+import {PROVIDERS, resolveProvider, probe, createAcpSession, migrateAISettings, copySafe} from './ai/acp.ts';
 import {zoteroInfo} from './data/zotero.ts';
 import {createCalendars} from './data/calendar.ts';
 import type {Clock} from './data/types.ts';
@@ -14,6 +14,7 @@ import type {CompassLeaf, CompassViewLike, LocalSettings, PluginSettings} from '
 
 const pad = (n: number) => String(n).padStart(2, '0');
 const isRecord = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
+const hasOwn = (o: object, k: string) => Object.prototype.hasOwnProperty.call(o, k);
 
 export default class CompassPlugin extends Plugin {
   // 字段都在 onload 里赋值；这里只声明类型（declare：不产生代码）
@@ -47,24 +48,35 @@ export default class CompassPlugin extends Plugin {
     this.localStore = {load: k => this.app.loadLocalStorage(k) as unknown, save: (k, v) => this.app.saveLocalStorage(k, v)};
     // 只属于这台设备的设置（设备偏好、AI 助手、装过的示例、是否起航过、上次所在的页）：Obsidian 的本机存储，不进仓库、不同步。
     // 早先放在 data.json 里的 AI 设置搬过来一次
-    // stored：上次 saveSettings 存进本机存储的 local（旧版本存的可能缺字段）
+    // stored：上次 saveSettings 存进本机存储的 local（旧版本存的可能缺字段；安全拷贝过滤原型链危险键）
     const rawStored = this.localStore.load('tideline-local');
     const stored = (isRecord(rawStored) ? rawStored : {}) as Partial<LocalSettings>;
-    const migrated = migrateAISettings(stored.ai, this.settings.ai, DEFAULT_AI);
-    this.local = Object.assign({}, stored, {
-      device: Object.assign({}, DEFAULT_DEVICE, isRecord(stored.device) ? stored.device : null),
+    const migrated = migrateAISettings(
+      hasOwn(stored, 'ai') ? stored.ai : undefined,
+      hasOwn(this.settings, 'ai') ? this.settings.ai : undefined,
+      DEFAULT_AI,
+    );
+    const deviceObj: Record<string, unknown> = {...DEFAULT_DEVICE};
+    const deviceDirty = hasOwn(stored, 'device') && copySafe(deviceObj, stored.device);
+    const zoteroObj: Record<string, unknown> = {on: true, folder: ''};
+    const zoteroDirty = hasOwn(stored, 'zotero') && copySafe(zoteroObj, stored.zotero);
+    const localObj: Record<string, unknown> = {};
+    const rootDirty = copySafe(localObj, stored);
+    Object.assign(localObj, {
+      device: deviceObj,
       ai: migrated.ai,
-      examples: Array.isArray(stored.examples) ? stored.examples : [],
-      onboarded: !!stored.onboarded,
-      lastPage: typeof stored.lastPage === 'string' && stored.lastPage ? stored.lastPage : 'today',
-      calendars: Array.isArray(stored.calendars) ? stored.calendars : [],
-      examplesAsked: !!stored.examplesAsked,
-      version: typeof stored.version === 'string' ? stored.version : null,
-      zotero: Object.assign({on: true, folder: ''}, isRecord(stored.zotero) ? stored.zotero : null),
+      examples: hasOwn(stored, 'examples') && Array.isArray(stored.examples) ? stored.examples : [],
+      onboarded: hasOwn(stored, 'onboarded') ? !!stored.onboarded : false,
+      lastPage: hasOwn(stored, 'lastPage') && typeof stored.lastPage === 'string' && stored.lastPage ? stored.lastPage : 'today',
+      calendars: hasOwn(stored, 'calendars') && Array.isArray(stored.calendars) ? stored.calendars : [],
+      examplesAsked: hasOwn(stored, 'examplesAsked') ? !!stored.examplesAsked : false,
+      version: hasOwn(stored, 'version') && typeof stored.version === 'string' ? stored.version : null,
+      zotero: zoteroObj,
     });
+    this.local = localObj as unknown as LocalSettings;
     // 0.3 起页面之间只保留纸面滑动：旧的“完整”过场按“滑动”处理
     if (this.local.device.motion !== 'off') this.local.device.motion = 'brief';
-    if (migrated.changed) { try { this.saveLocal(); } catch { /* 本机存储写不进去：不中断启动 */ } }
+    if (migrated.changed || rootDirty || deviceDirty || zoteroDirty) { try { this.saveLocal(); } catch { /* 本机存储写不进去：不中断启动 */ } }
     // data.json 里旧的 ai 去掉，换成指向 local.ai 的访问器
     delete (this.settings as Partial<PluginSettings>).ai;
     Object.defineProperty(this.settings, 'ai', {get: () => this.local.ai, enumerable: false});
@@ -135,9 +147,9 @@ export default class CompassPlugin extends Plugin {
   async readVaultFile(rel: string){ try { return await this.app.vault.adapter.exists(rel) ? await this.app.vault.adapter.read(rel) : null; } catch { return null; } }
   clearAIConversations(){ try { this.localStore.save('tideline-ai-conversations', []); } catch { /* 本机存储写不进去：照常刷新界面 */ } this.refreshAI(); }
   applyDevice(){ for (const leaf of this.app.workspace.getLeavesOfType(VIEW_TYPE)) (leaf.view as CompassViewLike).applyDevice?.(); }
-  async openCompassSettings(){ await this.activate(); (this.app.workspace.getLeavesOfType(VIEW_TYPE) as CompassLeaf[])[0]?.view.openSettings?.(); }
+  async openCompassSettings(jump?: string){ await this.activate(); (this.app.workspace.getLeavesOfType(VIEW_TYPE) as CompassLeaf[])[0]?.view.openSettings?.(jump); }
   refreshAI(){ for (const leaf of this.app.workspace.getLeavesOfType(VIEW_TYPE)) (leaf.view as CompassViewLike).refreshAI?.(); }
-  openSettings(){ void this.openCompassSettings(); }
+  openSettings(jump?: string){ void this.openCompassSettings(jump); }
   // 时刻：设置里固定了就用固定的（沙盒仓库用它和原型对照），否则用本机时间
   clock(): Clock{
     if (this.settings.clock?.date) return {date: this.settings.clock.date, time: this.settings.clock.time || '12:00'};

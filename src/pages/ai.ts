@@ -96,7 +96,8 @@ export function createAI({core, r12Art, view}: {core: AICore; r12Art: R12Art; vi
   function renderMigrationNotice(){
     const el = root.querySelector<HTMLElement>('#ai-migration-notice');
     if (!el) return;
-    const show = !!plugin.settings.ai?.geminiRemovedNotice;
+    const hasAnyOn = Object.keys(aiProviders(plugin)).length > 0;
+    const show = !!plugin.settings.ai?.geminiRemovedNotice && !hasAnyOn;
     el.hidden = !show;
     if (!show) { setNodes(el, () => []); return; }
     setNodes(el, () => [
@@ -110,7 +111,8 @@ export function createAI({core, r12Art, view}: {core: AICore; r12Art: R12Art; vi
     const b = (e.target as Element).closest<HTMLElement>('[data-ai-notice]');
     if (!b || !b.closest('#ai-migration-notice')) return;
     if (b.dataset.aiNotice === 'settings') {
-      if ('openSettings' in plugin) plugin.openSettings();
+      if (typeof view.openSettings === 'function') view.openSettings('guidance');
+      else if ('openSettings' in plugin) plugin.openSettings('guidance');
       else core.announce('设置在 Obsidian 的“第三方插件 → 潮线”里');
     } else if (b.dataset.aiNotice === 'dismiss' && dismissGeminiRemovedNotice(plugin.settings.ai)) {
       if (typeof plugin.saveLocal === 'function') { try { plugin.saveLocal(); } catch { /* 本机存储写不进去 */ } }

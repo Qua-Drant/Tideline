@@ -112,12 +112,13 @@ export function createAIController({view, plugin, provider}: {view: CompassView;
     return {id, name, label: `${name} · ${firstModel}`};
   };
   const REMOVED_NOTICE_RE = /^原供应商预设已移除/;
-  const hasRemovedNote = (items: ConvItem[]): boolean => {
+  const isRemovedGeminiLabel = (label: unknown): boolean => typeof label === 'string' && /^Gemini CLI(?:\s*·|$)/.test(label.trim());
+  const findRemovedNote = (items: ConvItem[]): NoteItem | null => {
     for (let i = items.length - 1; i >= 0; i--) {
       if (items[i].role === 'user') break;
-      if (items[i].role === 'note' && REMOVED_NOTICE_RE.test((items[i] as NoteItem).text)) return true;
+      if (items[i].role === 'note' && REMOVED_NOTICE_RE.test((items[i] as NoteItem).text)) return items[i] as NoteItem;
     }
-    return false;
+    return null;
   };
   const pickOf = (label: string | null | undefined) => { const [name, model = ''] = String(label || '').split(' · '), list = HOST.aiProviders?.() || {}, on = enabledIds(), ids = Object.keys(list).filter(k => hasPreset(k) && (!settings()?.providers || on.includes(k)));
     const id = ids.find(k => list[k][0] === name || (k === 'claude' && name === 'Claude Code')) || // 0.9.5 前这一家叫 Claude Code：旧对话的标签照样认
@@ -302,13 +303,17 @@ export function createAIController({view, plugin, provider}: {view: CompassView;
   function resetRemovedProvider(c: Conv, d: ChatModel, persist: boolean){
     c.sessionId = null; c.resumeAt = null;
     const target = activeTarget();
+    const noteText = target
+      ? `原供应商预设已移除，已改用 ${target.name} 开始新会话`
+      : '原供应商预设已移除，当前没有已启用的供应商，请在设置 › 指引中启用其他预设或使用自定义';
     if (target) {
       c.providerId = target.id; c.label = target.label; c.model = target.label; d.ai.model = target.label;
-      if (!hasRemovedNote(c.items)) c.items.push({role: 'note', text: `原供应商预设已移除，已改用 ${target.name} 开始新会话`});
     } else {
       c.providerId = null; c.label = ''; c.model = ''; d.ai.model = '';
-      if (!hasRemovedNote(c.items)) c.items.push({role: 'note', text: '原供应商预设已移除，当前没有已启用的供应商，请在设置 › 指引中启用其他预设或使用自定义'});
     }
+    const existing = findRemovedNote(c.items);
+    if (existing) existing.text = noteText;
+    else c.items.push({role: 'note', text: noteText});
     if (persist) saveNow(c, true);
   }
   function ensure(d: ChatModel): (Conv & {session: AcpSession}) | null {
@@ -316,7 +321,7 @@ export function createAIController({view, plugin, provider}: {view: CompassView;
     const c = conv;
     if (!c.session) {
       const prevProviderId = c.providerId;
-      if (prevProviderId !== undefined && !hasPreset(prevProviderId)) resetRemovedProvider(c, d, true);
+      if ((prevProviderId !== undefined && !hasPreset(prevProviderId)) || isRemovedGeminiLabel(c.label)) resetRemovedProvider(c, d, true);
       const pick = pickOf(c.label || d.ai.model);
       if (!hasPreset(pick.id)) { c.sessionId = null; c.resumeAt = null; return null; }
       if (!hasPreset(prevProviderId) || prevProviderId !== pick.id) { c.sessionId = null; c.resumeAt = null; }
@@ -424,7 +429,7 @@ export function createAIController({view, plugin, provider}: {view: CompassView;
     d.ai.thread = [{role: 'user', text: safeTitle}]; d.ui.aiView = 'chat'; if (typeof saved.label === 'string' && saved.label) d.ai.model = saved.label;
     conv = {...fresh(d), ...saved, title: safeTitle, items: safeItems, d, ref: d.ai.thread, mentions: new Set(safeMentions), busy: false, session: null, current: null, lastAssistant: findLast(safeItems, (x): x is UserItem => x.role === 'user')?.after ?? null};
     conv.lastAssistant = null; // 接着聊时由会话记录接上，下一句的回退点等新回答来了再记
-    if (!hasPreset(saved.providerId)) resetRemovedProvider(conv, d, true);
+    if (!hasPreset(saved.providerId) || isRemovedGeminiLabel(saved.label)) resetRemovedProvider(conv, d, true);
     panel = false; view.lower!.ai?.render?.(); refresh();
   }
   // —— 回退 ——

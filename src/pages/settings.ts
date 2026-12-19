@@ -72,7 +72,8 @@ export function createSettingsPage({view, plugin}: {view: CompassView; plugin: C
       row('悬停功能提示', mark('device.tooltips', D.tooltips, '悬停功能提示'), '本机')]; }
   // ——— 指引（AI 助手）———
   function geminiNotice(): Child{
-    if (!A().geminiRemovedNotice) return null;
+    const a = A();
+    if (!a.geminiRemovedNotice || PROVIDERS.some(id => a.providers?.[id]?.on)) return null;
     return h('div', {class: 'set-migration-notice hand-panel', role: 'status', 'data-gemini-notice': 'settings'},
       h('span', null, 'Gemini CLI 预设已移除，请启用其他预设或使用自定义。'),
       mini('dismiss-gemini-notice', '知道了'));

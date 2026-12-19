@@ -56,6 +56,18 @@ export const PRESETS: Record<string, ProviderPreset> = {
 export const PROVIDERS = Object.keys(PRESETS);
 const isRecord = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
 const hasOwn = (o: object, k: string) => Object.prototype.hasOwnProperty.call(o, k);
+const PROTO_KEYS = new Set(['__proto__', 'constructor', 'prototype', ...Object.getOwnPropertyNames(Object.prototype)]);
+export const isSafeKey = (k: string): boolean => !PROTO_KEYS.has(k);
+/** 安全浅拷贝：仅复制自有可枚举且非原型链危险键的属性；若遇到危险键返回 true 以便调用方落盘净化 */
+export function copySafe(target: Record<string, unknown>, src: unknown): boolean{
+  if (!isRecord(src)) return false;
+  let dropped = false;
+  for (const k of Object.keys(src)) {
+    if (!isSafeKey(k)) { dropped = true; continue; }
+    target[k] = src[k];
+  }
+  return dropped;
+}
 
 export interface MigrateAIResult {
   ai: AISettings;
@@ -70,16 +82,21 @@ const FALLBACK_AI_DEFAULTS: Omit<AISettings, 'providers'> & {providers: null} = 
   permission: 'confirm', send: 'enter', notice: false, archiveDays: 30, saveFolder: '收件箱/',
 };
 
-// 存量本机 AI 设置迁移与容错：清理已移除的 gemini 孤儿键、默认供应商优先回退首个已开启预设（绝不偷开未启用预设），
-// 仅原单开 gemini 且其余全关时置一次性温和提示标记，绝不触碰 Obsidian secretStorage。
+// 存量本机 AI 设置迁移与容错：过滤原型链危险键、清理已移除的 gemini 孤儿键、默认供应商优先回退首个已开启预设（绝不偷开未启用预设），
+// 仅原单开 gemini 且其余全关时置一次性温和提示标记，绝不触碰 Obsidian 密钥库。
 export function migrateAISettings(rawAI: unknown, fallbackAI?: unknown, defaults = FALLBACK_AI_DEFAULTS): MigrateAIResult{
-  const base = Object.assign({}, defaults, isRecord(fallbackAI) ? fallbackAI : null, isRecord(rawAI) ? rawAI : null) as unknown as AISettings;
+  const baseObj: Record<string, unknown> = {};
+  copySafe(baseObj, defaults);
+  let changed = false;
+  if (copySafe(baseObj, fallbackAI)) changed = true;
+  if (copySafe(baseObj, rawAI)) changed = true;
+  const base = baseObj as unknown as AISettings;
+
   const rawProvidersField = isRecord(rawAI) && hasOwn(rawAI, 'providers') ? rawAI.providers : undefined;
   const rawProviders = isRecord(base.providers) ? base.providers as Record<string, unknown> : null;
   const hadGemini = !!rawProviders && hasOwn(rawProviders, 'gemini');
   const rawGemini = hadGemini ? rawProviders.gemini : undefined;
-  const geminiOn = isRecord(rawGemini) && rawGemini.on === true;
-  let changed = false;
+  const geminiOn = isRecord(rawGemini) && hasOwn(rawGemini, 'on') && rawGemini.on === true;
 
   const malformedProviders = rawProvidersField !== undefined && !isRecord(rawProvidersField);
   const freshInstall = !rawProviders && !malformedProviders;
@@ -87,44 +104,51 @@ export function migrateAISettings(rawAI: unknown, fallbackAI?: unknown, defaults
 
   const providers: Record<string, ProviderConf> = {};
   if (rawProviders) {
-    for (const [k, v] of Object.entries(rawProviders)) {
+    for (const k of Object.keys(rawProviders)) {
       if (k === 'gemini') { changed = true; continue; }
-      if (isRecord(v)) providers[k] = {...(v as unknown as ProviderConf)};
+      if (!isSafeKey(k)) { changed = true; continue; }
+      const v = rawProviders[k];
+      if (isRecord(v)) {
+        const safeV: Record<string, unknown> = {};
+        if (copySafe(safeV, v)) changed = true;
+        providers[k] = safeV as unknown as ProviderConf;
+      }
     }
   }
   for (const id of PROVIDERS) {
     const raw = rawProviders && hasOwn(rawProviders, id) ? rawProviders[id] : undefined;
     const prev = isRecord(raw) ? raw : null;
     const defOn = freshInstall && id === 'claude';
-    const cur = Object.assign({on: defOn, command: '', args: '', apiKeySecret: '', name: ''}, prev) as ProviderConf;
-    cur.on = prev && typeof prev.on === 'boolean' ? prev.on : defOn;
-    providers[id] = cur;
+    const curObj: Record<string, unknown> = {on: defOn, command: '', args: '', apiKeySecret: '', name: ''};
+    if (prev && copySafe(curObj, prev)) changed = true;
+    curObj.on = prev && hasOwn(prev, 'on') && typeof prev.on === 'boolean' ? prev.on : defOn;
+    providers[id] = curObj as unknown as ProviderConf;
   }
   base.providers = providers;
 
   // 0.2 的 Claude Agent SDK 设置搬到 ACP：API 密钥归到 Claude Code 名下；旧的 claude 程序路径不再用
-  if (typeof base.apiKeySecret === 'string' && base.apiKeySecret && !base.providers.claude.apiKeySecret) {
+  if (hasOwn(base, 'apiKeySecret') && typeof base.apiKeySecret === 'string' && base.apiKeySecret && !base.providers.claude.apiKeySecret) {
     base.providers.claude.apiKeySecret = base.apiKeySecret;
   }
   delete base.apiKeySecret;
   delete base.exe;
 
   const firstOn = PROVIDERS.find(id => base.providers[id]?.on);
-  if (typeof base.provider !== 'string' || !hasOwn(PRESETS, base.provider)) {
+  if (!hasOwn(base, 'provider') || typeof base.provider !== 'string' || !hasOwn(PRESETS, base.provider)) {
     base.provider = firstOn || 'claude';
     changed = true;
   }
 
-  if (base.geminiRemovedNotice !== true && hasOwn(base, 'geminiRemovedNotice')) {
+  if (hasOwn(base, 'geminiRemovedNotice') && base.geminiRemovedNotice !== true) {
     delete base.geminiRemovedNotice;
     changed = true;
   }
 
   let noticeSet = false;
   if (geminiOn && !firstOn) {
-    if (!base.geminiRemovedNotice) { base.geminiRemovedNotice = true; changed = true; }
+    if (!hasOwn(base, 'geminiRemovedNotice') || !base.geminiRemovedNotice) { base.geminiRemovedNotice = true; changed = true; }
     noticeSet = true;
-  } else if (base.geminiRemovedNotice && firstOn) {
+  } else if (hasOwn(base, 'geminiRemovedNotice') && base.geminiRemovedNotice && firstOn) {
     delete base.geminiRemovedNotice;
     changed = true;
   }
@@ -133,16 +157,18 @@ export function migrateAISettings(rawAI: unknown, fallbackAI?: unknown, defaults
 }
 
 export function dismissGeminiRemovedNotice(ai: AISettings | null | undefined): boolean{
-  if (!ai || !ai.geminiRemovedNotice) return false;
+  if (!isRecord(ai) || !hasOwn(ai, 'geminiRemovedNotice') || !ai.geminiRemovedNotice) return false;
   delete ai.geminiRemovedNotice;
   return true;
 }
 // 设置里每家一份：{command, args}（留空用预设），API 密钥只存密钥库里的名字
 export function resolveProvider(id: string, conf: Record<string, Partial<ProviderConf> | undefined> = {}): ResolvedProvider{
-  const p = PRESETS[id] || PRESETS.custom, c = conf[id] || {};
+  const p = hasOwn(PRESETS, id) ? PRESETS[id] : PRESETS.custom;
+  const rawC = isRecord(conf) && hasOwn(conf, id) ? conf[id] : undefined;
+  const c: Partial<ProviderConf> = isRecord(rawC) ? rawC : {};
   const args = typeof c.args === 'string' ? splitArgs(c.args) : Array.isArray(c.args) ? c.args : p.args;
   const install = win() && p.installWin ? p.installWin : p.install;
-  return {...p, id, install, command: (c.command || '').trim() || p.command, args: c.args === undefined || c.args === '' ? p.args : args};
+  return {...p, id, install, command: (typeof c.command === 'string' ? c.command : '').trim() || p.command, args: c.args === undefined || c.args === '' ? p.args : args};
 }
 function splitArgs(s: string | null | undefined): string[]{ const out: string[] = []; for (const m of String(s || '').matchAll(/"([^"]*)"|'([^']*)'|(\S+)/g)) out.push(m[1] ?? m[2] ?? m[3]); return out; }
 

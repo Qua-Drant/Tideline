@@ -15,6 +15,7 @@ const CHECKS = [
   'check-ical.mjs',         // iCal 解析与展开（fixtures/test.ics）
   'check-ai-policy.mjs',    // AI 权限逻辑
   'check-ai-read-path.mjs', // AI 代读文件不越出仓库：仓库外先问或拒绝，fs 只读按仓库根解析好的位置
+  'check-ai-agy.mjs',       // Antigravity（agy acp）预设、路径兜底、未登录透出、思考档映射、工具兜底与切源缓存清理
   'check-ai-markdown.mjs',  // AI 回答渲染（P2-3）
   'check-guidance-flags.mjs', // 指引页旗子分页与居中挂点（issue #3）
   'check-guidance-header.mjs', // 指引页顶栏：接入 AI 助手按钮内容垂直居中、不压窄不折行，提示文字一行省略（层叠算出生效值）

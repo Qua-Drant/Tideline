@@ -1,0 +1,617 @@
+// Antigravity（agy acp）接入回归检查：预设与跨平台安装命令、既有 6 家基线不变、Windows/POSIX 路径兜底、
+// probe -32000 透出 authRequired 与可选 keyAuthMethod、choose xhigh↔Extra 映射、asTool 后置兜底与既有载荷基线、
+// permission 空 optionId 回退 cancelled、Windows 进程树清理、controller commandsCache 切源清空。
+// 纯 Node 运行，不启动本机真实 agy；路径全部使用虚构盘符 X:/Y: 与 /home/u/vault。
+// 夹具载荷形态依据 agy 1.6.1 acp 协议实测（initialize、session/new、tool_call、session/request_permission）。
+//   node test/check-ai-agy.mjs
+import assert from 'node:assert/strict';
+import path from 'node:path';
+import {asTool, createAcpSession, findCommand, pickOption, PRESETS, probe, PROVIDERS, resolveProvider} from '../src/ai/acp.ts';
+import {createAIController} from '../src/ai/controller.ts';
+import {HOST} from '../src/host.ts';
+
+let n = 0, bad = 0;
+const ok = async (what, fn) => { n++; try { await fn(); } catch (e) { bad++; console.error(`✗ ${what}\n  ${e.message.split('\n').join('\n  ')}`); } };
+
+const origPlatform = Object.getOwnPropertyDescriptor(process, 'platform');
+const origEnv = {...process.env};
+const origWindow = globalThis.window;
+
+function withPlatform(plat, envPatch, fn) {
+  Object.defineProperty(process, 'platform', {value: plat, configurable: true});
+  const saved = {...process.env};
+  for (const k of Object.keys(process.env)) delete process.env[k];
+  Object.assign(process.env, envPatch);
+  try { return fn(); } finally {
+    Object.defineProperty(process, 'platform', origPlatform);
+    for (const k of Object.keys(process.env)) delete process.env[k];
+    Object.assign(process.env, saved);
+  }
+}
+
+async function withPlatformAsync(plat, envPatch, fn) {
+  Object.defineProperty(process, 'platform', {value: plat, configurable: true});
+  const saved = {...process.env};
+  for (const k of Object.keys(process.env)) delete process.env[k];
+  Object.assign(process.env, envPatch);
+  try { return await fn(); } finally {
+    Object.defineProperty(process, 'platform', origPlatform);
+    for (const k of Object.keys(process.env)) delete process.env[k];
+    Object.assign(process.env, saved);
+  }
+}
+
+// —— 一、预设、跨平台安装命令与既有 6 家供应商基线不变 ——
+await ok('PROVIDERS 含 antigravity 且总数 7 家', () => {
+  assert.equal(PROVIDERS.length, 7);
+  assert.ok(PROVIDERS.includes('antigravity'));
+  assert.deepEqual(PRESETS.antigravity, {
+    name: 'Antigravity',
+    vendor: 'Google',
+    command: 'agy',
+    args: ['acp'],
+    install: 'curl -fsSL https://antigravity.google/cli/install.sh | bash',
+    installWin: 'irm https://antigravity.google/cli/install.ps1 | iex',
+    login: 'agy acp --login',
+    keyEnv: 'GEMINI_API_KEY',
+    keyAuthMethod: 'gemini-api-key',
+    askMode: 'default',
+  });
+});
+
+await ok('resolveProvider("antigravity") 跨平台返回对应安装命令（install 保持 string）', () => {
+  const w = withPlatform('win32', {}, () => resolveProvider('antigravity'));
+  assert.equal(typeof w.install, 'string');
+  assert.equal(w.install, 'irm https://antigravity.google/cli/install.ps1 | iex');
+  assert.equal(w.command, 'agy');
+  assert.deepEqual(w.args, ['acp']);
+  const u = withPlatform('linux', {}, () => resolveProvider('antigravity'));
+  assert.equal(typeof u.install, 'string');
+  assert.equal(u.install, 'curl -fsSL https://antigravity.google/cli/install.sh | bash');
+});
+
+await ok('既有 6 家供应商预设与 resolveProvider 基线完全不变', () => {
+  const BASELINE = {
+    claude: {name: 'Claude Agent', vendor: 'Anthropic', command: 'claude-agent-acp', args: [], install: 'npm install -g @agentclientprotocol/claude-agent-acp', login: 'claude auth login', keyEnv: 'ANTHROPIC_API_KEY', claudeRules: true},
+    codex: {name: 'Codex', vendor: 'OpenAI', command: 'codex-acp', args: [], install: 'npm install -g @agentclientprotocol/codex-acp', login: 'codex login', keyEnv: 'OPENAI_API_KEY', askMode: 'read-only'},
+    gemini: {name: 'Gemini CLI', vendor: 'Google', command: 'gemini', args: ['--experimental-acp'], install: 'npm install -g @google/gemini-cli', login: 'gemini', keyEnv: 'GEMINI_API_KEY'},
+    codebuddy: {name: 'CodeBuddy', vendor: '腾讯云', command: 'codebuddy', args: ['--acp'], install: 'npm install -g @tencent-ai/codebuddy-code', login: 'codebuddy', keyEnv: 'CODEBUDDY_API_KEY', askMode: 'default'},
+    deepseek: {name: 'DeepSeek Harness', vendor: 'DeepSeek', command: 'dsh', args: ['--profile', 'acp'], install: '', login: '', keyEnv: 'DEEPSEEK_API_KEY',
+      unverified: {install: '官方说明没有给出安装命令，请按 DeepSeek Harness 自己的说明安装（潮线没有验证过安装办法）', keyEnv: '这个变量名没有在官方文档里确认；不生效时改用它自己的凭据文件（$DSH_HOME/.credentials.yaml 或 .env）'}},
+    custom: {name: '自定义', vendor: '', command: '', args: [], install: '', login: '', keyEnv: ''},
+  };
+  for (const [id, want] of Object.entries(BASELINE)) {
+    assert.deepEqual(PRESETS[id], want, `PRESETS.${id} 发生变化`);
+    assert.equal(PRESETS[id].keyAuthMethod, undefined);
+    for (const plat of ['win32', 'linux']) {
+      const r = withPlatform(plat, {}, () => resolveProvider(id));
+      assert.equal(r.id, id);
+      assert.equal(r.install, want.install);
+      assert.equal(r.command, want.command);
+      assert.deepEqual(r.args, want.args);
+      assert.equal(r.askMode, want.askMode);
+      assert.equal(r.keyEnv, want.keyEnv);
+    }
+  }
+});
+
+// —— 二、findCommand() Windows/POSIX 兜底、.exe 优先、去重与 ENOENT ——
+await ok('findCommand Windows：where.exe 失败时依次命中 %LOCALAPPDATA%\\agy\\bin、Programs\\Antigravity、.local\\bin，且 .exe 优先于 .cmd', () => {
+  const existing = new Set(['X:\\Local\\agy\\bin\\agy.exe', 'X:\\AppData\\npm\\agy.cmd']);
+  globalThis.window = {
+    require: name => ({
+      fs: {existsSync: p => existing.has(p), readFileSync() { throw new Error('findCommand 不应读文件内容'); }},
+      path: path.win32,
+      os: {homedir: () => 'X:\\Users\\u'},
+      child_process: {execFileSync() { throw new Error('where failed'); }},
+    })[name],
+    setTimeout,
+  };
+  const r1 = withPlatform('win32', {APPDATA: 'X:\\AppData', LOCALAPPDATA: 'X:\\Local', USERPROFILE: 'X:\\Users\\u'}, () => findCommand('agy'));
+  assert.equal(r1.path, 'X:\\Local\\agy\\bin\\agy.exe', '.exe 应优先于 .cmd');
+
+  existing.clear();
+  existing.add('X:\\Local\\Programs\\Antigravity\\agy.exe');
+  const r2 = withPlatform('win32', {APPDATA: 'X:\\AppData', LOCALAPPDATA: 'X:\\Local', USERPROFILE: 'X:\\Users\\u'}, () => findCommand('agy'));
+  assert.equal(r2.path, 'X:\\Local\\Programs\\Antigravity\\agy.exe');
+
+  existing.clear();
+  existing.add('X:\\Users\\u\\.local\\bin\\agy.exe');
+  const r3 = withPlatform('win32', {APPDATA: 'X:\\AppData', LOCALAPPDATA: 'X:\\Local', USERPROFILE: 'X:\\Users\\u'}, () => findCommand('agy'));
+  assert.equal(r3.path, 'X:\\Users\\u\\.local\\bin\\agy.exe');
+
+  // 既有 npm .cmd 命令不受影响
+  existing.clear();
+  existing.add('X:\\AppData\\npm\\claude-agent-acp.cmd');
+  const r4 = withPlatform('win32', {APPDATA: 'X:\\AppData', LOCALAPPDATA: 'X:\\Local', USERPROFILE: 'X:\\Users\\u'}, () => findCommand('claude-agent-acp'));
+  assert.equal(r4.path, 'X:\\AppData\\npm\\claude-agent-acp.cmd');
+
+  // 找不到时返回错误
+  existing.clear();
+  const r5 = withPlatform('win32', {APPDATA: 'X:\\AppData', LOCALAPPDATA: 'X:\\Local', USERPROFILE: 'X:\\Users\\u'}, () => findCommand('agy'));
+  assert.equal(r5.path, null);
+  assert.match(r5.error || '', /没有找到 agy/);
+});
+
+await ok('findCommand POSIX：which 失败时命中 ~/.local/bin/agy', () => {
+  const existing = new Set(['/home/u/.local/bin/agy']);
+  globalThis.window = {
+    require: name => ({
+      fs: {existsSync: p => existing.has(p), readFileSync() { throw new Error('不读文件'); }},
+      path: path.posix,
+      os: {homedir: () => '/home/u'},
+      child_process: {execFileSync() { throw new Error('which failed'); }},
+    })[name],
+    setTimeout,
+  };
+  const r = withPlatform('linux', {}, () => findCommand('agy'));
+  assert.equal(r.path, '/home/u/.local/bin/agy');
+});
+
+// —— 三、pickOption (choose) 思考强度映射与既有基线 ——
+await ok('pickOption：thought_level 支持 xhigh ↔ Extra/extra/extra_high，其余档位与类别保持原行为', () => {
+  // 实测 agy 1.6.1 形态：value 为 xhigh，name 为 Extra
+  const agyOpt = {id: 'thought_level', category: 'thought_level', options: [
+    {value: 'low', name: 'Low'}, {value: 'medium', name: 'Medium'}, {value: 'high', name: 'High'}, {value: 'xhigh', name: 'Extra'},
+  ]};
+  assert.equal(pickOption(agyOpt, 'thought_level', 'xhigh'), 'xhigh');
+  assert.equal(pickOption(agyOpt, 'thought_level', 'Extra'), 'xhigh');
+  assert.equal(pickOption(agyOpt, 'thought_level', 'high'), 'high');
+  assert.equal(pickOption(agyOpt, 'thought_level', 'low'), 'low');
+
+  // 变体形态：value 为 Extra 或 extra_high
+  const extraValOpt = {id: 'thought_level', category: 'thought_level', options: [
+    {value: 'low', name: 'Low'}, {value: 'medium', name: 'Medium'}, {value: 'high', name: 'High'}, {value: 'Extra', name: 'Extra'},
+  ]};
+  assert.equal(pickOption(extraValOpt, 'thought_level', 'xhigh'), 'Extra');
+  const snakeValOpt = {id: 'thought_level', category: 'thought_level', options: [
+    {value: 'low'}, {value: 'medium'}, {value: 'high'}, {value: 'extra_high'},
+  ]};
+  assert.equal(pickOption(snakeValOpt, 'thought_level', 'xhigh'), 'extra_high');
+
+  // 非目标类别与既有供应商子串匹配不变
+  const modeOpt = {id: 'mode', category: 'mode', options: [{value: 'default'}, {value: 'accept-edits'}, {value: 'auto'}, {value: 'plan'}]};
+  assert.equal(pickOption(modeOpt, 'mode', 'default'), 'default');
+  const codexModeOpt = {id: 'mode', category: 'mode', options: [{value: 'read-only'}, {value: 'agent'}]};
+  assert.equal(pickOption(codexModeOpt, 'mode', 'read-only'), 'read-only');
+  const modelOpt = {id: 'model', category: 'model', options: [{value: 'claude-sonnet-4-5', name: 'Sonnet'}]};
+  assert.equal(pickOption(modelOpt, 'model', 'sonnet'), 'claude-sonnet-4-5');
+});
+
+// —— 四、asTool() 后置兜底与既有 Claude/Codex 载荷基线 ——
+await ok('asTool：覆盖 Antigravity 实测载荷与后置兜底字段（Path/Content/TargetFile/AbsolutePath/SearchPath/CommandLine）', () => {
+  // 实测 agy write_file
+  const w1 = asTool({name: 'write_file', kind: 'edit', rawInput: {Path: 'X:\\Vault\\想法\\a.md', Content: 'hello', Overwrite: true}});
+  assert.equal(w1.tool, 'Write');
+  assert.equal(w1.input.file_path, 'X:\\Vault\\想法\\a.md');
+  assert.equal(w1.input.content, 'hello');
+
+  // 实测 agy run_command（无 kind 仅靠工具名 + CommandLine）
+  const c1 = asTool({name: 'run_command', rawInput: {CommandLine: 'echo probe-cmd'}, title: 'Echo'});
+  assert.equal(c1.tool, 'Bash');
+  assert.equal(c1.input.command, 'echo probe-cmd');
+
+  // 实测 agy read_file
+  const r1 = asTool({name: 'read_file', rawInput: {Path: 'X:\\Vault\\日记\\2026-12-19.md'}});
+  assert.equal(r1.tool, 'Read');
+  assert.equal(r1.input.file_path, 'X:\\Vault\\日记\\2026-12-19.md');
+
+  // 兜底字段 TargetFile / AbsolutePath / SearchPath / DirectoryPath
+  const w2 = asTool({name: 'replace_file_content', rawInput: {TargetFile: 'X:\\Vault\\潮线\\配置.md'}});
+  assert.equal(w2.tool, 'Write');
+  assert.equal(w2.input.file_path, 'X:\\Vault\\潮线\\配置.md');
+
+  const r2 = asTool({name: 'view_file', rawInput: {AbsolutePath: 'Y:\\outside\\secret.txt'}});
+  assert.equal(r2.tool, 'Read');
+  assert.equal(r2.input.file_path, 'Y:\\outside\\secret.txt');
+
+  const s1 = asTool({name: 'grep_search', rawInput: {SearchPath: 'X:\\Vault\\日记'}});
+  assert.equal(s1.tool, 'Grep');
+  assert.equal(s1.input.path, 'X:\\Vault\\日记');
+
+  const s2 = asTool({name: 'list_dir', rawInput: {DirectoryPath: 'X:\\Vault\\人物'}});
+  assert.equal(s2.tool, 'Grep');
+  assert.equal(s2.input.path, 'X:\\Vault\\人物');
+});
+
+await ok('asTool：既有 Claude/Codex 载荷提取路径与优先级完全不变', () => {
+  // file_path 优先于 Path/TargetFile
+  const e1 = asTool({_meta: {claudeCode: {toolName: 'Edit'}}, kind: 'edit', rawInput: {file_path: 'X:\\Vault\\想法\\keep.md', Path: 'X:\\Vault\\other.md', TargetFile: 'X:\\Vault\\other2.md'}});
+  assert.equal(e1.tool, 'Edit');
+  assert.equal(e1.input.file_path, 'X:\\Vault\\想法\\keep.md');
+
+  // command / cmd / argv 优先于 CommandLine
+  const b1 = asTool({name: 'Bash', kind: 'execute', rawInput: {command: 'ls -la', CommandLine: 'ignored'}});
+  assert.equal(b1.tool, 'Bash');
+  assert.equal(b1.input.command, 'ls -la');
+
+  const b2 = asTool({kind: 'execute', rawInput: {argv: ['git', 'status'], CommandLine: 'ignored'}});
+  assert.equal(b2.tool, 'Bash');
+  assert.equal(b2.input.command, 'git status');
+
+  // MCP 工具与未知工具保持原样
+  const m1 = asTool({name: 'mcp__srv__tool', rawInput: {x: 1}});
+  assert.equal(m1.tool, 'mcp__srv__tool');
+  assert.equal(m1.other, undefined);
+
+  const o1 = asTool({name: 'unknown_tool', rawInput: {a: 1}});
+  assert.equal(o1.tool, 'unknown_tool');
+  assert.equal(o1.other, true);
+});
+
+// —— 五、假 ACP 进程工厂（测试 probe、authenticate、createAcpSession、permission、taskkill） ——
+function makeFakeEnv({onClientRpc, pid = 4242, existPaths = ['X:\\Local\\agy\\bin\\agy.exe']} = {}) {
+  const exist = new Set(existPaths);
+  const spawns = [];
+  const taskkills = [];
+  let childOut = [], exitListeners = [], childDead = false;
+  const replies = new Map();
+  let reqSeq = 0;
+
+  const sendFromAgent = m => {
+    const line = typeof m === 'string' ? m : JSON.stringify(m);
+    for (const f of childOut) f(line + '\n');
+  };
+  const agentRequest = (method, params) => new Promise(resolve => {
+    const id = 'srv-' + (++reqSeq);
+    replies.set(id, resolve);
+    sendFromAgent({jsonrpc: '2.0', id, method, params});
+  });
+
+  const child = {
+    pid,
+    stdout: {setEncoding() {}, on(ev, f) { if (ev === 'data') childOut.push(f); }},
+    stderr: {setEncoding() {}, on() {}},
+    on(ev, f) { if (ev === 'exit') exitListeners.push(f); },
+    kill() { childDead = true; },
+    stdin: {
+      end() {},
+      write(chunk) {
+        for (const line of String(chunk).split('\n').map(s => s.trim()).filter(Boolean)) {
+          const m = JSON.parse(line);
+          if (m.method === undefined && replies.has(m.id)) {
+            const cb = replies.get(m.id); replies.delete(m.id); cb(m);
+          } else {
+            setImmediate(() => onClientRpc(m, sendFromAgent, child));
+          }
+        }
+      },
+    },
+  };
+
+  globalThis.window = {
+    require: name => ({
+      fs: {existsSync: p => exist.has(p), readFileSync: p => 'mock:' + p},
+      path: path.win32,
+      os: {homedir: () => 'X:\\Users\\u'},
+      child_process: {
+        execFileSync() { throw new Error('where not found'); },
+        spawn(cmd, args, opts) {
+          if (cmd === 'taskkill') { taskkills.push({cmd, args, opts}); return {on() {}, kill() {}}; }
+          spawns.push({cmd, args, opts});
+          return child;
+        },
+      },
+    })[name],
+    setTimeout: (f, ms) => setTimeout(f, ms).unref(),
+  };
+  const emitExit = code => { for (const f of exitListeners) f(code); };
+  return {spawns, taskkills, agentRequest, sendFromAgent, emitExit, isKilled: () => childDead};
+}
+
+// —— 六、probe()：正常握手、-32000 透出 authRequired、畸形行容错、apiKey 触发 authenticate ——
+await ok('probe(models: true)：-32000 透出 authRequired: true 且不静默吞错', async () => {
+  await withPlatformAsync('win32', {LOCALAPPDATA: 'X:\\Local'}, async () => {
+    const fake = makeFakeEnv({
+      onClientRpc(m, reply) {
+        if (m.method === 'initialize') {
+          reply('not-valid-json-garbage'); // 畸形行应被安全忽略
+          reply({jsonrpc: '2.0', id: m.id, result: {protocolVersion: 1, agentInfo: {name: 'Antigravity ACP Server', version: '1.6.1'}, authMethods: [{id: 'oauth-personal', name: 'Continue with Google'}, {id: 'gemini-api-key', name: 'Gemini API key'}]}});
+        } else if (m.method === 'session/new') {
+          reply({jsonrpc: '2.0', id: m.id, error: {code: -32000, message: 'Authentication required'}});
+        }
+      },
+    });
+    const res = await probe(resolveProvider('antigravity'), {cwd: 'X:\\Vault', models: true});
+    assert.equal(res.ok, true);
+    assert.equal(res.authRequired, true);
+    assert.equal(res.models, null);
+    assert.equal(res.name, 'Antigravity ACP Server');
+    assert.equal(res.version, '1.6.1');
+    assert.equal(fake.taskkills.length, 1, 'probe 结束关闭时应在 Windows 清理子进程树');
+    assert.deepEqual(fake.taskkills[0].args, ['/PID', '4242', '/T', '/F']);
+  });
+});
+
+await ok('probe(models: true)：显式 apiKey 触发 authenticate(gemini-api-key) 并返回模型；无 apiKey 不调 authenticate', async () => {
+  await withPlatformAsync('win32', {LOCALAPPDATA: 'X:\\Local'}, async () => {
+    const methods = [];
+    const fake = makeFakeEnv({
+      onClientRpc(m, reply) {
+        methods.push(m.method);
+        if (m.method === 'initialize') {
+          reply({jsonrpc: '2.0', id: m.id, result: {protocolVersion: 1, agentInfo: {name: 'Antigravity ACP Server', version: '1.6.1'}, authMethods: [{id: 'oauth-personal'}, {id: 'gemini-api-key'}]}});
+        } else if (m.method === 'authenticate') {
+          assert.deepEqual(m.params, {methodId: 'gemini-api-key'});
+          reply({jsonrpc: '2.0', id: m.id, result: {}});
+        } else if (m.method === 'session/new') {
+          reply({jsonrpc: '2.0', id: m.id, result: {sessionId: 's-key', configOptions: [{id: 'model', category: 'model', currentValue: 'gemini-4-neon', options: [{value: 'gemini-4-neon', name: 'Gemini Neon'}]}]}});
+        }
+      },
+    });
+    const res = await probe(resolveProvider('antigravity'), {cwd: 'X:\\Vault', apiKey: 'test-key-placeholder', models: true});
+    assert.equal(res.ok, true);
+    assert.equal(res.authRequired, undefined);
+    assert.deepEqual(res.models, [{value: 'gemini-4-neon', name: 'Gemini Neon'}]);
+    assert.deepEqual(methods, ['initialize', 'authenticate', 'session/new']);
+    assert.equal(fake.spawns[0].opts.env.GEMINI_API_KEY, 'test-key-placeholder');
+
+    // 不传 apiKey 时不调 authenticate
+    methods.length = 0;
+    const res2 = await probe(resolveProvider('antigravity'), {cwd: 'X:\\Vault', models: true});
+    assert.equal(res2.ok, true);
+    assert.deepEqual(methods, ['initialize', 'session/new']);
+  });
+});
+
+// —— 七、createAcpSession：askMode=default、thought_level=xhigh、权限边界、空 optionId 回退、PR #27、close ——
+await ok('createAcpSession(antigravity)：自动切 default + xhigh、noWrite/只读/确认卡/空 optionId 回退与 PR #27 路径保护', async () => {
+  await withPlatformAsync('win32', {LOCALAPPDATA: 'X:\\Local'}, async () => {
+    const setCalls = [];
+    const fake = makeFakeEnv({
+      onClientRpc(m, reply) {
+        if (m.method === 'initialize') {
+          reply({jsonrpc: '2.0', id: m.id, result: {protocolVersion: 1, agentInfo: {name: 'Antigravity ACP Server', version: '1.6.1'}, authMethods: [{id: 'oauth-personal'}]}});
+        } else if (m.method === 'session/new') {
+          reply({jsonrpc: '2.0', id: m.id, result: {
+            sessionId: 's-agy',
+            configOptions: [
+              {id: 'model', category: 'model', currentValue: 'gemini-4-neon', options: [{value: 'gemini-4-neon', name: 'Gemini Neon'}]},
+              {id: 'thought_level', category: 'thought_level', currentValue: 'high', options: [{value: 'low', name: 'Low'}, {value: 'medium', name: 'Medium'}, {value: 'high', name: 'High'}, {value: 'Extra', name: 'Extra'}]},
+              {id: 'mode', category: 'mode', currentValue: 'auto', options: [{value: 'default', name: 'Default'}, {value: 'accept-edits', name: 'Accept edits'}, {value: 'auto', name: 'Auto'}]},
+            ],
+          }});
+        } else if (m.method === 'session/set_config_option') {
+          setCalls.push(m.params);
+          reply({jsonrpc: '2.0', id: m.id, result: {}});
+        }
+      },
+    });
+    const events = [], asks = [];
+    let askAnswer = 'once';
+    const session = createAcpSession({
+      provider: resolveProvider('antigravity'),
+      cwd: 'X:\\Vault',
+      effort: 'xhigh',
+      mode: 'confirm',
+      lists: {askRead: ['日记/', '人物/'], noWrite: ['.obsidian/', '潮线/配置.md'], autoWrite: []},
+      onEvent: e => events.push(e),
+      ask: async req => { asks.push(req); return askAnswer; },
+      files: {read: async rel => rel === '想法/a.md' ? 'ok' : null, write: async () => null},
+    });
+    for (let i = 0; i < 50 && !events.some(e => e.type === 'init' || e.type === 'error'); i++) await new Promise(r => setTimeout(r, 10));
+    assert.ok(events.some(e => e.type === 'init'), '应初始化成功');
+    assert.deepEqual(setCalls, [
+      {sessionId: 's-agy', configId: 'mode', value: 'default'},
+      {sessionId: 's-agy', configId: 'thought_level', value: 'Extra'},
+    ]);
+
+    const agyOpts = [{optionId: 'allow', name: 'Allow', kind: 'allow_once'}, {optionId: 'deny', name: 'Deny', kind: 'reject_once'}];
+
+    // noWrite：潮线/配置.md 与 .obsidian/ 直接拒写，不弹确认卡
+    const denyCfg = await fake.agentRequest('session/request_permission', {
+      sessionId: 's-agy',
+      toolCall: {name: 'write_file', kind: 'edit', rawInput: {Path: 'X:\\Vault\\潮线\\配置.md', Content: 'bad'}},
+      options: agyOpts,
+    });
+    assert.deepEqual(denyCfg.result, {outcome: {outcome: 'selected', optionId: 'deny'}});
+    assert.equal(asks.length, 0);
+
+    const denyObs = await fake.agentRequest('session/request_permission', {
+      sessionId: 's-agy',
+      toolCall: {name: 'replace_file_content', rawInput: {TargetFile: 'X:\\Vault\\.obsidian\\app.json'}},
+      options: agyOpts,
+    });
+    assert.deepEqual(denyObs.result, {outcome: {outcome: 'selected', optionId: 'deny'}});
+    assert.equal(asks.length, 0);
+
+    // 确认档写普通笔记：弹问 -> 拒写返 deny，同意返 allow
+    askAnswer = 'deny';
+    const askDeny = await fake.agentRequest('session/request_permission', {
+      sessionId: 's-agy',
+      toolCall: {name: 'write_file', kind: 'edit', rawInput: {Path: 'X:\\Vault\\想法\\a.md', Content: 'new'}},
+      options: agyOpts,
+    });
+    assert.equal(asks.length, 1);
+    assert.deepEqual(askDeny.result, {outcome: {outcome: 'selected', optionId: 'deny'}});
+
+    askAnswer = 'once';
+    const askAllow = await fake.agentRequest('session/request_permission', {
+      sessionId: 's-agy',
+      toolCall: {name: 'write_file', kind: 'edit', rawInput: {Path: 'X:\\Vault\\想法\\a.md', Content: 'new'}},
+      options: agyOpts,
+    });
+    assert.equal(asks.length, 2);
+    assert.deepEqual(askAllow.result, {outcome: {outcome: 'selected', optionId: 'allow'}});
+
+    // run_command 提到受保护目录：识别到 folders=['日记/']
+    const askCmd = await fake.agentRequest('session/request_permission', {
+      sessionId: 's-agy',
+      toolCall: {name: 'run_command', kind: 'execute', rawInput: {CommandLine: 'cat 日记/2026-12-19.md'}},
+      options: agyOpts,
+    });
+    assert.equal(asks.length, 3);
+    assert.ok(asks[2].policy.folders?.includes('日记/'));
+    assert.deepEqual(askCmd.result, {outcome: {outcome: 'selected', optionId: 'allow'}});
+
+    // 只读档：拒写与拒执行命令，不弹确认卡
+    session.setMode('read');
+    const roWrite = await fake.agentRequest('session/request_permission', {
+      sessionId: 's-agy',
+      toolCall: {name: 'write_file', kind: 'edit', rawInput: {Path: 'X:\\Vault\\想法\\a.md', Content: 'x'}},
+      options: agyOpts,
+    });
+    assert.deepEqual(roWrite.result, {outcome: {outcome: 'selected', optionId: 'deny'}});
+    const roCmd = await fake.agentRequest('session/request_permission', {
+      sessionId: 's-agy',
+      toolCall: {name: 'run_command', kind: 'execute', rawInput: {CommandLine: 'echo hi'}},
+      options: agyOpts,
+    });
+    assert.deepEqual(roCmd.result, {outcome: {outcome: 'selected', optionId: 'deny'}});
+    assert.equal(asks.length, 3);
+
+    // 空 options / pick() 失配回退 cancelled
+    const emptyOptRes = await fake.agentRequest('session/request_permission', {
+      sessionId: 's-agy',
+      toolCall: {name: 'write_file', kind: 'edit', rawInput: {Path: 'X:\\Vault\\潮线\\配置.md'}},
+      options: [],
+    });
+    assert.deepEqual(emptyOptRes.result, {outcome: {outcome: 'cancelled'}});
+
+    // PR #27 路径不变量：fs/read_text_file 拦截盘符相对路径与仓库外读取
+    const driveRel = await fake.agentRequest('fs/read_text_file', {sessionId: 's-agy', path: 'Y:secret.txt'});
+    assert.match(driveRel.error?.message || '', /定不下/);
+
+    askAnswer = 'deny';
+    const outsideDeny = await fake.agentRequest('fs/read_text_file', {sessionId: 's-agy', path: 'Y:\\outside\\secret.txt'});
+    assert.match(outsideDeny.error?.message || '', /用户没有同意读取/);
+
+    session.close();
+    assert.equal(fake.taskkills.length, 1);
+    assert.deepEqual(fake.taskkills[0].args, ['/PID', '4242', '/T', '/F']);
+  });
+});
+
+// —— 八、controller.ts：切换供应商清空 commandsCache 且不锁死空数组 ——
+await ok('controller.ts：切换供应商清空 commandsCache，且首次空命令列表不永久锁死缓存', async () => {
+  const prevProviders = HOST.aiProviders;
+  const listeners = new Map();
+  let lastMenuOpts = [];
+  class MiniEl {
+    constructor(tag = 'div') { this.tagName = tag; this.attrs = new Map(); this.children = []; this.ownerDocument = miniDoc; this.nodeType = 1; }
+    setAttribute(k, v) { this.attrs.set(k, String(v)); }
+    getAttribute(k) { return this.attrs.get(k) ?? null; }
+    get lastChild() { return this.children.at(-1) ?? null; }
+    append(...cs) { for (const c of cs) { if (c?.nodeType === 11) this.children.push(...c.children); else this.children.push(c); } }
+    appendChild(c) { this.append(c); return c; }
+    remove() {}
+    getClientRects() { return []; }
+  }
+  const miniDoc = {
+    createElement: t => new MiniEl(t),
+    createElementNS: (_, t) => new MiniEl(t),
+    createTextNode: s => ({nodeType: 3, data: s, appendData(x) { this.data += x; }}),
+    createDocumentFragment: () => Object.assign(new MiniEl('#frag'), {nodeType: 11}),
+  };
+  const handoffForm = Object.assign(new MiniEl('form'), {
+    append(...nodes) {
+      lastMenuOpts = [];
+      const walk = el => {
+        if (!el) return;
+        if (el.attrs?.has('data-command')) lastMenuOpts.push(el.attrs.get('data-command'));
+        for (const c of el.children || []) walk(c);
+      };
+      for (const nd of nodes) walk(nd);
+    },
+  });
+  const root = {
+    ownerDocument: miniDoc,
+    querySelector: sel => sel === '#handoff-form' ? handoffForm : null,
+  };
+  const d = {ai: {thread: [], model: 'Claude Agent · 默认', agent: '', draft: ''}, ui: {}, settingsR27: {ai: {enabled: true}}};
+  const view = {
+    root,
+    lower: {data: d},
+    frame: {feedback() {}},
+    frames() {},
+    registerDomEvent(_el, ev, fn) { listeners.set(ev, fn); },
+  };
+  const plugin = {
+    settings: {ai: {enabled: true, provider: 'claude', effort: 'high', permission: 'confirm', archiveDays: 30, saveFolder: '收件箱/'}},
+    index: {config: {ai: {askRead: ['日记/'], noWrite: ['潮线/配置.md'], autoWrite: []}}, source: {files: () => []}},
+    vaultRoot: () => 'X:\\Vault',
+    localStore: {load: () => [], save() {}},
+    aiApiKey: () => '',
+    aiModels: () => null,
+    aiProviderInfo: id => resolveProvider(id),
+  };
+  let claudeCmdCalls = 0;
+  const created = [];
+  const provider = {
+    caps: {rewind: false},
+    create({providerId}) {
+      created.push(providerId);
+      return {
+        allowed: new Set(),
+        caps: {rewind: false},
+        send: () => 'u1',
+        setModel: async () => {},
+        setEffort: async () => {},
+        setMode() {},
+        models: async () => [],
+        commands: async () => {
+          if (providerId === 'claude') {
+            claudeCmdCalls++;
+            // 第 1 次返回空数组（模拟异步通知尚未到达），第 2 次返回真实命令
+            return claudeCmdCalls === 1 ? [] : [{name: 'claude-only', description: 'from claude', argumentHint: ''}];
+          }
+          return [{name: 'agy-only', description: 'from antigravity', argumentHint: ''}];
+        },
+        mcp: async () => [],
+        rewindFiles: async () => ({canRewind: false, filesChanged: [], error: ''}),
+        interrupt: async () => {},
+        close() {},
+      };
+    },
+  };
+  const origMO = globalThis.MutationObserver;
+  const origRAF = globalThis.window?.requestAnimationFrame;
+  globalThis.MutationObserver = class { observe() {} disconnect() {} };
+  globalThis.window = {
+    setTimeout: (f, ms) => setTimeout(f, ms).unref(),
+    clearTimeout: id => clearTimeout(id),
+    requestAnimationFrame: () => 0,
+  };
+  HOST.aiProviders = () => ({claude: ['Claude Agent', ['默认']], antigravity: ['Antigravity', ['默认']]});
+  try {
+    const ctl = createAIController({view, plugin, provider});
+    const onInput = listeners.get('input');
+    const fakeInput = {id: 'handoff-input', value: '/', selectionStart: 1};
+
+    // 第 1 次输入 /：claude 返回 []，不应永久锁死
+    onInput({target: fakeInput});
+    await new Promise(r => setTimeout(r, 20));
+    assert.deepEqual(lastMenuOpts, []);
+
+    // 第 2 次输入 /：重新请求并拿到 claude-only
+    onInput({target: fakeInput});
+    await new Promise(r => setTimeout(r, 20));
+    assert.deepEqual(lastMenuOpts, ['claude-only']);
+
+    // 切换到 Antigravity 并发送一句 -> closeSession() 清空 commandsCache
+    d.ai.model = 'Antigravity · 默认';
+    ctl.send('hello', d);
+    assert.deepEqual(created, ['claude', 'antigravity']);
+
+    // 再次输入 /：拿到 agy-only，绝不残留 claude-only
+    lastMenuOpts = [];
+    onInput({target: fakeInput});
+    await new Promise(r => setTimeout(r, 20));
+    assert.deepEqual(lastMenuOpts, ['agy-only']);
+
+    ctl.close();
+  } finally {
+    HOST.aiProviders = prevProviders;
+    globalThis.MutationObserver = origMO;
+    if (origRAF && globalThis.window) globalThis.window.requestAnimationFrame = origRAF;
+  }
+});
+
+// 还原全局
+Object.defineProperty(process, 'platform', origPlatform);
+for (const k of Object.keys(process.env)) delete process.env[k];
+Object.assign(process.env, origEnv);
+globalThis.window = origWindow;
+
+console.log(bad ? `✗ 失败 ${bad} / ${n} 项` : `✓ Antigravity ACP 接入：${n} 项全部通过`);
+process.exitCode = bad ? 1 : 0;

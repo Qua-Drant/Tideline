@@ -281,7 +281,7 @@ export function createAIController({view, plugin, provider}: {view: CompassView;
     }
     return c as Conv & {session: AcpSession};
   }
-  function closeSession(){ conv?.session?.close(); if (conv) conv.session = null; }
+  function closeSession(){ conv?.session?.close(); if (conv) conv.session = null; commandsCache = null; }
   // 回答按时间顺序分段：出现卡片时这一段结束，之后的话接在卡片下面（不再重复写模型名）
   function answer(c: Conv): AnswerItem { if (!c.current) { const last = findLast(c.items, (x): x is UserItem | AnswerItem => x.role === 'user' || x.role === 'ai'); c.current = {role: 'ai', model: c.model, text: '', tools: [], meta: '', cont: last?.role === 'ai'}; c.items.push(c.current); } return c.current; }
   function onEvent(c: Conv, e: CtlEvent){
@@ -416,7 +416,7 @@ export function createAIController({view, plugin, provider}: {view: CompassView;
     let opts: {kind: string; value: string; label: string; hint: string}[] = [];
     if (at) { const q = at[1].toLowerCase(); opts = plugin.index.source.files().map(f => f.path).filter(p => p.endsWith('.md') && p.toLowerCase().includes(q)).slice(0, 8).map(p => ({kind: 'mention', value: p, label: p.split('/').pop()!.replace(/\.md$/, ''), hint: p.split('/').slice(0, -1).join('/')})); }
     else if (slash) {
-      if (!commandsCache) { const d = view.lower!.data as ChatModel; const c = ensure(d); commandsCache = c.session.commands().then(cs => (commandsCache = cs || [])); }
+      if (!commandsCache) { const d = view.lower!.data as ChatModel; const c = ensure(d); commandsCache = c.session.commands().then(cs => { const list = cs || []; commandsCache = list.length ? list : null; return list; }, () => { commandsCache = null; return []; }); }
       const cs = await commandsCache; if (input.value.slice(0, input.selectionStart) !== v) return;
       const q = slash[1].toLowerCase(); opts = (cs || []).filter(c => c.name.toLowerCase().includes(q)).slice(0, 8).map(c => ({kind: 'command', value: c.name, label: '/' + c.name, hint: (c.argumentHint ? c.argumentHint + ' · ' : '') + (c.description || '').slice(0, 40)}));
     }

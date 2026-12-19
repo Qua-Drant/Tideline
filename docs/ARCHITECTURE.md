@@ -78,7 +78,7 @@ writer（source-obsidian.ts obsidianWriter）→ processFrontMatter / vault.proc
 
 ## 5. AI（ACP）
 
-- `src/ai/acp.ts`：ACP 客户端。在本机启动代理程序（`child_process.spawn`，stdin/stdout 逐行 JSON-RPC，工作目录 = 仓库根 `vaultRoot()`）。`PRESETS`：Claude Agent、Codex、Gemini CLI、CodeBuddy、DeepSeek Harness、自定义。`probe()` 握手不花用量；`createAcpSession()` 开会话；`askMode` 把代理切到“每次改动都问客户端”的档位，否则保护名单管不到。Node 模块全部经 `window.require` 现取（`nodeRequire`）。
+- `src/ai/acp.ts`：ACP 客户端。在本机启动代理程序（`child_process.spawn`，stdin/stdout 逐行 JSON-RPC，工作目录 = 仓库根 `vaultRoot()`）。`PRESETS`：Claude Agent、Codex、Gemini CLI、Antigravity、CodeBuddy、DeepSeek Harness、自定义。`probe()` 握手不花用量；`createAcpSession()` 开会话；`askMode` 把代理切到“每次改动都问客户端”的档位，否则保护名单管不到。Node 模块全部经 `window.require` 现取（`nodeRequire`）。
 - `src/ai/controller.ts`：指引页对话（流式、工具调用、确认卡片、@ 笔记、/ 命令），装到 `HOST.ai`（`send`、`threadInto`）。
 - `src/ai/policy.ts`：纯函数，按三张名单（askRead / noWrite / autoWrite）与三档权限（read / confirm / auto）决定放行、询问或拒绝。
 - `src/ai/markdown.ts` + `html-text.ts` + `entities.ts`：用 marked 的词法记号直接建节点；原始 HTML 转义成文字，链接只留 http(s)/mailto/#，图片不自动加载。

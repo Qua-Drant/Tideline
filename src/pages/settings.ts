@@ -19,6 +19,8 @@ import type {Child} from '../draw/dom.ts';
 import {FOLDERS} from '../data/index.ts';
 import type {IndexConfig} from '../data/types.ts';
 import {supportQr, supportUrl} from '../support.ts';
+import {CORE_MODULE, OPTIONAL_MODULES, isModuleVisible, normalizeHiddenModules, toggleHiddenModule} from '../frame.ts';
+import type {NavItem} from '../frame.ts';
 import type {CompassView} from '../view.ts';
 import type CompassPlugin from '../main.ts';
 
@@ -63,11 +65,17 @@ export function createSettingsPage({view, plugin}: {view: CompassView; plugin: C
   const mini = (act: string, kids: Child) => h('button', {type: 'button', class: 'set-mini hand-pill', 'data-settings-act': act}, kids);
 
   // ——— 设备 ———
-  function device(){ const D = dev();
+  function moduleSwitch([id, name]: NavItem){
+    const on = isModuleVisible(id, dev().hiddenModules);
+    return h('button', {type: 'button', class: 'set-mark', role: 'switch', 'data-settings-act': `module|${id}`, 'aria-checked': String(on), 'aria-label': `显示${name}模块`},
+      SVG(on ? svg('circle', {cx: '10', cy: '10', r: '5.2', fill: '#1C2A35'}) : circleEl(10, 10, 5.2, 1.3), 20), h('span', null, name));
+  }
+  function device(){ const D = dev(), hidden = normalizeHiddenModules(D.hiddenModules);
     return [row('字号', [seg('device.font', [['.92', '小'], ['1', '标准'], ['1.1', '大'], ['1.2', '特大']], D.font), note('整个界面的文字一起放大或缩小，排版位置不变')]),
       row('配色', seg('device.theme', [['obsidian', '跟随 Obsidian'], ['paper', '纸'], ['night', '夜航']], D.theme)),
       row('过场', [seg('device.motion', [['brief', '滑动'], ['off', '关闭']], D.motion), note('换页时纸面上下滑动。系统开了“减少动态效果”时固定为关闭')]),
       row('打开时停在', seg('device.start', [['last', '上次所在的页'], ['today', '今日']], D.start)),
+      row('功能模块', [OPTIONAL_MODULES.map(moduleSwitch), hidden.length ? mini('modules-all', '全部显示') : null, note('「今日」作为核心页始终保留；隐藏模块只精简导航、罗盘小地图与搜索结果，不删除仓库内已有笔记')], '本机'),
       row('习惯旁的最近 7 天', mark('device.week', D.week, '习惯旁的最近 7 天')),
       row('悬停功能提示', mark('device.tooltips', D.tooltips, '悬停功能提示'), '本机')]; }
   // ——— 指引（AI 助手）———
@@ -339,6 +347,13 @@ export function createSettingsPage({view, plugin}: {view: CompassView; plugin: C
     }
     else if (act === 'voyage') { close(false); view.startVoyage?.(); return true; }
     else if (act === 'go') { close(false); view.go(a[0]); return true; }
+    else if (act === 'module' || act === 'modules-all') {
+      const next = act === 'modules-all' ? [] : toggleHiddenModule(dev().hiddenModules, a[0]);
+      dev().hiddenModules = next;
+      if (!isModuleVisible(plugin.local.lastPage, next)) plugin.local.lastPage = CORE_MODULE;
+      await plugin.saveSettings();
+      if (plugin.applyDevice) plugin.applyDevice(); else view.applyDevice?.();
+    }
     refresh(); return true;
   }
   async function submit(f: HTMLFormElement){

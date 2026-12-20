@@ -4,7 +4,7 @@
 // 第 4b 期：不再给 createR12Art 传 esc（ink.ts 已删去）；下方各页的 ai（指引页）按 pages/ai.ts 的 createAI 看（原来只写了 refresh）。
 import {ItemView} from 'obsidian';
 import type {WorkspaceLeaf} from 'obsidian';
-import {buildFrame} from './frame.ts';
+import {buildFrame, CORE_MODULE, NAV, isModuleVisible, resolveVisiblePage} from './frame.ts';
 import type {Frame} from './frame.ts';
 import {createToday} from './pages/today.ts';
 import {dayView} from './data/day.ts';
@@ -246,7 +246,7 @@ export class CompassView extends ItemView {
       if (this.app.workspace.getActiveViewOfType?.(CompassView) !== this && !this.root.contains(this.root.doc.activeElement)) return; e.preventDefault(); this.toggleHelp(); });
     // 打开时停在：上次所在的页，或今日
     const D = p.local?.device, last = p.local?.lastPage;
-    if (D?.start === 'last' && last && (last === 'today' || PAGES.includes(last))) this.page = last;
+    if (D?.start === 'last' && last && (last === 'today' || PAGES.includes(last))) this.page = resolveVisiblePage(last, D.hiddenModules);
     this.registerDomEvent(this.root, 'scroll', () => this.more.paint(), {capture: true, passive: true});
     // 字体（数字用的 IBM Plex Mono）晚到时版式会变：到了再重放一次“还有 N 项”
     const fonts = this.root.doc.fonts; // 视图所在 document 的字体
@@ -319,6 +319,13 @@ export class CompassView extends ItemView {
     this.root.dataset.motion = D.motion || 'full';
     if (this.root.dataset.motion === 'off') this.stopMotion();
     this.tooltipPreference.apply();
+    this.frame.modules(D.hiddenModules);
+    this.mapSearch?.refresh();
+    if (!isModuleVisible(this.page, D.hiddenModules)) {
+      if (this.page === 'projects') this.projectPlus?.close();
+      if (this.page === 'tasks') { this.taskOverlays.close(); this.taskPlus.leave(); }
+      this.page = CORE_MODULE; this.ui.detail = null; this.ui.chooseFocus = false; this.root.querySelector('#sheet')!.scrollTop = 0;
+    }
     if (rerender) this.render(true);
   }
   stopMotion(){
@@ -655,6 +662,11 @@ export class CompassView extends ItemView {
   toggleHelp(on = this.root.querySelector<HTMLElement>('#help')!.hidden){ const h = this.root.querySelector<HTMLElement>('#help')!; h.hidden = !on; if (!on) h.replaceChildren(); }
   go(page: string){
     if (page !== 'today' && !PAGES.includes(page)) return;
+    if (!this.onboarding?.touring && !isModuleVisible(page, this.plugin.local?.device?.hiddenModules)) {
+      const name = NAV.find(n => n[0] === page)?.[1] || page;
+      this.frame.feedback(`「${name}」模块已隐藏，可在 设置 › 设备 中重新开启`);
+      return;
+    }
     if (page !== this.page) { this.toggleHelp(false); this.mapSearch?.toggleMap(false); this.eventMist?.dismiss(true); }
     if (this.settingsPage?.isOpen()) this.settingsPage.close(false);
     // 过场：换页前一刻量下旧画面（新画面在下面同步渲染完后的微任务里量），再用 Web Animations 播放

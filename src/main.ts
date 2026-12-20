@@ -2,6 +2,7 @@
 import {MarkdownView, Plugin, TFile} from 'obsidian';
 import type {WorkspaceLeaf} from 'obsidian';
 import {CompassView, VIEW_TYPE} from './view.ts';
+import {normalizeHiddenModules} from './frame.ts';
 import {Index} from './data/index.ts';
 import {obsidianSource, obsidianWriter} from './data/source-obsidian.ts';
 import {CompassSettingTab, DEFAULT_AI, DEFAULT_DEVICE} from './settings.ts';
@@ -58,6 +59,10 @@ export default class CompassPlugin extends Plugin {
     );
     const deviceObj: Record<string, unknown> = {...DEFAULT_DEVICE};
     const deviceDirty = hasOwn(stored, 'device') && copySafe(deviceObj, stored.device);
+    const rawHidden = deviceObj.hiddenModules;
+    const hiddenModules = normalizeHiddenModules(rawHidden);
+    const hiddenDirty = rawHidden !== undefined && (!Array.isArray(rawHidden) || rawHidden.length !== hiddenModules.length || rawHidden.some((v, i) => v !== hiddenModules[i]));
+    deviceObj.hiddenModules = hiddenModules;
     const zoteroObj: Record<string, unknown> = {on: true, folder: ''};
     const zoteroDirty = hasOwn(stored, 'zotero') && copySafe(zoteroObj, stored.zotero);
     const localObj: Record<string, unknown> = {};
@@ -76,7 +81,7 @@ export default class CompassPlugin extends Plugin {
     this.local = localObj as unknown as LocalSettings;
     // 0.3 起页面之间只保留纸面滑动：旧的“完整”过场按“滑动”处理
     if (this.local.device.motion !== 'off') this.local.device.motion = 'brief';
-    if (migrated.changed || rootDirty || deviceDirty || zoteroDirty) { try { this.saveLocal(); } catch { /* 本机存储写不进去：不中断启动 */ } }
+    if (migrated.changed || rootDirty || deviceDirty || hiddenDirty || zoteroDirty) { try { this.saveLocal(); } catch { /* 本机存储写不进去：不中断启动 */ } }
     // data.json 里旧的 ai 去掉，换成指向 local.ai 的访问器
     delete (this.settings as Partial<PluginSettings>).ai;
     Object.defineProperty(this.settings, 'ai', {get: () => this.local.ai, enumerable: false});

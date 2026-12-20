@@ -20,6 +20,8 @@ export interface DeviceSettings {
   week: boolean;
   /** 悬停功能提示 */
   tooltips: boolean;
+  /** 隐藏的顶层功能模块 id（今日始终保留） */
+  hiddenModules?: string[];
 }
 
 /** AI 助手的设置（只存在这台设备上） */

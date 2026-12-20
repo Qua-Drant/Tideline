@@ -18,6 +18,8 @@ import {
   suite,
   writeVaultFile,
 } from './batch-a-helpers.mjs';
+import {buildModel} from '../../src/data/model.ts';
+import {indexWithVirtualPeople} from '../src/service/shared.ts';
 
 const {check, done} = suite('test-batch-a-ideas');
 const LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
@@ -298,6 +300,48 @@ await check('I9 --undo-dir restores every changed file byte-for-byte after upser
     const p = await svc.convertIdea({id: '转换想法', target: 'project'});
     restoreFromUndo(env, [p.path]);
     assert.deepEqual(snapshotTree(env.vaultDir), pristine);
+  } finally {
+    env.cleanup();
+  }
+});
+
+await check('I10 convert_idea → task with a path-style project: link is [[name]] without .md and matches the project', async () => {
+  const env = createRichTempVault('tl-ideas-');
+  try {
+    const svc = makeService(env);
+    const forms = [['路径想法', '项目/实验设计.md'], ['裸名想法', '实验设计.md'], ['链接想法', '[[实验设计]]'], ['标题想法', '实验设计']];
+    for (const [title] of forms) writeVaultFile(env.vaultDir, `想法/${title}.md`, '---\nstage: seed\n---\n正文\n');
+    for (const [title, project] of forms) {
+      await svc.convertIdea({id: title, target: 'task', project});
+      assert.equal(readVaultFile(env.vaultDir, `任务/${title}.md`), '---\nstatus: open\nproject: "[[实验设计]]"\npriority: medium\n---\n正文\n', `project form ${project}`);
+      const task = await svc.getTask({id: title});
+      assert.equal(task.project, '实验设计', `task must belong to the project (${project})`);
+    }
+    const listed = await svc.listTasks({view: 'all', project: '实验设计'});
+    for (const [title] of forms) assert.ok(listed.tasks.some(t => t.title === title), `${title} listed under the project`);
+    // The plugin's own model links each converted task to the project note
+    await svc.vault.refresh();
+    const model = buildModel(indexWithVirtualPeople(svc.vault.index), {date: '2026-10-29', time: '09:00'}, null);
+    for (const [title] of forms) {
+      assert.equal(model.tasks.find(t => t.title === title)?.projectId, '项目/实验设计.md', `${title} → project in buildModel`);
+    }
+  } finally {
+    env.cleanup();
+  }
+});
+
+await check('I11 service-layer enum guard: an invalid stage is refused before any file is written', async () => {
+  const env = createRichTempVault('tl-ideas-');
+  try {
+    const svc = makeService(env);
+    const before = snapshotTree(env.vaultDir);
+    for (const stage of ['done', 'Seed', '', 'archived']) {
+      await expectCode(svc.upsertIdea({title: '非法阶段', stage}), 'INVALID_ARGUMENTS', `create with stage ${JSON.stringify(stage)}`);
+      await expectCode(svc.upsertIdea({id: '想法一', stage}), 'INVALID_ARGUMENTS', `update with stage ${JSON.stringify(stage)}`);
+      await expectCode(svc.listIdeas({stage}), 'INVALID_ARGUMENTS', `list_ideas stage ${JSON.stringify(stage)}`);
+    }
+    assert.deepEqual(snapshotTree(env.vaultDir), before);
+    for (const stage of ['seed', 'growing', 'ready', 'adopted', 'parked']) await svc.listIdeas({stage});
   } finally {
     env.cleanup();
   }

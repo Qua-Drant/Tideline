@@ -360,5 +360,81 @@ await check('G10 askRead-protected goal: list_goals id and upsert_goal id refuse
   }
 });
 
+await check('G11 old paused goal (resume only, no status): clearing resume keeps it paused; other patches keep the state', async () => {
+  const env = createRichTempVault('tl-goals-');
+  try {
+    const OLD = '---\nplanned: 3\nresume: 2026-11-15\n---\n手写正文\n';
+    const statusOf = async id => (await makeService(env).listGoals({date: D, id})).goals[0].status;
+
+    // Review counterexample: resume: null without status must write status: paused, never fall back to active
+    writeVaultFile(env.vaultDir, '目标/旧暂停目标.md', OLD);
+    const svc = makeService(env);
+    assert.equal(await statusOf('旧暂停目标'), 'paused');
+    const r = await svc.upsertGoal({id: '旧暂停目标', resume: null});
+    assert.equal(r.changed, true);
+    assert.equal(r.after.status, 'paused');
+    assert.equal(r.after.resume, null);
+    assert.equal(readVaultFile(env.vaultDir, '目标/旧暂停目标.md'), '---\nplanned: 3\nstatus: paused\n---\n手写正文\n');
+    assert.equal(await statusOf('旧暂停目标'), 'paused');
+
+    // Variant: only planned changes → resume stays, still paused, only the planned line changes
+    writeVaultFile(env.vaultDir, '目标/旧暂停二.md', OLD);
+    await svc.upsertGoal({id: '旧暂停二', planned: 4});
+    const t2 = readVaultFile(env.vaultDir, '目标/旧暂停二.md');
+    assert.deepEqual(lineDiff(OLD, t2), {removed: ['planned: 3'], added: ['planned: 4']});
+    assert.equal(await statusOf('旧暂停二'), 'paused');
+
+    // Variant: a CRLF old note keeps CRLF and its body bytes
+    const OLD_CRLF = OLD.replace(/\n/g, '\r\n');
+    writeVaultFile(env.vaultDir, '目标/旧暂停三.md', OLD_CRLF);
+    await svc.upsertGoal({id: '旧暂停三', resume: null});
+    assert.equal(readVaultFile(env.vaultDir, '目标/旧暂停三.md'), '---\r\nplanned: 3\r\nstatus: paused\r\n---\r\n手写正文\r\n');
+
+    // Variant: explicit status active clears status, resume and completed as before
+    writeVaultFile(env.vaultDir, '目标/旧暂停四.md', OLD);
+    await svc.upsertGoal({id: '旧暂停四', status: 'active'});
+    assert.equal(readVaultFile(env.vaultDir, '目标/旧暂停四.md'), '---\nplanned: 3\n---\n手写正文\n');
+    assert.equal(await statusOf('旧暂停四'), 'active');
+
+    // Variant: explicit status paused + resume null on the old note gives the same result as the counterexample
+    writeVaultFile(env.vaultDir, '目标/旧暂停五.md', OLD);
+    await svc.upsertGoal({id: '旧暂停五', status: 'paused', resume: null});
+    assert.equal(readVaultFile(env.vaultDir, '目标/旧暂停五.md'), '---\nplanned: 3\nstatus: paused\n---\n手写正文\n');
+
+    // Non-target: an active goal is never given a status key by planned-only or resume-free patches
+    writeVaultFile(env.vaultDir, '目标/普通目标.md', '---\nplanned: 1\n---\n正文\n');
+    await svc.upsertGoal({id: '普通目标', planned: 2});
+    assert.equal(readVaultFile(env.vaultDir, '目标/普通目标.md'), '---\nplanned: 2\n---\n正文\n');
+    await expectCode(svc.upsertGoal({id: '普通目标', resume: '2026-12-01'}), 'INVALID_ARGUMENTS', 'resume on an active goal');
+
+    // Undo restores every changed goal note byte-for-byte
+    restoreFromUndo(env);
+    assert.equal(readVaultFile(env.vaultDir, '目标/旧暂停目标.md'), OLD);
+    assert.equal(readVaultFile(env.vaultDir, '目标/旧暂停二.md'), OLD);
+    assert.equal(readVaultFile(env.vaultDir, '目标/旧暂停三.md'), OLD_CRLF);
+    assert.equal(readVaultFile(env.vaultDir, '目标/旧暂停四.md'), OLD);
+    assert.equal(readVaultFile(env.vaultDir, '目标/旧暂停五.md'), OLD);
+    assert.equal(readVaultFile(env.vaultDir, '目标/普通目标.md'), '---\nplanned: 1\n---\n正文\n');
+  } finally {
+    env.cleanup();
+  }
+});
+
+await check('G12 service-layer enum guard: an invalid status is refused before any file is written', async () => {
+  const env = createRichTempVault('tl-goals-');
+  try {
+    const svc = makeService(env);
+    const before = snapshotTree(env.vaultDir);
+    for (const status of ['archived', 'Active', '', 'planned']) {
+      await expectCode(svc.upsertGoal({title: '非法状态', status}), 'INVALID_ARGUMENTS', `create with status ${JSON.stringify(status)}`);
+      await expectCode(svc.upsertGoal({id: '年度研究目标', status}), 'INVALID_ARGUMENTS', `update with status ${JSON.stringify(status)}`);
+    }
+    await expectCode(svc.listGoals({date: D, status: 'archived'}), 'INVALID_ARGUMENTS', 'list_goals status filter');
+    assert.deepEqual(snapshotTree(env.vaultDir), before);
+  } finally {
+    env.cleanup();
+  }
+});
+
 for (const c of cleanups) c();
 done();

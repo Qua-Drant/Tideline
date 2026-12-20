@@ -163,10 +163,10 @@ function quarterReview(ctx: ServiceBase, quarter: string) {
     path,
     exists: true,
     wheel: areas.map(a => ({id: a.id, title: a.title, value: wheel?.[a.id] != null ? Number(wheel[a.id]) : null})),
-    harvest: rows(fm.harvest).map(h => ({title: String(h.title), done: !!h.done})),
+    harvest: rows(fm.harvest).map(h => ({title: h.title != null ? String(h.title) : '', done: !!h.done})),
     directions: rows(fm.directions).map(x => ({icon: x.icon ?? null, title: x.title ?? null, progress: Number(x.progress) || 0})),
     experiments: rows(fm.experiments).map(x => ({title: x.title ?? null, done: !!x.done, trend: nums(x.trend)})),
-    metrics: rows(fm.metrics).map(m => ({icon: m.icon ?? null, title: m.title ?? null, value: String(m.value), unit: m.unit || '', change: m.change || ''})),
+    metrics: rows(fm.metrics).map(m => ({icon: m.icon ?? null, title: m.title ?? null, value: m.value != null ? String(m.value) : '', unit: m.unit || '', change: m.change || ''})),
     tasks: nums(fm.tasks),
     hours: nums(fm.hours),
     time: rows(fm.time).map(x => ({title: x.title ?? null, share: Number(x.share) || 0})),
@@ -174,4 +174,3 @@ function quarterReview(ctx: ServiceBase, quarter: string) {
     text: lead,
   };
 }
-

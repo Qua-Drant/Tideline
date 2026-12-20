@@ -156,41 +156,89 @@ try {
 
   await check('E4 stdout carries only JSON-RPC messages (no logging noise)', async () => {
     const child = spawn(process.execPath, [bundlePath, '--vault', env.vaultDir, '--allow-ask-read-paths', '日记/'], {cwd: os.tmpdir(), stdio: ['pipe', 'pipe', 'pipe']});
-    let stdout = '';
-    child.stdout.on('data', c => { stdout += c.toString('utf8'); });
-    child.stderr.on('data', () => {});
-    const send = m => child.stdin.write(`${JSON.stringify(m)}\n`);
-    const waitFor = async id => {
-      for (let i = 0; i < 200; i++) {
-        if (stdout.split('\n').some(l => l.includes(`"id":${id}`))) return;
-        await new Promise(r => setTimeout(r, 25));
+    // Every stdout line is parsed as it arrives; a line that is not a JSON-RPC 2.0 message fails the check.
+    // Responses may come back in any order (a schema refusal returns before a call that scans the vault),
+    // so the check waits for each sent id by its parsed id, never by text matching or arrival order.
+    let pending = '';
+    const messages = [];
+    const badLines = [];
+    const waiters = [];
+    const settle = () => {
+      for (const w of [...waiters]) {
+        if (w.ids.every(id => messages.some(m => m.id === id))) {
+          waiters.splice(waiters.indexOf(w), 1);
+          w.resolve();
+        }
       }
-      throw new Error(`no response for id ${id}`);
     };
+    child.stdout.on('data', c => {
+      pending += c.toString('utf8');
+      let nl;
+      while ((nl = pending.indexOf('\n')) >= 0) {
+        const line = pending.slice(0, nl).replace(/\r$/, '');
+        pending = pending.slice(nl + 1);
+        if (!line.trim()) continue;
+        let msg;
+        try {
+          msg = JSON.parse(line);
+        } catch {
+          badLines.push(line);
+          continue;
+        }
+        if (!msg || msg.jsonrpc !== '2.0') badLines.push(line);
+        else messages.push(msg);
+      }
+      settle();
+    });
+    child.stderr.on('data', () => {});
+    let exited = false;
+    const exitPromise = new Promise(resolve => child.on('exit', () => { exited = true; resolve(); }));
+    const waitForIds = (ids, ms = 15000) =>
+      new Promise((resolve, reject) => {
+        const timer = setTimeout(() => {
+          const got = messages.map(m => m.id).filter(x => x !== undefined);
+          reject(new Error(`timed out waiting for ids ${ids.join(',')}; received ${got.join(',') || 'none'}`));
+        }, ms);
+        waiters.push({ids, resolve: () => { clearTimeout(timer); resolve(); }});
+        settle();
+      });
+    const send = m => child.stdin.write(`${JSON.stringify(m)}\n`);
+    const sent = [];
+    const request = m => { sent.push(m.id); send(m); };
     try {
-      send({jsonrpc: '2.0', id: 1, method: 'initialize', params: {protocolVersion: '2025-06-18', capabilities: {}, clientInfo: {name: 'raw', version: '1'}}});
-      await waitFor(1);
+      request({jsonrpc: '2.0', id: 1, method: 'initialize', params: {protocolVersion: '2025-06-18', capabilities: {}, clientInfo: {name: 'raw', version: '1'}}});
+      await waitForIds([1]);
       send({jsonrpc: '2.0', method: 'notifications/initialized'});
-      send({jsonrpc: '2.0', id: 2, method: 'tools/list'});
-      send({jsonrpc: '2.0', id: 3, method: 'tools/call', params: {name: 'get_review', arguments: {period: 'week', date: '2026-10-29'}}});
-      send({jsonrpc: '2.0', id: 4, method: 'tools/call', params: {name: 'list_ideas', arguments: {}}});
-      send({jsonrpc: '2.0', id: 5, method: 'tools/call', params: {name: 'upsert_goal', arguments: {title: 'x', markdown: 'no'}}});
-      await waitFor(5);
+      request({jsonrpc: '2.0', id: 2, method: 'tools/list'});
+      request({jsonrpc: '2.0', id: 3, method: 'tools/call', params: {name: 'get_review', arguments: {period: 'week', date: '2026-10-29'}}});
+      request({jsonrpc: '2.0', id: 4, method: 'tools/call', params: {name: 'list_ideas', arguments: {}}});
+      request({jsonrpc: '2.0', id: 5, method: 'tools/call', params: {name: 'upsert_goal', arguments: {title: 'x', markdown: 'no'}}});
+      await waitForIds(sent);
     } finally {
-      child.kill();
+      // Close stdin so the server exits on its own; kill only if it has not exited shortly after
+      child.stdin.end();
+      await Promise.race([exitPromise, new Promise(r => setTimeout(r, 2000))]);
+      if (!exited) {
+        child.kill();
+        await exitPromise;
+      }
     }
-    const lines = stdout.split('\n').filter(l => l.trim());
-    assert.ok(lines.length >= 5);
-    for (const l of lines) {
-      const msg = JSON.parse(l);
-      assert.equal(msg.jsonrpc, '2.0', `non JSON-RPC line on stdout: ${l.slice(0, 80)}`);
+    assert.deepEqual(badLines, [], 'stdout carried non JSON-RPC lines');
+    assert.equal(pending.trim(), '', 'stdout ended with a partial line');
+    const ids = messages.map(m => m.id).filter(x => x !== undefined).sort((a, b) => a - b);
+    assert.deepEqual(sent, [1, 2, 3, 4, 5]);
+    assert.deepEqual(ids, [1, 2, 3, 4, 5], 'every request gets exactly one response');
+    const byId = id => messages.find(m => m.id === id);
+    assert.equal(byId(1).result.serverInfo.name, 'tideline-mcp');
+    assert.equal(byId(2).result.tools.length, 21);
+    for (const id of [3, 4]) {
+      assert.equal(byId(id).error, undefined, `request ${id} returned a protocol error`);
+      assert.notEqual(byId(id).result.isError, true, `request ${id} returned a tool error`);
+      assert.ok(Array.isArray(byId(id).result.content) && byId(id).result.content.length > 0);
     }
-    const ids = lines.map(l => JSON.parse(l).id).filter(x => x !== undefined).sort();
-    assert.deepEqual(ids, [1, 2, 3, 4, 5]);
-    const listed = JSON.parse(lines.find(l => JSON.parse(l).id === 2));
-    assert.equal(listed.result.tools.length, 21);
-    const refused = JSON.parse(lines.find(l => JSON.parse(l).id === 5));
-    assert.equal(refused.result.isError, true);
+    assert.equal(JSON.parse(byId(3).result.content[0].text).period, 'week');
+    assert.equal(JSON.parse(byId(4).result.content[0].text).mode, 'list');
+    assert.equal(byId(5).result.isError, true);
   });
 } finally {
   env.cleanup();

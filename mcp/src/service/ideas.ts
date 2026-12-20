@@ -8,6 +8,7 @@ import {appendBodyText, replaceBodyText} from '../markdown-sections.ts';
 import {assertCanRead, assertCanWrite, assertNoProtoPollution, canReadByPolicy} from '../security.ts';
 import {ensureFmTrailingEol, splitRawFrontmatter, updateFrontmatterAst} from '../yaml-io.ts';
 import {
+  assertEnum,
   assertKnownKeys,
   assertValidDate,
   assertValidStamp,
@@ -79,6 +80,7 @@ const LIST_IDEAS_KEYS = ['id', 'stage', 'review', 'tag', 'source', 'project', 'q
 export async function listIdeas(ctx: ServiceBase, params: ListIdeasParams = {}) {
   assertNoProtoPollution(params, 'list_ideas');
   assertKnownKeys(params, LIST_IDEAS_KEYS, 'list_ideas');
+  assertEnum(params.stage, IDEA_STAGES, 'stage');
   await ctx.vault.refresh();
   const links = ideaProjectIds(ctx);
 
@@ -156,6 +158,9 @@ function sourceValue(ctx: ServiceBase, raw: string): string {
 export async function upsertIdea(ctx: ServiceBase, params: UpsertIdeaParams) {
   assertNoProtoPollution(params, 'upsert_idea');
   assertKnownKeys(params, UPSERT_IDEA_KEYS, 'upsert_idea');
+  assertEnum(params.stage, IDEA_STAGES, 'stage');
+  assertEnum(params.on_conflict, ['suffix', 'return_existing'], 'on_conflict');
+  assertEnum(params.body_mode, ['keep', 'append', 'replace'], 'body_mode');
   const hasId = params.id !== undefined;
   const hasTitle = params.title !== undefined;
   if (hasId === hasTitle) {
@@ -318,7 +323,8 @@ export async function convertIdea(ctx: ServiceBase, params: ConvertIdeaParams) {
     let text: string;
     if (params.target === 'task') {
       // Inbox task by default, body = idea body, no link back to the idea (thought.ts convert → task)
-      const project = params.project !== undefined ? (linkName(params.project) || params.project.trim()) : '';
+      // Same name rule as the list_ideas project filter: a path-style value drops its folder and .md suffix
+      const project = params.project !== undefined ? (linkName(params.project) || params.project.trim()).replace(/\.md$/, '') : '';
       const fmRes = updateFrontmatterAst('---\n---\n', fm => {
         fm.status = 'open';
         if (params.scheduled) fm.scheduled = params.scheduled;

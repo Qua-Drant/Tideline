@@ -325,4 +325,85 @@ await check('R6 no review write path exists; get_review never writes (whole vaul
   }
 });
 
+await check('R7 diary scores / effort: null, empty, blank and boolean values are ignored (never counted as 0)', async () => {
+  const env = createRichTempVault('tl-review-');
+  try {
+    // Review counterexample (minimal form): q2 left empty in the template
+    writeVaultFile(env.vaultDir, '日记/2026-10-26.md', '---\nscores:\n  q1: 8\n  q2: null\n---\n');
+    // Review counterexample, full form
+    const COUNTER = '---\nscores:\n  q1: 8\n  q2: null\n  q3: \'\'\n  q4: \'   \'\neffort:\n  实验设计: 2\n  未填项: null\n  空串项: \'\'\n---\n';
+    writeVaultFile(env.vaultDir, '日记/2026-10-28.md', COUNTER);
+    // Variants: numeric strings still count, booleans / lists / text / blank never do, a real 0 stays 0
+    writeVaultFile(env.vaultDir, '日记/2026-10-30.md', '---\nscores:\n  q1: \'7\'\n  q2: true\n  q3: [1]\n  q4: abc\n  q5: 0\n  q6:\neffort:\n  实验设计: \'1.5\'\n  布尔项: false\n  空白项: \' \'\n  列表项: [2]\n---\n');
+    const svc = makeService(env, ['--allow-ask-read-paths', '日记/']);
+    const r = await svc.getReview({period: 'week', date: D});
+    const day = d => r.days.find(x => x.date === d);
+    assert.equal(day('2026-10-26').scores_avg, 8, '{q1: 8, q2: null} must average 8, not 4');
+    assert.equal(day('2026-10-28').scores_avg, 8, 'null / empty / blank scores must not pull the average down');
+    assert.deepEqual(day('2026-10-28').effort, {实验设计: 2});
+    assert.equal(day('2026-10-28').effort_total, 2);
+    assert.equal(day('2026-10-30').scores_avg, 3.5);
+    assert.deepEqual(day('2026-10-30').effort, {实验设计: 1.5});
+    assert.equal(day('2026-10-30').effort_total, 1.5);
+    const sumDays = Math.round(r.days.reduce((n, x) => n + (x.effort_total || 0), 0) * 100) / 100;
+    assert.equal(r.totals.effort_total, sumDays, 'week total equals the sum of the days');
+
+    // get_today reads the same sanitized view
+    const today = await svc.getToday({date: '2026-10-28'});
+    assert.deepEqual(today.diary.scores, {q1: 8});
+    assert.deepEqual(today.diary.effort, {实验设计: 2});
+    const today2 = await svc.getToday({date: '2026-10-30'});
+    assert.deepEqual(today2.diary.scores, {q1: 7, q5: 0});
+    assert.deepEqual(today2.diary.effort, {实验设计: 1.5});
+
+    // log_today_effort before/after use the same rule; unrelated keys keep their bytes on disk
+    const logged = await svc.logTodayEffort({date: '2026-10-28', name: '实验设计', hours: 3});
+    assert.deepEqual(logged.before.effort, {实验设计: 2});
+    assert.deepEqual(logged.after.effort, {实验设计: 3});
+    const after = readBytes(env.vaultDir, '日记/2026-10-28.md').toString('utf8');
+    assert.equal(after, COUNTER.replace('  实验设计: 2\n', '  实验设计: 3\n'));
+  } finally {
+    env.cleanup();
+  }
+});
+
+await check('R8 quarter rows with missing title / value never return the text "undefined"', async () => {
+  const env = createRichTempVault('tl-review-');
+  try {
+    writeVaultFile(env.vaultDir, '潮线/季度/2026-Q4.md', [
+      '---',
+      'harvest:',
+      '  - done: true',
+      '  - title: 有标题',
+      'metrics:',
+      '  - title: 无值指标',
+      '  - icon: x',
+      '    value: 0',
+      'directions:',
+      '  - progress: 30',
+      'experiments:',
+      '  - done: false',
+      'time:',
+      '  - share: 40',
+      '---',
+      '导语',
+      '',
+    ].join('\n'));
+    const svc = makeService(env);
+    const q = await svc.getReview({period: 'quarter', quarter: '2026-Q4'});
+    assert.ok(!JSON.stringify(q).includes('undefined'), 'no literal "undefined" anywhere in the quarter review');
+    assert.deepEqual(q.harvest, [{title: '', done: true}, {title: '有标题', done: false}]);
+    assert.deepEqual(q.metrics, [
+      {icon: null, title: '无值指标', value: '', unit: '', change: ''},
+      {icon: 'x', title: null, value: '0', unit: '', change: ''},
+    ]);
+    assert.deepEqual(q.directions, [{icon: null, title: null, progress: 30}]);
+    assert.deepEqual(q.experiments, [{title: null, done: false, trend: []}]);
+    assert.deepEqual(q.time, [{title: null, share: 40}]);
+    assert.equal(q.lead, '导语');
+  } finally {
+    env.cleanup();
+  }
+});
+
 done();

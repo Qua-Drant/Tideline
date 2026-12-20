@@ -90,6 +90,19 @@ export interface SafeDiaryData {
 }
 
 /**
+ * A diary effort hour or score counts only when it is a real number: a finite number, or text that is a finite
+ * number. null, empty or blank text, booleans, lists and maps are skipped (Number() would turn them into 0).
+ */
+function diaryNumber(v: unknown): number | undefined {
+  if (typeof v === 'number') return Number.isFinite(v) ? v : undefined;
+  if (typeof v === 'string' && v.trim() !== '') {
+    const n = Number(v);
+    return Number.isFinite(n) ? n : undefined;
+  }
+  return undefined;
+}
+
+/**
  * Extracts ONLY allowed structured diary fields & sections.
  * Freeform prose, fenced code blocks, subheadings, other headings, and unrelated frontmatter keys are discarded immediately.
  */
@@ -98,8 +111,8 @@ export function extractSafeDiary(date: string, relPath: string, rawText: string)
   const effort: Record<string, number> = {};
   if (isPlain(fm.effort)) {
     for (const [k, v] of Object.entries(fm.effort)) {
-      if (typeof v === 'number' && Number.isFinite(v)) effort[k] = v;
-      else if (v !== null && v !== undefined && Number.isFinite(Number(v))) effort[k] = Number(v);
+      const n = diaryNumber(v);
+      if (n !== undefined) effort[k] = n;
     }
   }
   const habits: Record<string, boolean> = {};
@@ -111,8 +124,8 @@ export function extractSafeDiary(date: string, relPath: string, rawText: string)
   const scores: Record<string, number> = {};
   if (isPlain(fm.scores)) {
     for (const [k, v] of Object.entries(fm.scores)) {
-      const n = Number(v);
-      if (v !== null && v !== undefined && Number.isFinite(n)) scores[k] = n;
+      const n = diaryNumber(v);
+      if (n !== undefined) scores[k] = n;
     }
   }
   const highlight = typeof fm.highlight === 'string' ? fm.highlight : '';
@@ -160,8 +173,8 @@ export function safeIndexDayView(day: IndexDay | undefined): Omit<SafeDiaryData,
   if (!day) return null;
   const effort: Record<string, number> = {};
   for (const [k, v] of Object.entries(day.effort || {})) {
-    const n = Number(v);
-    if (Number.isFinite(n)) effort[k] = n;
+    const n = diaryNumber(v);
+    if (n !== undefined) effort[k] = n;
   }
   const habits: Record<string, boolean> = {};
   for (const [k, v] of Object.entries(day.habits || {})) {
@@ -169,8 +182,8 @@ export function safeIndexDayView(day: IndexDay | undefined): Omit<SafeDiaryData,
   }
   const scores: Record<string, number> = {};
   for (const [k, v] of Object.entries(day.scores || {})) {
-    const n = Number(v);
-    if (Number.isFinite(n)) scores[k] = n;
+    const n = diaryNumber(v);
+    if (n !== undefined) scores[k] = n;
   }
   return {
     effort,

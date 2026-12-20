@@ -123,7 +123,7 @@ node /absolute/path/to/Tideline/mcp/dist/tideline-mcp.mjs --vault /path/to/your-
 
 ## 并发、云同步与保格式写回护栏
 
-- **按调用增量刷新**：不依赖长驻进程易失效的 `fs.watch`，每次调用前对白名单业务目录做轻量 `stat(mtimeMs, size)` 增量同步。
+- **按调用增量刷新**：不依赖长驻进程易失效的 `fs.watch`，每次调用前对白名单业务目录做增量同步：比对每个笔记的 `(mtimeMs, size)` 与内容 `SHA-256`，任一不同即重新载入，因此同步盘或外部工具改了内容却保留原修改时间和大小时也不会漏读；未变化的笔记沿用缓存的解析结果。
 - **同路径串行队列 + 写前乐观并发锁**：读盘记录 `(mtimeMs, size, sha256)`，写前复核；若 Obsidian 或同步盘刚改过该文件，自动重读并重放字段级 patch（最多 2 次），仍冲突则中止落盘并返回 `CONFLICT_RETRY`，绝不静默覆盖外部改动。
 - **YAML AST 保格式最小化写回**：基于 `yaml` 的 `YAML.parseDocument()` 就地修改变更键，保留注释、键序、引号风格、无 BOM UTF-8、CRLF/LF 换行、项目里程碑 `extra` 字段、未解析 `[[wikilink]]`/纯文本链接与 Zotero `[[citekey]]`；无变化跳过写盘。
 - **云同步盘写盘安全**：不在 Vault 内生成 `.tmp` 临时文件；遇瞬时 `EBUSY` / `EPERM` / `EACCES` 按 `50ms / 150ms / 400ms` 短退避重试（耗尽返回 `IO_BUSY_EXHAUSTED`）；温和识别同目录冲突副本（如 `*(1).md`）并返回告警而不覆盖；支持库外 `--undo-dir` 写前原字节快照。

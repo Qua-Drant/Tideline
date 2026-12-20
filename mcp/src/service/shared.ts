@@ -202,6 +202,14 @@ export function assertKnownKeys(params: object, allowed: readonly string[], tool
   }
 }
 
+/** Enum guard for direct service calls (the MCP layer already checks with its schemas): unknown values are refused. */
+export function assertEnum(value: unknown, allowed: readonly string[], name: string): void {
+  if (value === undefined) return;
+  if (typeof value !== 'string' || !allowed.includes(value)) {
+    throw new TidelineMcpError('INVALID_ARGUMENTS', `Invalid ${name} ${JSON.stringify(value)}: expected one of ${allowed.join(', ')}.`);
+  }
+}
+
 /** Idea tag cleanup, same as the thought page: NFKC, trim, drop leading "#", collapse spaces. */
 export const cleanTag = (v: string | null | undefined): string =>
   String(v || '').normalize('NFKC').trim().replace(/^#+/, '').trim().replace(/\s+/g, ' ');

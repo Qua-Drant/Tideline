@@ -9,6 +9,7 @@ import {TidelineMcpError} from '../config.ts';
 import {assertCanRead, assertCanWrite, assertNoProtoPollution, canReadByPolicy} from '../security.ts';
 import {ensureFmTrailingEol, splitRawFrontmatter, updateFrontmatterAst, updateFrontmatterLinkListAst} from '../yaml-io.ts';
 import {
+  assertEnum,
   assertKnownKeys,
   assertValidDate,
   collectMetaFromOutcomes,
@@ -335,6 +336,7 @@ export async function listGoals(
   params: {date?: string; id?: string; status?: 'active' | 'paused' | 'done'} = {},
 ) {
   assertNoProtoPollution(params, 'list_goals');
+  assertEnum(params.status, GOAL_STATUSES, 'status');
   await ctx.vault.refresh();
   const clock = localClock();
   const date = params.date ? assertValidDate(params.date) : clock.date;
@@ -396,7 +398,9 @@ export async function listGoals(
 // GOAL WRITE TOOL: upsert_goal
 // =========================================================================
 
-export type GoalStatus = 'active' | 'paused' | 'done';
+export const GOAL_STATUSES = ['active', 'paused', 'done'] as const;
+export type GoalStatus = (typeof GOAL_STATUSES)[number];
+const ON_CONFLICT = ['suffix', 'return_existing'] as const;
 
 export interface UpsertGoalParams {
   id?: string;
@@ -460,8 +464,12 @@ function applyGoalPatch(fm: Frontmatter, p: UpsertGoalParams, today: string, isN
     }
   }
   if (p.resume !== undefined) {
-    if (p.resume === null) delete fm.resume;
-    else fm.resume = p.resume;
+    if (p.resume === null) {
+      delete fm.resume;
+      // An old note paused only by its resume date stays paused once the date is cleared: the status is
+      // written explicitly, as the plugin does for any paused goal (persist.ts goals spec)
+      if (next === 'paused') fm.status = 'paused';
+    } else fm.resume = p.resume;
   }
   if (p.completed !== undefined) {
     if (p.completed === null) delete fm.completed;
@@ -497,6 +505,8 @@ function summarizeGoalNote(ctx: ServiceBase, goal: IndexGoal) {
 export async function upsertGoal(ctx: ServiceBase, params: UpsertGoalParams) {
   assertNoProtoPollution(params, 'upsert_goal');
   assertKnownKeys(params, UPSERT_GOAL_KEYS, 'upsert_goal (goal note bodies are never written; body/markdown are not accepted)');
+  assertEnum(params.status, GOAL_STATUSES, 'status');
+  assertEnum(params.on_conflict, ON_CONFLICT, 'on_conflict');
   const hasId = params.id !== undefined;
   const hasTitle = params.title !== undefined;
   if (hasId === hasTitle) {

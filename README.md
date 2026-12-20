@@ -17,7 +17,7 @@
 <p align="center">
   <a href="https://github.com/Qua-Drant/Tideline/releases"><img alt="版本" src="https://badgen.net/github/release/Qua-Drant/Tideline?label=%E7%89%88%E6%9C%AC&labelColor=5B6871&color=1C2A35"></a>
   <img alt="Obsidian 桌面端 1.15.0+ · 简体中文" src="https://badgen.net/badge/Obsidian/%E6%A1%8C%E9%9D%A2%E7%AB%AF%201.15.0%2B%20%C2%B7%20%E7%AE%80%E4%BD%93%E4%B8%AD%E6%96%87/5B6871?labelColor=1C2A35">
-  <a href="https://github.com/Qua-Drant/Tideline/blob/main/LICENSE"><img alt="许可 MIT" src="https://badgen.net/badge/%E8%AE%B8%E5%8F%AF/MIT/5B6871?labelColor=1C2A35"></a>
+  <a href="https://github.com/Qua-Drant/Tideline/blob/main/LICENSE"><img alt="许可 MITNC-1.0" src="https://badgen.net/badge/%E8%AE%B8%E5%8F%AF/MITNC-1.0/5B6871?labelColor=1C2A35"></a>
 </p>
 
 <p align="center">
@@ -145,7 +145,7 @@ node tools/build.mjs --deploy sandbox-vault</code></pre>
 - 笔压线条用 [perfect-freehand](https://github.com/steveruizok/perfect-freehand)，AI 回复的 Markdown 用 [marked](https://github.com/markedjs/marked) 渲染，数字用 [IBM Plex Mono](https://github.com/IBM/plex)，手写字的骨架取自 [Noto Sans SC](https://github.com/notofonts/noto-cjk)。完整清单与许可原文见 [THIRD_PARTY_NOTICES.md](https://github.com/Qua-Drant/Tideline/blob/main/THIRD_PARTY_NOTICES.md)。
 - 宣传片由插件界面与同一画风的手绘动画制作，配乐为程序合成。
 - 本仓库由 Claude by Anthropic 与 Codex by OpenAI 辅助开发。
-- 代码以 [MIT 许可](https://github.com/Qua-Drant/Tideline/blob/main/LICENSE) 发布。
+- 源码以 [MITNC-1.0（MIT + NO CLAUDE License）](https://github.com/Qua-Drant/Tideline/blob/main/LICENSE) 发布，属于源码可见（source-available）许可，而非 OSI 开源许可；该许可仅约束本仓库源码及衍生作品，不限制独立第三方用户按许可第 2(c) 条在自身非 Anthropic 用途下使用潮线及自由搭配自选工具（包括通过指引页的 ACP 预设连接 Claude Agent / Claude Code 处理你自己的本地笔记）。
 
 ## 反馈与参与
 
@@ -162,7 +162,7 @@ node tools/build.mjs --deploy sandbox-vault</code></pre>
 **Tideline** turns your Obsidian vault into a hand-drawn nautical sketchbook stored entirely as plain local Markdown notes (**Desktop only**, Obsidian 1.15.0+, tested on Windows; macOS and Linux not yet verified; **Simplified Chinese UI**).
 **No account, no ads, no telemetry** — core daily, task, project, library and review workflows run offline, and updates are delivered solely through Obsidian (*Settings → Community plugins*).
 **Optional network & AI**: user-added iCal calendar subscriptions are fetched at your chosen interval and cached locally; the optional [ACP](https://agentclientprotocol.com) command-line AI assistant is **disabled by default** (bundles no AI model, neither searches for nor starts external agent binaries until enabled, and connects to user-installed third-party services such as Anthropic, OpenAI, Google, Tencent Cloud or DeepSeek that **may require an account and may charge you**).
-Released under the [MIT License](https://github.com/Qua-Drant/Tideline/blob/main/LICENSE) ([Third-Party Notices](https://github.com/Qua-Drant/Tideline/blob/main/THIRD_PARTY_NOTICES.md)) — read the **[full English documentation in README.en.md →](https://github.com/Qua-Drant/Tideline/blob/main/README.en.md)**
+Released under the source-available [MITNC-1.0 (MIT + NO CLAUDE License)](https://github.com/Qua-Drant/Tideline/blob/main/LICENSE) (not an OSI-approved open-source license; per Section 2(c), independent third-party users remain free to use Tideline with their own chosen tools, including Claude Code, for their own non-Anthropic purposes; [Third-Party Notices](https://github.com/Qua-Drant/Tideline/blob/main/THIRD_PARTY_NOTICES.md)) — read the **[full English documentation in README.en.md →](https://github.com/Qua-Drant/Tideline/blob/main/README.en.md)**
 
 <p align="center">
   <sub>潮线 · Tideline —— 让今天的推进，接上长远的方向。</sub>

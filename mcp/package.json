@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "description": "Generic headless stdio MCP server for Tideline Markdown vaults.",
-  "license": "MIT",
+  "license": "SEE LICENSE IN LICENSE",
   "type": "module",
   "bin": {
     "tideline-mcp": "./dist/tideline-mcp.mjs"

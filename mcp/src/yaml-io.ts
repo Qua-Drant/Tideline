@@ -1,4 +1,4 @@
-import YAML, {isMap, isSeq, YAMLMap, YAMLSeq} from 'yaml';
+import YAML, {isMap, isScalar, isSeq, Scalar, YAMLMap, YAMLSeq} from 'yaml';
 import type {Frontmatter} from '../../src/data/types.ts';
 import {TidelineMcpError} from './config.ts';
 
@@ -282,6 +282,109 @@ export function updateFrontmatterSeqAst(
     return {text: cleanOriginal, changed: false};
   }
   return {text: nextText, changed: true};
+}
+
+export interface LinkListUpdateResult extends FmUpdateResult {
+  added: string[];
+  removed: string[];
+}
+
+/**
+ * Delta-edits a wikilink list key (e.g. a project's goals) on the YAML AST, extending updateFrontmatterSeqAst for
+ * scalar items:
+ * - an item matches a name when linkName(item) equals it (aliases, anchors and path forms count as the same link);
+ * - removes every matching item and appends "[[name]]" for names not yet present, using the quote style of the
+ *   first existing string item;
+ * - unrelated items (unresolved links, plain text, non-string entries), their order, quotes and comments are kept;
+ * - a single string value becomes a list only when something is added; the key is dropped when no item is left.
+ */
+export function updateFrontmatterLinkListAst(
+  originalText: string,
+  key: string,
+  patch: {add?: readonly string[]; remove?: readonly string[]},
+  linkNameOf: (v: unknown) => string | null,
+): LinkListUpdateResult {
+  if (FORBIDDEN_KEYS.has(key)) {
+    throw new TidelineMcpError('PROTOTYPE_POLLUTION_DENIED', `Forbidden key "${key}" in frontmatter.`);
+  }
+  const cleanOriginal = stripBom(originalText);
+  const split = splitRawFrontmatter(cleanOriginal);
+  const eol = split.eol;
+  const doc: YAML.Document = YAML.parseDocument(split.hasFm ? split.rawYaml : '');
+  if (doc.errors.length > 0) {
+    throw new TidelineMcpError('INVALID_YAML', `Cannot edit malformed YAML frontmatter: ${doc.errors[0].message}`);
+  }
+  const rawRoot = doc.toJS() as unknown;
+  if (rawRoot !== null && rawRoot !== undefined && !isPlainRecord(rawRoot)) {
+    throw new TidelineMcpError('INVALID_YAML', 'YAML frontmatter root must be a key-value mapping.');
+  }
+  if (!doc.contents || !isMap(doc.contents)) {
+    doc.contents = doc.createNode({}) as YAMLMap;
+  }
+  const rootMap = doc.contents as YAMLMap;
+  const current = rootMap.get(key, true);
+  const unchanged = (): LinkListUpdateResult => ({text: cleanOriginal, changed: false, added: [], removed: []});
+
+  let items: unknown[];
+  let seqNode: YAMLSeq | null = null;
+  if (isSeq(current)) {
+    seqNode = current;
+    items = [...current.items];
+  } else if (current === undefined || current === null || (isScalar(current) && (current.value === null || current.value === ''))) {
+    items = [];
+  } else if (isScalar(current)) {
+    items = [current];
+  } else {
+    throw new TidelineMcpError('INVALID_YAML', `Frontmatter key "${key}" is not a list of links; write aborted.`);
+  }
+
+  const nameOfItem = (item: unknown): string | null => {
+    const v = isScalar(item) ? item.value : item;
+    return typeof v === 'string' ? linkNameOf(v) : null;
+  };
+  const removeSet = new Set((patch.remove || []).filter(Boolean));
+  const removed: string[] = [];
+  let kept = items.filter(item => {
+    const n = nameOfItem(item);
+    if (n !== null && removeSet.has(n)) {
+      if (!removed.includes(n)) removed.push(n);
+      return false;
+    }
+    return true;
+  });
+  const added: string[] = [];
+  const styleSource = items.find(item => isScalar(item) && typeof item.value === 'string') as Scalar | undefined;
+  for (const name of patch.add || []) {
+    if (!name || added.includes(name) || kept.some(item => nameOfItem(item) === name)) continue;
+    const node = doc.createNode(`[[${name}]]`) as Scalar;
+    if (styleSource?.type === 'QUOTE_SINGLE' || styleSource?.type === 'QUOTE_DOUBLE') node.type = styleSource.type;
+    kept = [...kept, node];
+    added.push(name);
+  }
+  if (!added.length && !removed.length) return unchanged();
+
+  if (!kept.length) {
+    rootMap.delete(key);
+  } else if (seqNode) {
+    seqNode.items = kept;
+  } else {
+    const seq = doc.createNode([]) as YAMLSeq;
+    seq.items = kept;
+    rootMap.set(key, seq);
+  }
+
+  let yamlBody = doc.toString({lineWidth: 0});
+  if (yamlBody.trim() === '{}') yamlBody = '';
+  else if (yamlBody && !yamlBody.endsWith('\n')) yamlBody += '\n';
+  if (yamlBody) {
+    const checkDoc = YAML.parseDocument(yamlBody);
+    if (checkDoc.errors.length > 0) {
+      throw new TidelineMcpError('INVALID_YAML', `Serialized YAML failed validation: ${checkDoc.errors[0].message}`);
+    }
+  }
+  const nextText = (`---\n${yamlBody}---\n`).replace(/\n/g, eol) + split.body;
+  if (nextText === cleanOriginal) return unchanged();
+  return {text: nextText, changed: true, added, removed};
 }
 
 /**

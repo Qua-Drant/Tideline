@@ -2,7 +2,7 @@
 // Even when --allow-ask-read-paths allows 日记/, MCP ONLY reads/writes:
 //   - Frontmatter keys: effort, habits, scores, highlight, quote
 //   - Body list sections: ## 随手记, ## 成就, ## 感恩
-// Uses a dedicated splitFm + CommonMark fenced-code-block-aware parser so:
+// Uses a dedicated splitFm + CommonMark fenced-code-block-aware parser (shared in markdown-sections.ts) so:
 //   - Frontmatter comments (even "## 随手记") are NEVER treated as body headings
 //   - Fenced code blocks (``` / ~~~) are skipped completely
 //   - Any ATX heading (# .. ######) outside code blocks terminates the active section
@@ -10,46 +10,19 @@
 import {bodyOf, splitFm} from '../../src/data/frontmatter.ts';
 import type {Frontmatter, IndexDay, JournalEntry} from '../../src/data/types.ts';
 import {TidelineMcpError} from './config.ts';
+import {ATX_HEADING_RE, updateFenceState} from './markdown-sections.ts';
+import type {FenceState} from './markdown-sections.ts';
 import {assertSafeKeyName} from './security.ts';
 import {detectEol, parseFrontmatterObject, stripBom} from './yaml-io.ts';
 
 export type AllowedDiarySection = '随手记' | '成就' | '感恩';
 export const ALLOWED_DIARY_SECTIONS: readonly AllowedDiarySection[] = ['随手记', '成就', '感恩'];
 
-const ATX_HEADING_RE = /^#{1,6}(?:\s|$)/;
-const OPEN_BACKTICK_FENCE_RE = /^ {0,3}(`{3,})([^`]*)$/;
-const OPEN_TILDE_FENCE_RE = /^ {0,3}(~{3,})(.*)$/;
-
 const isPlain = (v: unknown): v is Record<string, unknown> => {
   if (!v || typeof v !== 'object' || Array.isArray(v)) return false;
   const proto = Object.getPrototypeOf(v);
   return proto === Object.prototype || proto === null;
 };
-
-interface FenceState {
-  char: '`' | '~';
-  len: number;
-}
-
-function updateFenceState(line: string, fence: FenceState | null): {fence: FenceState | null; isFenceLine: boolean} {
-  if (fence) {
-    const closeRe = fence.char === '`' ? /^ {0,3}(`{3,})[ \t]*$/ : /^ {0,3}(~{3,})[ \t]*$/;
-    const m = closeRe.exec(line);
-    if (m && m[1].length >= fence.len) {
-      return {fence: null, isFenceLine: true};
-    }
-    return {fence, isFenceLine: false};
-  }
-  const bt = OPEN_BACKTICK_FENCE_RE.exec(line);
-  if (bt) {
-    return {fence: {char: '`', len: bt[1].length}, isFenceLine: true};
-  }
-  const tl = OPEN_TILDE_FENCE_RE.exec(line);
-  if (tl) {
-    return {fence: {char: '~', len: tl[1].length}, isFenceLine: true};
-  }
-  return {fence: null, isFenceLine: false};
-}
 
 /**
  * Finds the exact line span [headingLine, endLineExclusive) of a real top-level H2 section
@@ -117,6 +90,19 @@ export interface SafeDiaryData {
 }
 
 /**
+ * A diary effort hour or score counts only when it is a real number: a finite number, or text that is a finite
+ * number. null, empty or blank text, booleans, lists and maps are skipped (Number() would turn them into 0).
+ */
+function diaryNumber(v: unknown): number | undefined {
+  if (typeof v === 'number') return Number.isFinite(v) ? v : undefined;
+  if (typeof v === 'string' && v.trim() !== '') {
+    const n = Number(v);
+    return Number.isFinite(n) ? n : undefined;
+  }
+  return undefined;
+}
+
+/**
  * Extracts ONLY allowed structured diary fields & sections.
  * Freeform prose, fenced code blocks, subheadings, other headings, and unrelated frontmatter keys are discarded immediately.
  */
@@ -125,8 +111,8 @@ export function extractSafeDiary(date: string, relPath: string, rawText: string)
   const effort: Record<string, number> = {};
   if (isPlain(fm.effort)) {
     for (const [k, v] of Object.entries(fm.effort)) {
-      if (typeof v === 'number' && Number.isFinite(v)) effort[k] = v;
-      else if (v !== null && v !== undefined && Number.isFinite(Number(v))) effort[k] = Number(v);
+      const n = diaryNumber(v);
+      if (n !== undefined) effort[k] = n;
     }
   }
   const habits: Record<string, boolean> = {};
@@ -138,8 +124,8 @@ export function extractSafeDiary(date: string, relPath: string, rawText: string)
   const scores: Record<string, number> = {};
   if (isPlain(fm.scores)) {
     for (const [k, v] of Object.entries(fm.scores)) {
-      const n = Number(v);
-      if (v !== null && v !== undefined && Number.isFinite(n)) scores[k] = n;
+      const n = diaryNumber(v);
+      if (n !== undefined) scores[k] = n;
     }
   }
   const highlight = typeof fm.highlight === 'string' ? fm.highlight : '';
@@ -187,8 +173,8 @@ export function safeIndexDayView(day: IndexDay | undefined): Omit<SafeDiaryData,
   if (!day) return null;
   const effort: Record<string, number> = {};
   for (const [k, v] of Object.entries(day.effort || {})) {
-    const n = Number(v);
-    if (Number.isFinite(n)) effort[k] = n;
+    const n = diaryNumber(v);
+    if (n !== undefined) effort[k] = n;
   }
   const habits: Record<string, boolean> = {};
   for (const [k, v] of Object.entries(day.habits || {})) {
@@ -196,8 +182,8 @@ export function safeIndexDayView(day: IndexDay | undefined): Omit<SafeDiaryData,
   }
   const scores: Record<string, number> = {};
   for (const [k, v] of Object.entries(day.scores || {})) {
-    const n = Number(v);
-    if (Number.isFinite(n)) scores[k] = n;
+    const n = diaryNumber(v);
+    if (n !== undefined) scores[k] = n;
   }
   return {
     effort,

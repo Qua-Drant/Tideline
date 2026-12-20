@@ -14,6 +14,11 @@ const PRIORITY_ENUM = z.enum(['highest', 'high', 'medium', 'low', 'lowest']);
 const REMIND_ENUM = z.enum(['0', '5m', '30m', '1h', '1d']);
 const PROJECT_STATUS_ENUM = z.enum(['active', 'planned', 'paused', 'completed', 'archived']);
 const MILESTONE_STATE_ENUM = z.enum(['open', 'in_progress', 'done']);
+const GOAL_STATUS_ENUM = z.enum(['active', 'paused', 'done']);
+const IDEA_STAGE_ENUM = z.enum(['seed', 'growing', 'ready', 'adopted', 'parked']);
+const ON_CONFLICT_ENUM = z.enum(['suffix', 'return_existing']);
+const STAMP_SCHEMA = z.string().regex(/^\d{4}-\d{2}-\d{2}(?: \d{2}:\d{2})?$/, 'Expected YYYY-MM-DD or YYYY-MM-DD HH:MM');
+const QUARTER_SCHEMA = z.string().regex(/^\d{4}-Q[1-4]$/, 'Expected YYYY-Q1 .. YYYY-Q4');
 
 const READ_ANNOTATIONS = {
   readOnlyHint: true,
@@ -181,7 +186,7 @@ export function createTidelineMcpServer(options: McpOptions, hooks: FsHooks = {}
   );
 
   // =========================================================================
-  // 7 READ-ONLY TOOLS (always registered)
+  // 9 READ-ONLY TOOLS (always registered)
   // =========================================================================
 
   server.registerTool(
@@ -285,14 +290,57 @@ export function createTidelineMcpServer(options: McpOptions, hooks: FsHooks = {}
         'List goals in 目标/ with weekly planned hours and spent hours aggregated from this week diary effort entries (redacted if 日记/ is not allowed).',
       inputSchema: {
         date: DATE_SCHEMA.optional().describe('Reference date (YYYY-MM-DD) used to determine the Monday-Sunday week.'),
+        id: SHORT_STR.optional().describe('Only this goal (relative path such as 目标/示例.md, file name or exact title).'),
+        status: GOAL_STATUS_ENUM.optional().describe('Only goals with this status.'),
       },
       annotations: READ_ANNOTATIONS,
     },
     args => runTool(() => service.listGoals(args)),
   );
 
+  server.registerTool(
+    'list_ideas',
+    {
+      title: 'List Ideas',
+      description:
+        'List ideas in 想法/ with metadata and a 160-character body summary (never the full body), filtered by stage, review flag, tag, source, linked project or text query. Pass id to get one idea with its full body. Notes protected by ai.askRead are never listed and are refused by id.',
+      inputSchema: z
+        .object({
+          id: SHORT_STR.optional().describe('Return this idea in full (relative path, file name or exact title); other filters are ignored.'),
+          stage: IDEA_STAGE_ENUM.optional(),
+          review: z.boolean().optional(),
+          tag: SHORT_STR.optional().describe('Tag with or without a leading #.'),
+          source: SHORT_STR.optional().describe('Source name (a [[link]] or plain text).'),
+          project: SHORT_STR.optional().describe('Only ideas linked from this project (title or path).'),
+          query: z.string().max(200).optional(),
+          limit: z.number().int().min(1).max(500).optional(),
+        })
+        .strict(),
+      annotations: READ_ANNOTATIONS,
+    },
+    args => runTool(() => service.listIdeas(args)),
+  );
+
+  server.registerTool(
+    'get_review',
+    {
+      title: 'Get Weekly or Quarterly Review',
+      description:
+        'Read-only review. period "week": Monday-Sunday tasks completed, 12-week completion trend, goal weekly plans, and per-day diary fields (habits, score average, effort, achievements, gratitude, quote) only for days whose 日记/ note ai.askRead allows; refused days are marked redacted_by_policy and never contribute to totals. period "quarter": 潮线/季度/YYYY-Qn.md (wheel, harvest, directions, experiments, metrics, tasks, hours, time and the lead text); exists=false when the note is missing. There is no tool that writes quarter reviews.',
+      inputSchema: z
+        .object({
+          period: z.enum(['week', 'quarter']),
+          date: DATE_SCHEMA.optional().describe('Reference date (YYYY-MM-DD); defaults to today. For quarter it picks the quarter when quarter is omitted.'),
+          quarter: QUARTER_SCHEMA.optional().describe('Quarter (YYYY-Qn); only with period "quarter".'),
+        })
+        .strict(),
+      annotations: READ_ANNOTATIONS,
+    },
+    args => runTool(() => service.getReview(args)),
+  );
+
   // =========================================================================
-  // 9 WRITE TOOLS (registered only when --read-only is false)
+  // 12 WRITE TOOLS (registered only when --read-only is false)
   // =========================================================================
 
   if (!options.readOnly) {
@@ -502,6 +550,85 @@ export function createTidelineMcpServer(options: McpOptions, hooks: FsHooks = {}
         annotations: WRITE_NON_IDEMPOTENT_ANNOTATIONS,
       },
       args => runTool(() => service.updateProject(args)),
+    );
+
+    server.registerTool(
+      'upsert_goal',
+      {
+        title: 'Create or Update Goal',
+        description:
+          'Create a goal in 目标/ (title) or update one (id). Writes only planned (0-168 weekly hours, 2 decimals), status (active / paused / done), resume, due and completed, with the plugin\'s status rules: active clears status, resume and completed; paused clears completed; done clears resume and fills completed with today when empty. Other frontmatter keys and the note body are never changed (body/markdown are rejected). projects.add / projects.remove edit only the goals list of the named 项目/ notes, keeping other links as written; all files are checked before any is written.',
+        inputSchema: z
+          .object({
+            id: SHORT_STR.optional().describe('Existing goal: relative path, file name or exact title.'),
+            title: SHORT_STR.optional().describe('New goal title (file name).'),
+            on_conflict: ON_CONFLICT_ENUM.optional().describe('When creating and the file exists: suffix (default, adds " 2") or return_existing.'),
+            planned: z.number().min(0).max(168).optional(),
+            status: GOAL_STATUS_ENUM.optional(),
+            resume: DATE_SCHEMA.nullable().optional(),
+            due: DATE_SCHEMA.nullable().optional(),
+            completed: DATE_SCHEMA.nullable().optional(),
+            projects: z
+              .object({
+                add: z.array(SHORT_STR).max(50).optional(),
+                remove: z.array(SHORT_STR).max(50).optional(),
+              })
+              .strict()
+              .optional(),
+            date: DATE_SCHEMA.optional().describe('Reference date for an automatic completed date (defaults to today).'),
+          })
+          .strict(),
+        annotations: WRITE_NON_IDEMPOTENT_ANNOTATIONS,
+      },
+      args => runTool(() => service.upsertGoal(args)),
+    );
+
+    server.registerTool(
+      'upsert_idea',
+      {
+        title: 'Create or Update Idea',
+        description:
+          'Create an idea in 想法/ (title) or update one (id): stage, review (false removes it), tags (leading # removed, de-duplicated), source (a project or goal name becomes [[name]]; null removes it; omitted keeps it as written), created. The body is only written with body_mode "replace" or "append" (default "keep" leaves it byte-for-byte); passing body while body_mode is "keep" is an error. To create an idea with text, pass body with body_mode "replace".',
+        inputSchema: z
+          .object({
+            id: SHORT_STR.optional().describe('Existing idea: relative path, file name or exact title.'),
+            title: SHORT_STR.optional().describe('New idea title (file name).'),
+            on_conflict: ON_CONFLICT_ENUM.optional(),
+            stage: IDEA_STAGE_ENUM.optional().describe('Defaults to seed for a new idea.'),
+            review: z.boolean().optional(),
+            tags: z.array(SHORT_STR).max(50).optional(),
+            source: z.string().max(500).nullable().optional(),
+            created: STAMP_SCHEMA.optional().describe('Defaults to today for a new idea.'),
+            body: BODY_STR.optional(),
+            body_mode: z.enum(['keep', 'append', 'replace']).optional(),
+            date: DATE_SCHEMA.optional().describe('Reference date for a default created value (defaults to today).'),
+          })
+          .strict(),
+        annotations: WRITE_NON_IDEMPOTENT_ANNOTATIONS,
+      },
+      args => runTool(() => service.upsertIdea(args)),
+    );
+
+    server.registerTool(
+      'convert_idea',
+      {
+        title: 'Convert Idea to Task or Project',
+        description:
+          'Turn an idea into a task (任务/, status open, priority medium, inbox unless scheduled/project/list are given, body = idea body, no back link) or a project (项目/, status planned, ideas: [[idea]], empty body unless description is given), and set only the idea\'s stage to adopted. Both files are checked before either is written. An idea that is already adopted is refused.',
+        inputSchema: z
+          .object({
+            id: SHORT_STR.describe('Idea: relative path, file name or exact title.'),
+            target: z.enum(['task', 'project']),
+            scheduled: DATE_SCHEMA.optional(),
+            project: SHORT_STR.optional(),
+            list: SHORT_STR.optional(),
+            priority: PRIORITY_ENUM.optional(),
+            description: BODY_STR.optional(),
+          })
+          .strict(),
+        annotations: WRITE_NON_IDEMPOTENT_ANNOTATIONS,
+      },
+      args => runTool(() => service.convertIdea(args)),
     );
   }
 

@@ -80,6 +80,12 @@ interface StagedFile {
   bodyOnly: boolean;
 }
 
+/** Extra staging API handed to runOptimisticTransaction planners (in addition to the Writer). */
+export interface TransactionStage {
+  /** Stage a whole-text transform of one note; `existed` is false for a note that does not exist yet. */
+  text(relPath: string, fn: (currentText: string, existed: boolean) => string, initText?: string): Promise<void>;
+}
+
 class StagedConflictError extends Error {
   declare readonly relPath: string;
   constructor(relPath: string) {
@@ -439,7 +445,7 @@ export class VaultManager {
   /**
    * Incremental refresh executed before every MCP tool/resource call:
    * - Never depends on fs.watch
-   * - Never scans 人物/, 书籍/, 笔记与生活/, 归档/, 知识库/, or system dirs
+   * - Never scans 人物/, 书籍/, 笔记与生活/, 归档/, 知识库/, or system dirs (潮线/季度/ is scanned for read-only quarter reviews)
    * - Enforces per-path ai.askRead (including subdirs, single files, and 潮线/日程.md)
    * - Supports single-file --allow-ask-read-paths inside whitelisted business directories
    * - Verifies actual content SHA-256 on policy-allowed files so same-size/same-mtime external edits are never missed
@@ -470,6 +476,8 @@ export class VaultManager {
       ...this.options.zoteroFolders,
       FOLDERS.ideas,
       FOLDERS.journal,
+      // Quarter reviews (read-only via get_review); per-path ai.askRead applies like every other folder
+      FOLDERS.quarters,
     ];
 
     for (const folder of whitelistedDirs) {
@@ -693,7 +701,7 @@ export class VaultManager {
   }
 
   /**
-   * Multi-file optimistic transaction runner (used by update_project & complete_task):
+   * Multi-file optimistic transaction runner (used by update_project, complete_task, upsert_goal & convert_idea):
    * 1. Refreshes Index from latest disk content (SHA-256 verified) on EVERY attempt.
    * 2. Executes planBuilder against an in-memory staging Writer (zero disk writes during planning).
    * 3. Runs full all-target preflight (resolveSafeVaultPath + assertCanWrite + YAML check) BEFORE writing ANY file.
@@ -703,7 +711,7 @@ export class VaultManager {
    */
   async runOptimisticTransaction<T>(
     operation: string,
-    planBuilder: (writer: Writer, errors: TidelineMcpError[]) => Promise<T>,
+    planBuilder: (writer: Writer, errors: TidelineMcpError[], stage: TransactionStage) => Promise<T>,
   ): Promise<{result: T; outcomes: FileWriteOutcome[]}> {
     for (let attempt = 0; attempt <= MAX_CONFLICT_REPLAYS; attempt++) {
       await this.refresh();
@@ -803,7 +811,29 @@ export class VaultManager {
         },
       };
 
-      const result = await planBuilder(stagingWriter, errors);
+      // Raw-text staging for AST-level edits (e.g. delta-merging one list key) that the Writer API cannot express.
+      // Staged like a frontmatter write, so the full YAML/delimiter integrity preflight applies.
+      const stage: TransactionStage = {
+        text: async (p, fn, init = '') => {
+          try {
+            const entry = getOrStage(p, init);
+            const existed = entry.beforeFp.existed || entry.changed;
+            const base = existed ? entry.currentText : init;
+            const next = stripBom(fn(base, existed));
+            if (next !== base || !entry.beforeFp.existed) {
+              entry.currentText = next;
+              entry.changed = true;
+              entry.touchedFm = true;
+              entry.bodyOnly = false;
+            }
+          } catch (e) {
+            if (e instanceof TidelineMcpError) errors.push(e);
+            throw e;
+          }
+        },
+      };
+
+      const result = await planBuilder(stagingWriter, errors, stage);
 
       // Filter strictly to files whose final bytes actually differ (or newly created)
       const pending: Array<{entry: StagedFile; outBuf: Buffer}> = [];

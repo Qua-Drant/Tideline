@@ -17,7 +17,7 @@
 <p align="center">
   <a href="https://github.com/Qua-Drant/Tideline/releases"><img alt="Release" src="https://badgen.net/github/release/Qua-Drant/Tideline?label=Release&labelColor=5B6871&color=1C2A35"></a>
   <img alt="Obsidian Desktop 1.15.0+ · Simplified Chinese UI" src="https://badgen.net/badge/Obsidian/Desktop%201.15.0%2B%20%C2%B7%20Chinese%20UI/5B6871?labelColor=1C2A35">
-  <a href="https://github.com/Qua-Drant/Tideline/blob/main/LICENSE"><img alt="MIT License" src="https://badgen.net/badge/License/MIT/5B6871?labelColor=1C2A35"></a>
+  <a href="https://github.com/Qua-Drant/Tideline/blob/main/LICENSE"><img alt="MITNC-1.0 License" src="https://badgen.net/badge/License/MITNC-1.0/5B6871?labelColor=1C2A35"></a>
 </p>
 
 <p align="center">
@@ -145,7 +145,7 @@ node tools/build.mjs --deploy sandbox-vault</code></pre>
 - Variable-pressure ink strokes use [perfect-freehand](https://github.com/steveruizok/perfect-freehand), AI Markdown rendering uses [marked](https://github.com/markedjs/marked), numerals use [IBM Plex Mono](https://github.com/IBM/plex), and hand-lettered Chinese stroke skeletons derive from [Noto Sans SC](https://github.com/notofonts/noto-cjk). Full attributions and license texts are in [THIRD_PARTY_NOTICES.md](https://github.com/Qua-Drant/Tideline/blob/main/THIRD_PARTY_NOTICES.md).
 - The promo video is crafted from plugin views and matching hand-drawn animation with procedurally synthesized music.
 - Developed with assistance from Claude by Anthropic and Codex by OpenAI.
-- Source code is licensed under the [MIT License](https://github.com/Qua-Drant/Tideline/blob/main/LICENSE).
+- Source code is released under [MITNC-1.0 (MIT + NO CLAUDE License)](https://github.com/Qua-Drant/Tideline/blob/main/LICENSE), a source-available license (not OSI-approved open source). It applies to Tideline's source code and derivative works, not your own vault notes; per Section 2(c), independent third-party users remain free to use Tideline with their own chosen tools or services — including connecting Claude Agent / Claude Code via the Guidance ACP preset — for their own non-Anthropic purposes.
 
 ## Feedback & Contributing
 

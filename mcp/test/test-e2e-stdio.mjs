@@ -1,7 +1,7 @@
 // S1 real stdio E2E test:
 // Spawns the bundled single-file mcp/dist/tideline-mcp.mjs from an unrelated working directory (os.tmpdir()),
 // connects using real @modelcontextprotocol/sdk StdioClientTransport + Client over real JSON-RPC stdio,
-// verifies exact 3 resources + 16 tools + annotations + all 16 tool main paths + --read-only mode (7 read tools).
+// verifies exact 3 resources + 21 tools + annotations + all 16 V1 tool main paths + --read-only mode (9 read tools).
 import assert from 'node:assert/strict';
 import os from 'node:os';
 import path from 'node:path';
@@ -21,6 +21,8 @@ const EXPECTED_READ_TOOLS = [
   'list_projects',
   'get_project',
   'list_goals',
+  'list_ideas',
+  'get_review',
 ].sort();
 
 const EXPECTED_WRITE_TOOLS = [
@@ -33,6 +35,9 @@ const EXPECTED_WRITE_TOOLS = [
   'complete_task',
   'create_project',
   'update_project',
+  'upsert_goal',
+  'upsert_idea',
+  'convert_idea',
 ].sort();
 
 const EXPECTED_ALL_TOOLS = [...EXPECTED_READ_TOOLS, ...EXPECTED_WRITE_TOOLS].sort();
@@ -88,7 +93,7 @@ try {
     }
     console.log('✓ 3 Resources 列表与读取通过（零日记自由正文/人物/路径泄露）');
 
-    // 2) Tools list & annotations (exact 16 tools)
+    // 2) Tools list & annotations (exact 21 tools)
     const toolsList = await client.listTools();
     const toolNames = toolsList.tools.map(t => t.name).sort();
     assert.deepEqual(toolNames, EXPECTED_ALL_TOOLS);
@@ -109,7 +114,7 @@ try {
         );
       }
     }
-    console.log('✓ 精确 16 个工具及标准 MCP annotations 校验通过');
+    console.log('✓ 精确 21 个工具及标准 MCP annotations 校验通过');
 
     // 3) Tool 1: get_today
     const todayRes = await callJson(client, 'get_today', {date: '2026-10-29'});
@@ -362,7 +367,7 @@ try {
       writeRejected = true;
     }
     assert.equal(writeRejected, true, '--read-only must reject write tool call');
-    console.log('✓ --read-only 真实 stdio 模式校验通过（仅注册 7 个只读工具且拒绝写调用）');
+    console.log('✓ --read-only 真实 stdio 模式校验通过（仅注册 9 个只读工具且拒绝写调用）');
   } finally {
     await ro.client.close();
     await ro.transport.close();

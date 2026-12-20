@@ -1,7 +1,7 @@
 // Shared validation, summaries, path resolution and the ServiceBase context used by every domain module.
 // Moved verbatim from the former single-file service.ts (behaviour unchanged).
 import {FOLDERS, linkName} from '../../../src/data/index.ts';
-import type {IndexLike, IndexPerson, IndexProject, IndexTask, Model, ModelLibraryItem} from '../../../src/data/types.ts';
+import type {IndexGoal, IndexIdea, IndexLike, IndexPerson, IndexProject, IndexTask, Model, ModelLibraryItem} from '../../../src/data/types.ts';
 import {TidelineMcpError} from '../config.ts';
 import type {FileWriteOutcome, UndoSnapshotInfo, VaultManager} from '../fs-vault.ts';
 import {assertAllowedBusinessPath, assertCanRead, resolveSafeVaultPath} from '../security.ts';
@@ -194,6 +194,40 @@ export type MilestoneOp =
 
 export type LinkPatchInput = string[] | {add?: string[]; remove?: string[]};
 
+/** Rejects parameters outside a tool's contract (defence in depth behind the strict Zod input schemas). */
+export function assertKnownKeys(params: object, allowed: readonly string[], tool: string): void {
+  const extra = Object.keys(params).filter(k => !allowed.includes(k) && (params as Record<string, unknown>)[k] !== undefined);
+  if (extra.length) {
+    throw new TidelineMcpError('INVALID_ARGUMENTS', `Unknown parameter(s) for ${tool}: ${extra.join(', ')}.`, {unknown: extra});
+  }
+}
+
+/** Idea tag cleanup, same as the thought page: NFKC, trim, drop leading "#", collapse spaces. */
+export const cleanTag = (v: string | null | undefined): string =>
+  String(v || '').normalize('NFKC').trim().replace(/^#+/, '').trim().replace(/\s+/g, ' ');
+
+/** First `max` user-perceived characters (grapheme clusters), never splitting surrogate pairs or emoji sequences. */
+export function graphemePrefix(text: string, max: number): {text: string; truncated: boolean} {
+  const seg = new Intl.Segmenter(undefined, {granularity: 'grapheme'});
+  let out = '';
+  let n = 0;
+  for (const {segment} of seg.segment(text)) {
+    if (n === max) return {text: out, truncated: true};
+    out += segment;
+    n++;
+  }
+  return {text: out, truncated: false};
+}
+
+/** Accepts YYYY-MM-DD or YYYY-MM-DD HH:MM (idea "created"). */
+export function assertValidStamp(value: string, field: string): string {
+  const m = /^(\d{4}-\d{2}-\d{2})(?: (\d{2}:\d{2}))?$/.exec(value);
+  if (!m) throw new TidelineMcpError('INVALID_ARGUMENTS', `Invalid ${field} "${value}": expected YYYY-MM-DD or YYYY-MM-DD HH:MM.`);
+  assertValidDate(m[1], field);
+  if (m[2]) assertValidTime(m[2], field);
+  return value;
+}
+
 /**
  * Shared service context: the vault plus note resolvers. Every domain module receives it as `ctx`.
  */
@@ -297,6 +331,56 @@ export class ServiceBase {
       }
     }
     throw new TidelineMcpError('IO_ERROR', `Too many conflicting files for "${stem}" in ${folder}/.`);
+  }
+
+  /**
+   * Resolves a note in one business folder by relative path, file name or exact title
+   * (same rules and policy checks as resolveTask / resolveProject).
+   */
+  resolveNoteIn<T extends {path: string; title: string}>(
+    map: Map<string, T>,
+    folder: string,
+    idOrTitle: string,
+    label: string,
+  ): T {
+    const lower = label.toLowerCase();
+    if (!idOrTitle || !idOrTitle.trim()) {
+      throw new TidelineMcpError('INVALID_ARGUMENTS', `${label} id is required.`);
+    }
+    if (this.isRawPathInput(idOrTitle)) {
+      const safe = resolveSafeVaultPath(idOrTitle, this.vault.options.vaultRealpath, this.vault.options.configDir);
+      assertAllowedBusinessPath(safe.rel, [folder]);
+      assertCanRead(safe.rel, this.vault.policy, this.vault.options);
+      const found = map.get(safe.rel);
+      if (!found) throw new TidelineMcpError('NOT_FOUND', `${label} not found: ${safe.rel}`, {id: idOrTitle});
+      return found;
+    }
+    const raw = linkName(idOrTitle) || idOrTitle;
+    const directRel = `${folder}/${raw.endsWith('.md') ? raw : `${raw}.md`}`;
+    assertCanRead(directRel, this.vault.policy, this.vault.options);
+    const direct = map.get(directRel);
+    if (direct) return direct;
+    const matches = [...map.values()].filter(x => x.title === raw);
+    if (matches.length === 1) {
+      assertCanRead(matches[0].path, this.vault.policy, this.vault.options);
+      return matches[0];
+    }
+    if (matches.length > 1) {
+      throw new TidelineMcpError(
+        'INVALID_ARGUMENTS',
+        `Ambiguous ${lower} title "${raw}"; specify relative path instead.`,
+        {matches: matches.map(m => m.path)},
+      );
+    }
+    throw new TidelineMcpError('NOT_FOUND', `${label} not found: ${idOrTitle}`, {id: idOrTitle});
+  }
+
+  resolveGoal(idOrTitle: string): IndexGoal {
+    return this.resolveNoteIn(this.vault.index.goals, FOLDERS.goals, idOrTitle, 'Goal');
+  }
+
+  resolveIdea(idOrTitle: string): IndexIdea {
+    return this.resolveNoteIn(this.vault.index.ideas, FOLDERS.ideas, idOrTitle, 'Idea');
   }
 
   resolveIdeaId(d: Model, ref: string): string {

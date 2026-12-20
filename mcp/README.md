@@ -26,7 +26,7 @@ node /absolute/path/to/Tideline/mcp/dist/tideline-mcp.mjs --vault /path/to/your-
 | 参数 | 环境变量 | 默认值 | 说明 |
 |---|---|---|---|
 | `--vault <path>` | `TIDELINE_VAULT` | *必填* | Tideline Obsidian 仓库根目录（启动时拒绝符号链接 / 目录联接，并固化 `realpath`） |
-| `--read-only` | `TIDELINE_READ_ONLY` | `false` | 只读模式：仅注册 7 个只读工具与 3 个只读资源，且写盘层硬拒绝一切写调用（`READ_ONLY_DENIED`） |
+| `--read-only` | `TIDELINE_READ_ONLY` | `false` | 只读模式：仅注册 9 个只读工具与 3 个只读资源，且写盘层硬拒绝一切写调用（`READ_ONLY_DENIED`） |
 | `--config-dir <name>` | `TIDELINE_CONFIG_DIR` | `.obsidian` | Obsidian 配置目录名（须为合法单层目录名），永久禁止读写 |
 | `--allow-ask-read-paths <csv>` | `TIDELINE_ALLOW_ASK_READ_PATHS` | 空 | 显式放行 `潮线/配置.md` 中 `ai.askRead` 列出的目录前缀（例如 `日记/`）；对系统目录与 `ai.noWrite` 永不放行 |
 | `--undo-dir <path>` | `TIDELINE_UNDO_DIR` | 空 | 可选的库外写前原字节滚动快照目录（必须严格位于 Vault 之外，不能是 Vault 内、Vault 根、Vault 父目录或指向 Vault 的符号链接/联接） |
@@ -37,7 +37,7 @@ node /absolute/path/to/Tideline/mcp/dist/tideline-mcp.mjs --vault /path/to/your-
 
 ## 通用 MCP 客户端配置示例
 
-### 1. 默认安全模式（屏蔽 `日记/`，可管理任务、项目、日程与目标）
+### 1. 默认安全模式（屏蔽 `日记/`，可管理任务、项目、日程、目标与想法）
 
 ```json
 {
@@ -103,7 +103,8 @@ node /absolute/path/to/Tideline/mcp/dist/tideline-mcp.mjs --vault /path/to/your-
    - `.obsidian/`（及 `--config-dir`）、`.git/`、`.trash/` 永久禁止一切读写，即使被传入 `--allow-ask-read-paths` 仍强制拒绝（`SYSTEM_DIR_DENIED`）。
 2. **`ai.askRead` 非交互默认拒绝（Fail-Closed）**
    - 命中 `ai.askRead`（如 `日记/`、`人物/`、`笔记与生活/`、`归档/`）且未显式列入 `--allow-ask-read-paths` 时一律拒绝读取（`POLICY_ASK_READ_DENIED`）。
-   - 汇总接口（`get_today`、`tideline://today`、`list_goals`）自动跳过受保护日记文件并返回 `diary_redacted_by_policy: true` / `spent_redacted_by_policy: true`。
+   - 汇总接口（`get_today`、`tideline://today`、`list_goals`、`get_review` 周复盘）自动跳过受保护日记文件并返回 `diary_redacted_by_policy: true` / `spent_redacted_by_policy: true`；`get_review` 逐日按策略判定，被拒的日子字段为 `null` 并标 `redacted_by_policy: true`，其数值绝不计入任何合计。
+   - `list_ideas` 列表模式跳过受保护想法；按 `id` 精确读取受保护笔记返回 `POLICY_ASK_READ_DENIED`（季度复盘同理）。
 3. **`日记/` 字段级最小暴露（硬锁）**
    - 即使显式传入 `--allow-ask-read-paths 日记/`，所有工具与资源对 `日记/YYYY-MM-DD.md` **仅允许读写**：
      - 结构化 frontmatter 键：`effort`、`habits`、`scores`、`highlight`、`quote`；
@@ -112,6 +113,7 @@ node /absolute/path/to/Tideline/mcp/dist/tideline-mcp.mjs --vault /path/to/your-
    - 若 `日记/` 同时位于 `ai.noWrite` 中，则 `noWrite` 优先，仅允许只读上述结构化字段、禁止写入。
 4. **严格业务目录白名单（无任意文件读写工具）**
    - 不提供 `read_file` / `write_file` 类任意路径接口；`list_projects` 与 `get_project` 仅透传项目 frontmatter 中的人物链接名，**绝不读取 `人物/` 文件**。
+   - 不扫描 `书籍/`，不提供书籍/文库类工具；季度复盘 `潮线/季度/` 只读，不提供写季度复盘的工具。
 5. **词法 + 物理路径双重防逃逸 & 原型污染防护**
    - 复用 Tideline 核心路径判定拦断 `..`、绝对越界路径、盘符相对路径、UNC 网络路径 `\\`、Windows ADS `:`、段尾点/空格与控制字符。
    - 逐段调用 `lstatSync` 拒绝符号链接与 Windows NTFS 目录联接（Junction），并经 `realpathSync` 复核目标严格位于仓库根内。
@@ -126,17 +128,37 @@ node /absolute/path/to/Tideline/mcp/dist/tideline-mcp.mjs --vault /path/to/your-
 - **YAML AST 保格式最小化写回**：基于 `yaml` 的 `YAML.parseDocument()` 就地修改变更键，保留注释、键序、引号风格、无 BOM UTF-8、CRLF/LF 换行、项目里程碑 `extra` 字段、未解析 `[[wikilink]]`/纯文本链接与 Zotero `[[citekey]]`；无变化跳过写盘。
 - **云同步盘写盘安全**：不在 Vault 内生成 `.tmp` 临时文件；遇瞬时 `EBUSY` / `EPERM` / `EACCES` 按 `50ms / 150ms / 400ms` 短退避重试（耗尽返回 `IO_BUSY_EXHAUSTED`）；温和识别同目录冲突副本（如 `*(1).md`）并返回告警而不覆盖；支持库外 `--undo-dir` 写前原字节快照。
 
-## Resources（3 个）与 Tools（16 个）
+## Resources（3 个）与 Tools（21 个）
 
 ### Resources（3）
 - `tideline://today`：当日概览（同 `get_today`，遵守 `askRead` 与日记字段锁）
 - `tideline://config`：`潮线/配置.md` 的清单、习惯、每日自问、领域、想法标签与当前生效策略摘要（不暴露本地路径）
 - `tideline://projects/active`：活跃 / 计划中 / 暂停项目与里程碑进度摘要（不读 `人物/`）
 
-### Tools（16：7 只读 + 9 写入）
+### Tools（21：9 只读 + 12 写入）
 - **今日安排**：`get_today`（读）、`set_today_focus`（写）、`log_today_effort`（写）、`update_today_checkin`（写）、`list_events`（读）、`upsert_event`（写）
 - **任务**：`list_tasks`（读）、`get_task`（读）、`create_task`（写）、`update_task`（写）、`complete_task`（写）
 - **项目**：`list_projects`（读）、`get_project`（读）、`create_project`（写）、`update_project`（写）
-- **目标**：`list_goals`（读）
+- **目标**：`list_goals`（读，可选 `id` / `status` 过滤）、`upsert_goal`（写）
+- **想法**：`list_ideas`（读）、`upsert_idea`（写）、`convert_idea`（写）
+- **复盘**：`get_review`（读，`period: week | quarter`）
+
+所有工具 `openWorldHint: false`、`destructiveHint: false`（纯离线、零外连、零删除）；9 个只读工具 `readOnlyHint: true`。新增 5 个工具的参数对象为严格模式，未知参数直接报错。
+
+#### 目标 `upsert_goal`
+- 传 `title` 新建（`on_conflict`: `suffix` 默认加 ` 2` / `return_existing`），传 `id` 更新；二者只能给一个。
+- 只写 `planned`（每周小时 0–168，保留两位小数）、`status`（`active` / `paused` / `done`）、`resume`、`due`、`completed`（`YYYY-MM-DD` 或 `null`）；其他手写键原样保留，**正文逐字节不变**（拒收 `body` / `markdown`）。
+- 状态联动与插件一致：`active` 清除 `status`、`resume`、`completed`；`paused` 写入状态并清除 `completed`；`done` 清除 `resume`，`completed` 为空时填当天。
+- `projects: {add, remove}` 只改对应 `项目/*.md` 的 `goals` 列表（增量合并，其他链接原样保留），不在目标笔记里写 `projects`；所有文件先整体预检（`ai.noWrite`、路径、项目存在、并发冲突），任一不通过则一个文件都不写；撤销快照覆盖每个被改文件。
+
+#### 想法 `list_ideas` / `upsert_idea` / `convert_idea`
+- `list_ideas`：按 `stage`、`review`、`tag`（带不带 `#` 均可）、`source`、`project`、`query`、`limit` 过滤；列表模式只给元数据、`bodyLength` 与不超过 160 字的摘要（不截断字符），传 `id` 才返回完整正文。
+- `upsert_idea`：`stage`（新建默认 `seed`）、`review`（`false` 删除该键）、`tags`（去 `#`、去重）、`source`（项目或目标名写成 `[[名称]]`，已有 `[[...]]` 保留，`null` 或空串删除，不传则原样）、`created`（`YYYY-MM-DD` 或 `YYYY-MM-DD HH:MM`，新建默认当天）。
+- 正文由 `body_mode` 控制：`keep`（默认，正文逐字节不变）、`append`（在原正文后追加，保留原有字节与换行风格）、`replace`。`body_mode` 为 `keep` 时传 `body` 视为参数错误；新建带正文请用 `replace`。
+- `convert_idea`：`target: task` 在 `任务/` 新建任务（`status: open`、`priority: medium`，默认收件箱，可选 `scheduled` / `project` / `list` / `priority`，正文为想法正文，不写回链）；`target: project` 在 `项目/` 新建项目（`status: planned`、`ideas: ["[[想法]]"]`，正文仅在传 `description` 时写入）。想法只改 `stage: adopted`；两个文件先预检再写；已 `adopted` 的想法拒绝（`INVALID_OPERATION`）。
+
+#### 复盘 `get_review`
+- `period: week`：`date` 所在周（周一至周日）的完成任务、12 周完成趋势、目标周计划与按日记统计的投入；日记字段（习惯、评分均值、投入、成就、感恩、语录）仅对 `ai.askRead` 允许读的日子返回，并给出 `readable_diary_days`（共 7 天）。
+- `period: quarter`：读取 `潮线/季度/YYYY-Qn.md`（`quarter` 参数或 `date` 所在季度），返回 `wheel`、`harvest`、`directions`、`experiments`、`metrics`、`tasks`、`hours`、`time` 与正文导语；笔记不存在时 `exists: false`。`quarter` 参数只能与 `period: quarter` 一起用。
 
 > 已知边界：桌面端外部 iCal 订阅缓存位于 Obsidian IndexedDB，本无头服务仅读写 `潮线/日程.md` 手写日程；暂不提供重命名笔记文件名或物理删除文件工具。

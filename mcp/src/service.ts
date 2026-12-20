@@ -2,7 +2,9 @@
 // (method names, parameters, return shapes) and the module exports stable for server.ts and tests.
 import type {Frontmatter} from '../../src/data/types.ts';
 import {getActiveProjectsResource, getConfigResource} from './service/resources.ts';
-import {createProject, getProject, listGoals, listProjects, updateProject} from './service/projects-goals.ts';
+import {convertIdea, listIdeas, upsertIdea} from './service/ideas.ts';
+import {createProject, getProject, listGoals, listProjects, updateProject, upsertGoal} from './service/projects-goals.ts';
+import {getReview} from './service/reviews.ts';
 import {ServiceBase} from './service/shared.ts';
 import {
   completeTask,
@@ -51,6 +53,15 @@ export class TidelineService extends ServiceBase {
   createProject(...args: Rest<typeof createProject>) { return createProject(this, ...args); }
   updateProject(...args: Rest<typeof updateProject>) { return updateProject(this, ...args); }
   listGoals(...args: Rest<typeof listGoals>) { return listGoals(this, ...args); }
+  upsertGoal(...args: Rest<typeof upsertGoal>) { return upsertGoal(this, ...args); }
+
+  // Ideas
+  listIdeas(...args: Rest<typeof listIdeas>) { return listIdeas(this, ...args); }
+  upsertIdea(...args: Rest<typeof upsertIdea>) { return upsertIdea(this, ...args); }
+  convertIdea(...args: Rest<typeof convertIdea>) { return convertIdea(this, ...args); }
+
+  // Reviews (read-only)
+  getReview(...args: Rest<typeof getReview>) { return getReview(this, ...args); }
 }
 
 export function extractFrontmatterSafe(raw: string): Frontmatter {

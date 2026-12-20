@@ -13,6 +13,10 @@ const SUITES = [
   'test-r1-regressions.mjs',
   'test-r2-regressions.mjs',
   'test-sanitize.mjs',
+  'test-batch-a-goals.mjs',
+  'test-batch-a-ideas.mjs',
+  'test-batch-a-review.mjs',
+  'test-batch-a-e2e.mjs',
 ];
 
 const failed = [];

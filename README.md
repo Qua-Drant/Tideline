@@ -21,7 +21,7 @@
 </p>
 
 <p align="center">
-  <a href="#宣传片">宣传片</a> · <a href="#八张海图">八张海图</a> · <a href="#安装与更新">安装与更新</a> · <a href="#数据与隐私">数据与隐私</a> · <a href="#支持潮线">支持潮线</a> · <b><a href="https://github.com/Qua-Drant/Tideline/blob/main/README.en.md">English</a></b>
+  <a href="#宣传片">宣传片</a> · <a href="#八张海图">八张海图</a> · <a href="#安装与更新">安装与更新</a> · <a href="#配套主题">配套主题</a> · <a href="#数据与隐私">数据与隐私</a> · <a href="#独立-mcp-server">MCP Server</a> · <a href="#支持潮线">支持潮线</a> · <b><a href="https://github.com/Qua-Drant/Tideline/blob/main/README.en.md">English</a></b>
 </p>
 
 </div>
@@ -88,6 +88,15 @@
 </ol>
 </details>
 
+## 配套主题
+
+仓库里附带一套可选的 Obsidian 主题 [`theme/Tideline/`](https://github.com/Qua-Drant/Tideline/tree/main/theme/Tideline)：亮色是「纸本」，暗色是「夜航」，核心色值与插件界面一致，让 Obsidian 的侧栏、标签页、编辑器和潮线视图用同一套纸与墨。主题只改 Obsidian 自己的界面变量，不改插件视图；只用系统字体，不联网、不加载外部资源。
+
+1. 把仓库里的 `theme/Tideline/` 文件夹（`manifest.json` 和 `theme.css`）复制到 `<仓库>/.obsidian/themes/Tideline/`（Obsidian 的配置文件夹不一定叫 `.obsidian`，以你的设置为准）。
+2. 在 Obsidian 的「设置 › 外观 › 主题」里选择 **Tideline**。
+
+主题可装可不装，不影响插件使用；明暗随 Obsidian「设置 › 外观」里的基础配色切换。
+
 ## 数据与隐私
 
 ### 你的数据，始终是你的
@@ -105,7 +114,24 @@
 - **API 密钥**：插件内的密钥选择依赖 Obsidian 1.11.4 起提供的密钥库。潮线保存密钥的引用，启动或检查对应代理时通过环境变量传递密钥。
 - **对话记录**：潮线把对话列表保存在 Obsidian 的本机存储中。代理或服务商可能另行保存会话，具体以其说明为准。你主动另存的对话会成为仓库笔记。
 - **保护名单**：可在「设置 › 指引 › 权限与保护」配置。默认将当前仓库的 Obsidian 配置目录和潮线配置笔记列入禁止改动名单，已有自定义名单会继续使用。实际执行范围取决于代理是否执行保护规则、是否把读写和工具调用交给潮线审批；对 Codex、CodeBuddy、Antigravity 等由代理自身直接读盘的客户端，潮线会在开会话时切到询问模式拦截改动与运行命令，但不向你的仓库写入代理配置文件，如需进一步限制代理直接读盘，可在代理侧自行配置权限规则（例如在 Antigravity 中使用 `/permissions`）。
-- **独立 `stdio` MCP Server（可选，仓库子包 `mcp/`）**：如需在未打开 Obsidian 时由通用 MCP 客户端读写潮线任务、项目、手写日程、目标与今日安排，可从同仓独立构建 `mcp/dist/tideline-mcp.mjs`。该子包与插件本体完全隔离（不进入插件发行包），内置 6 层隐私与路径安全护栏、`日记/` 字段级最小暴露及写前乐观并发保护，详情见 [mcp/README.md](https://github.com/Qua-Drant/Tideline/blob/main/mcp/README.md)。
+- **独立 `stdio` MCP Server（可选，仓库子包 `mcp/`）**：如需在未打开 Obsidian 时由通用 MCP 客户端读写潮线的今日安排、任务、项目、手写日程、目标与想法，并只读查看周/季复盘，可从同仓独立构建 `mcp/dist/tideline-mcp.mjs`。该子包与插件本体完全隔离（不进入插件发行包），只读写本地仓库、不联网，内置 6 层隐私与路径安全护栏、`日记/` 字段级最小暴露及写前乐观并发保护，见下方[「独立 MCP Server」](#独立-mcp-server)与 [mcp/README.md](https://github.com/Qua-Drant/Tideline/blob/main/mcp/README.md)。
+
+## 独立 MCP Server
+
+仓库子包 [`mcp/`](https://github.com/Qua-Drant/Tideline/tree/main/mcp) 是一个本地 `stdio` MCP Server：Obsidian 没打开时，通用 MCP 客户端也能直接读写仓库里的潮线笔记。它与插件本体完全隔离，不进入插件发行包，也不需要插件在运行。
+
+- **3 个只读资源**：今日概览 `tideline://today`、配置与生效策略 `tideline://config`、活跃、计划中与暂停项目摘要 `tideline://projects/active`。
+- **21 个工具（9 只读 + 12 写入）**：今日安排（焦点、投入、日记结构化字段、手写日程）、任务、项目、目标、想法，以及周/季只读复盘 `get_review`。用 `--read-only` 启动时只注册 9 个只读工具，并拒绝一切写盘。
+- **护栏**：6 层隐私与路径安全护栏、`日记/` 字段级最小暴露、写前乐观并发保护；不提供通用文件读写，不删除、不重命名笔记；`stdout` 只输出 MCP 协议消息。
+
+从源码构建（需要 Node.js 20 以上），再让 MCP 客户端用下面的命令启动：
+
+```sh
+npm --prefix mcp ci && npm --prefix mcp run build
+node mcp/dist/tideline-mcp.mjs --vault <你的仓库路径>
+```
+
+产物 `mcp/dist/tideline-mcp.mjs` 是单文件，打包进去的第三方依赖及其许可写在文件开头，也列在 [THIRD_PARTY_NOTICES.md](https://github.com/Qua-Drant/Tideline/blob/main/THIRD_PARTY_NOTICES.md)。客户端配置示例、全部参数、工具清单与安全模型见 [mcp/README.md](https://github.com/Qua-Drant/Tideline/blob/main/mcp/README.md)。
 
 <p align="center">
   <img src="https://raw.githubusercontent.com/Qua-Drant/Tideline/main/docs/media/divider-horizon.svg" alt="" width="72%">

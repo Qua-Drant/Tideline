@@ -224,7 +224,7 @@ export function createSettingsPage({view, plugin}: {view: CompassView; plugin: C
     if (p === 'notes') return group('notes', G.note(), '写在笔记里', `存在 ${CONFIG}，所有设备同步`, notes(), fold(CONFIG, '配置笔记'));
     if (p === 'secret') return group('secret', G.lock(), '日历', '只在这台设备上', secret());
     if (p === 'data') return group('data', G.data(), '数据', '索引、检查与示例', dataGroup());
-    if (p === 'about') return [group('support', G.heart(), '支持潮线', '免费开源，靠支持者走得更远', support()), group('about', G.info(), '关于', '版本与首次起航', about())];
+    if (p === 'about') return [group('support', G.heart(), '支持潮线', '本地功能免费开放，靠支持者走得更远', support()), group('about', G.info(), '关于', '版本与首次起航', about())];
     return group('device', G.device(), '这台设备', '存在本机，不同步', device()); }
   const view$ = () => h('div', {class: 'settings-view settings-r27 settings-r30', role: 'region', 'aria-label': '设置'}, backdrop(), h('div', {class: 'set-column'}, tabs(), h('div', {class: 'set-page', 'data-page': S.page}, pageBody())), confirmBox());
 

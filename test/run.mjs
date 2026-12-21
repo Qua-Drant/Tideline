@@ -1,4 +1,4 @@
-// npm test 的入口：19 个纯 Node 检查（不需要浏览器、不需要本地服务），逐个跑，任何一个失败就整体失败。
+// npm test 的入口：21 个纯 Node 检查（不需要浏览器、不需要本地服务），逐个跑，任何一个失败就整体失败。
 // 检查直接 import src/ 的 .ts（Node 的类型剥离，需要 Node 22.18+ / 24）。都以仓库根为工作目录：node test/run.mjs，或单跑 node test/check-xxx.mjs。
 // 浏览器检查与真实 Obsidian 检查不在这里（私有工具，不随公开仓库发布）。
 import {spawnSync} from 'node:child_process';
@@ -27,6 +27,7 @@ const CHECKS = [
   'check-rework-data-safety.mjs', // 关联差量写回保留未解析链接与纯文本（Z1）、唯一投入归零撤销（G1）、里程碑手写额外字段保留（G2）
   'check-render-cost.mjs', // 任务页点击的渲染开销：大容器上不用 :has()
   'check-resize-live.mjs', // 侧栏展开收起：过渡中风景与手绘框跟手、不逐帧整页重画，停下几帧内重画并淡入淡出
+  'check-theme-sync.mjs', // 配套主题 theme/Tideline：许可、零外链、不碰插件视图、明暗核心色值与 prototype.css 一致；设置页不再写“免费开源”
 ];
 const failed = [];
 for (const name of CHECKS) {

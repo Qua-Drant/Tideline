@@ -15,7 +15,7 @@ import obsidianmd from 'eslint-plugin-obsidianmd';
 const STYLE_MSG = '不在元素上写死样式（官方预检按 eslint-plugin-obsidianmd 0.4.2 的 no-static-styles-assignment 报 Error，清空也算）：用 CSS 类；清空写 style.removeProperty(…)；算出来的值照常赋值或用 setCssProps';
 
 export default defineConfig([
-  globalIgnores(['node_modules', 'dist', 'dev', 'sandbox-vault', 'tools', 'test', 'docs', 'mcp', 'src/draw/proto/vendor']),
+  globalIgnores(['node_modules', 'dist', 'dev', 'sandbox-vault', 'tools', 'test', 'docs', 'mcp', 'src/draw/proto/vendor', 'theme']),
   ...obsidianmd.configs.recommended,
   {
     files: ['**/*.ts'],

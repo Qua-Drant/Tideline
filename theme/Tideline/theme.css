@@ -1,0 +1,185 @@
+/* SPDX-License-Identifier: LicenseRef-MITNC-1.0
+   Copyright (c) 2026 潮线 (Tideline) */
+
+/* 潮线（Tideline）· Obsidian 配套主题
+   潮线插件的配套宿主界面主题：亮色是“纸本”，暗色是“夜航”，核心色值与潮线插件界面一致，让 Obsidian 自己的界面和潮线视图用同一套纸与墨。
+   只改 Obsidian 自己的界面变量（侧栏、标签页、编辑器、设置、弹窗），不改潮线插件视图（插件视图有自己的样式）。
+   单独作为主题安装：把整个 Tideline 文件夹放进 <仓库>/.obsidian/themes/，在 设置 › 外观 › 主题 里选 Tideline。 */
+
+body {
+  --font-interface-theme: 'Noto Sans SC', 'Noto Sans CJK SC', 'PingFang SC', 'Microsoft YaHei', sans-serif;
+  --font-text-theme: 'Noto Sans SC', 'Noto Sans CJK SC', 'PingFang SC', 'Microsoft YaHei', sans-serif;
+  --font-monospace-theme: 'IBM Plex Mono', 'Cascadia Mono', Consolas, monospace;
+  --radius-s: 2px;
+  --radius-m: 4px;
+  --radius-l: 6px;
+  --radius-xl: 8px;
+  --border-width: 1px;
+  --tab-radius-active: 4px 4px 0 0;
+  --input-shadow: none;
+  --input-shadow-hover: none;
+  --shadow-s: 0 1px 2px rgba(17, 30, 40, .06);
+  --shadow-l: 0 6px 22px rgba(17, 30, 40, .12);
+  --h1-weight: 500; --h2-weight: 500; --h3-weight: 600; --h4-weight: 600;
+  --bold-weight: 600;
+  --line-height-normal: 1.75;
+  --checkbox-radius: 50%;
+  --list-marker-color: var(--text-faint);
+  --blockquote-border-thickness: 1px;
+  --hr-thickness: 1px;
+}
+
+/* 纸 */
+.theme-light {
+  --tl-paper: #F4F5F2;
+  --tl-paper-alt: #ECEEEA;
+  --tl-paper-deep: #E4E7E3;
+  --tl-ink: #1C2A35;
+  --tl-secondary: #5B6871;
+  --tl-muted: #677177;
+  --tl-line: #D9DEE0;
+  --tl-tick: #B6C0C5;
+  --tl-now: #C8206A;
+  --accent-h: 203; --accent-s: 30%; --accent-l: 33%;
+  --color-base-00: var(--tl-paper);
+  --color-base-05: #F0F2EE;
+  --color-base-10: var(--tl-paper-alt);
+  --color-base-20: var(--tl-paper-deep);
+  --color-base-25: #DCE0DC;
+  --color-base-30: var(--tl-line);
+  --color-base-35: #C9D0D2;
+  --color-base-40: var(--tl-tick);
+  --color-base-50: var(--tl-muted);
+  --color-base-60: #616C74;
+  --color-base-70: var(--tl-secondary);
+  --color-base-100: var(--tl-ink);
+  --background-primary: var(--tl-paper);
+  --background-primary-alt: var(--tl-paper-alt);
+  --background-secondary: var(--tl-paper-alt);
+  --background-secondary-alt: var(--tl-paper-deep);
+  --background-modifier-border: var(--tl-line);
+  --background-modifier-border-hover: var(--tl-tick);
+  --background-modifier-border-focus: var(--tl-secondary);
+  --background-modifier-hover: rgba(28, 42, 53, .05);
+  --background-modifier-active-hover: rgba(28, 42, 53, .08);
+  --text-normal: var(--tl-ink);
+  --text-muted: var(--tl-secondary);
+  --text-faint: var(--tl-muted);
+  --text-accent: hsl(var(--accent-h), var(--accent-s), var(--accent-l));
+  --text-selection: rgba(28, 42, 53, .12);
+  --text-highlight-bg: rgba(200, 32, 106, .14);
+  --interactive-accent: var(--tl-ink);
+  --interactive-accent-hover: #2C3E4B;
+  --text-on-accent: var(--tl-paper);
+  --divider-color: var(--tl-line);
+  --tag-color: var(--tl-secondary);
+  --tag-background: rgba(28, 42, 53, .06);
+  --tag-border-color: var(--tl-line);
+}
+
+/* 夜航 */
+.theme-dark {
+  --tl-paper: #122029;
+  --tl-paper-alt: #0F1B23;
+  --tl-paper-deep: #0B151C;
+  --tl-ink: #E4DFD1;
+  --tl-secondary: #A3AEB4;
+  --tl-muted: #7F8C94;
+  --tl-line: #26363F;
+  --tl-tick: #43545F;
+  --tl-now: #EC5C97;
+  --accent-h: 200; --accent-s: 30%; --accent-l: 72%;
+  --color-base-00: var(--tl-paper-deep);
+  --color-base-05: var(--tl-paper-alt);
+  --color-base-10: var(--tl-paper);
+  --color-base-20: #172833;
+  --color-base-25: #1C2F3A;
+  --color-base-30: var(--tl-line);
+  --color-base-35: #33454F;
+  --color-base-40: var(--tl-tick);
+  --color-base-50: var(--tl-muted);
+  --color-base-60: #8E9AA1;
+  --color-base-70: var(--tl-secondary);
+  --color-base-100: var(--tl-ink);
+  --background-primary: var(--tl-paper);
+  --background-primary-alt: var(--tl-paper-alt);
+  --background-secondary: var(--tl-paper-alt);
+  --background-secondary-alt: var(--tl-paper-deep);
+  --background-modifier-border: var(--tl-line);
+  --background-modifier-border-hover: var(--tl-tick);
+  --background-modifier-border-focus: var(--tl-secondary);
+  --background-modifier-hover: rgba(228, 223, 209, .06);
+  --background-modifier-active-hover: rgba(228, 223, 209, .1);
+  --text-normal: var(--tl-ink);
+  --text-muted: var(--tl-secondary);
+  --text-faint: var(--tl-muted);
+  --text-accent: hsl(var(--accent-h), var(--accent-s), var(--accent-l));
+  --text-selection: rgba(228, 223, 209, .16);
+  --text-highlight-bg: rgba(236, 92, 151, .2);
+  --interactive-accent: var(--tl-ink);
+  --interactive-accent-hover: #F1ECDF;
+  --text-on-accent: var(--tl-paper-deep);
+  --divider-color: var(--tl-line);
+  --tag-color: var(--tl-secondary);
+  --tag-background: rgba(228, 223, 209, .07);
+  --tag-border-color: var(--tl-line);
+}
+
+/* 标题栏、标签页条、左右侧栏、功能区：同一张纸，用细线分开，不用色块 */
+body {
+  --titlebar-background: var(--background-secondary);
+  --titlebar-background-focused: var(--background-secondary);
+  --tab-container-background: var(--background-secondary);
+  --ribbon-background: var(--background-secondary);
+  --ribbon-background-collapsed: var(--background-secondary);
+  --tab-background-active: var(--background-primary);
+  --tab-text-color: var(--text-faint);
+  --tab-text-color-focused: var(--text-muted);
+  --tab-text-color-focused-active: var(--text-normal);
+  --nav-item-color: var(--text-muted);
+  --nav-item-color-active: var(--text-normal);
+  --nav-item-background-active: var(--background-modifier-hover);
+  --link-color: var(--text-normal);
+  --link-color-hover: var(--text-accent);
+  --link-decoration: underline;
+  --link-decoration-thickness: 1px;
+  --link-unresolved-color: var(--text-muted);
+  --link-external-color: var(--text-accent);
+  --checkbox-color: var(--tl-ink);
+  --checkbox-color-hover: var(--tl-secondary);
+  --checkbox-border-color: var(--tl-secondary);
+  --blockquote-border-color: var(--tl-tick);
+  --code-background: var(--background-primary-alt);
+  --scrollbar-thumb-bg: var(--tl-tick);
+  --scrollbar-active-thumb-bg: var(--tl-muted);
+  --scrollbar-bg: transparent;
+  --modal-background: var(--background-primary);
+  --modal-border-color: var(--tl-tick);
+  --prompt-border-color: var(--tl-tick);
+  --background-modifier-form-field: var(--background-primary);
+}
+
+.workspace-split.mod-left-split .workspace-leaf-content,
+.workspace-split.mod-right-split .workspace-leaf-content { background: var(--background-secondary); }
+.workspace-ribbon.mod-left { border-right: 1px solid var(--divider-color); }
+.workspace-tab-header.is-active { box-shadow: none; }
+.workspace-tab-header-container { border-bottom: 1px solid var(--divider-color); }
+
+/* 编辑器：墨色正文，标题不加色，链接下划细线 */
+.markdown-rendered, .markdown-source-view.mod-cm6 .cm-scroller { color: var(--text-normal); }
+.markdown-rendered h1, .markdown-rendered h2, .markdown-rendered h3, .markdown-rendered h4,
+.HyperMD-header .cm-header { color: var(--text-normal); }
+.markdown-rendered hr { border-color: var(--tl-tick); }
+.markdown-rendered mark, .cm-s-obsidian .cm-highlight { color: inherit; }
+
+/* 按钮与输入框：细线框，主按钮用墨色 */
+button:not(.clickable-icon), .dropdown, input[type='text'], input[type='search'], textarea {
+  box-shadow: none;
+}
+button.mod-cta { background: var(--interactive-accent); color: var(--text-on-accent); }
+.checkbox-container.is-enabled { background-color: var(--tl-ink); }
+.checkbox-container.is-enabled::after { background-color: var(--tl-paper); }
+
+/* 此刻用的品红只留给当前位置的提示（光标所在行号、活动文件） */
+.markdown-source-view.mod-cm6 .cm-active .cm-lineNumbers, .cm-lineNumbers .cm-gutterElement.cm-active { color: var(--tl-now); }
+.nav-file-title.is-active { color: var(--text-normal); box-shadow: inset 2px 0 0 var(--tl-now); }

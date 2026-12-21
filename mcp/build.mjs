@@ -31,6 +31,9 @@ const result = await esbuild.build({
   },
 });
 
+// Plain code-point comparison (no locale), so the banner order is the same on every machine.
+const byCodePoint = (a, b) => a < b ? -1 : a > b ? 1 : 0;
+
 // Third-party packages that actually ended up in the single file, read from esbuild's metafile
 // (the innermost node_modules/<pkg>/ of every bundled input), each with its own license text.
 function bundledPackages(metafile){
@@ -45,11 +48,11 @@ function bundledPackages(metafile){
   return [...dirs].map(rel => {
     const pkgDir = path.join(dir, rel);
     const pkg = JSON.parse(fs.readFileSync(path.join(pkgDir, 'package.json'), 'utf8'));
-    const license = typeof pkg.license === 'string' ? pkg.license : '';
-    const file = fs.readdirSync(pkgDir).find(f => /^(licen[cs]e|copying)(\.(md|txt))?$/i.test(f));
+    const license = typeof pkg.license === 'string' ? pkg.license.trim() : '';
+    const file = fs.readdirSync(pkgDir).sort().find(f => /^(licen[cs]e|copying)(\.(md|txt))?$/i.test(f));
     if (!license || !file) throw new Error(`Bundled package ${pkg.name} has no license field or license file; refusing to build without its notice`);
     return {name: pkg.name, version: pkg.version, license, text: fs.readFileSync(path.join(pkgDir, file), 'utf8').trim()};
-  }).sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
+  }).sort((a, b) => byCodePoint(a.name, b.name) || byCodePoint(a.version, b.version));
 }
 
 const packages = bundledPackages(result.metafile);

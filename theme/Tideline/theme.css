@@ -50,7 +50,7 @@ body {
   --color-base-35: #C9D0D2;
   --color-base-40: var(--tl-tick);
   --color-base-50: var(--tl-muted);
-  --color-base-60: #6B767C;
+  --color-base-60: #616C74;
   --color-base-70: var(--tl-secondary);
   --color-base-100: var(--tl-ink);
   --background-primary: var(--tl-paper);

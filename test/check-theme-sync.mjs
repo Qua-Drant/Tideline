@@ -23,11 +23,14 @@ export function pluginColors(protoCss){
   return {light, dark};
 }
 
+// 与 pluginColors 同样按出现顺序叠加：同名块写了几次，后写的覆盖先写的（防末尾追加一块把色值改回去）；一块都没有时返回 null
 function themeBlock(css, sel){
-  const m = [...stripComments(css).matchAll(/([^{}]+)\{([^{}]*)\}/g)].find(r => r[1].trim() === sel);
-  if (!m) return null;
-  const vars = {};
-  for (const d of m[2].matchAll(/--tl-([a-z-]+)\s*:\s*(#[0-9a-fA-F]{3,8})\b/g)) vars[d[1]] = d[2].toUpperCase();
+  let vars = null;
+  for (const m of stripComments(css).matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+    if (m[1].trim() !== sel) continue;
+    vars ??= {};
+    for (const d of m[2].matchAll(/--tl-([a-z-]+)\s*:\s*(#[0-9a-fA-F]{3,8})\b/g)) vars[d[1]] = d[2].toUpperCase();
+  }
   return vars;
 }
 
@@ -91,7 +94,9 @@ expect('设置页文案与 0.9.6 历史说明', checkSettingsCopy(settings, chan
 
 // 反例：每种退回都必须被拦下
 expect('反例：亮色 --tl-muted 退回 #7A8489', checkThemeCss(css.replace(/--tl-muted: #677177;/, '--tl-muted: #7A8489;'), proto), false);
-expect('反例：夜航 --tl-now 改色', checkThemeCss(css.replace(/--tl-now: #EC5C97;/, '--tl-now: #EC5C98;'), proto), false);
+expect('反例：末尾追加 .theme-light 块把 --tl-muted 改回 #7A8489', checkThemeCss(css + '\n.theme-light { --tl-muted: #7A8489; }\n', proto), false);
+expect('反例：末尾追加 .theme-dark 块改 --tl-now', checkThemeCss(css + '\n.theme-dark { --tl-now: #C8206A; }\n', proto), false);
+expect('反例：夜航 --tl-now 改色',checkThemeCss(css.replace(/--tl-now: #EC5C97;/, '--tl-now: #EC5C98;'), proto), false);
 expect('反例：缺 MITNC-1.0 许可标识', checkThemeCss(css.replace('LicenseRef-MITNC-1.0', 'MIT'), proto), false);
 expect('反例：含外链', checkThemeCss(css + '\n/* https://example.invalid */\n', proto), false);
 expect('反例：含 @import', checkThemeCss("@import 'x.css';\n" + css, proto), false);

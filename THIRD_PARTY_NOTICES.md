@@ -12,3 +12,21 @@ Tideline 的发布文件（`main.js`、`styles.css`）里包含以下第三方�
 插件界面里的插画（货舱、灯塔、海图、船、天空等）由作者绘制或用本地 perfect-freehand 生成，属于本项目。
 
 构建用的 [esbuild](https://github.com/evanw/esbuild)（MIT）只在开发时使用，不进入发布文件。
+
+## MCP 子包 · MCP subpackage
+
+可选的独立 MCP Server（[mcp/](mcp/)）不进入插件发行包。它的构建产物 `mcp/dist/tideline-mcp.mjs` 是单文件，打包进了以下运行时第三方依赖（按 esbuild 的 metafile 统计，版本以 [mcp/package-lock.json](mcp/package-lock.json) 为准）。构建时把潮线自己的许可（MITNC-1.0，[mcp/LICENSE](mcp/LICENSE)）和下面每个包的许可原文写在产物开头；某个打包进去的包缺许可字段或许可文件时构建会报错停下。
+
+| 组件 | 用在哪里 | 许可 |
+| --- | --- | --- |
+| [@modelcontextprotocol/sdk](https://github.com/modelcontextprotocol/typescript-sdk) 1.32.3，© 2024 Anthropic, PBC | MCP 协议与 `stdio` 传输 | MIT |
+| [ajv](https://github.com/ajv-validator/ajv) 8.20.0，© 2015–2021 Evgeny Poberezkin | JSON Schema 校验（随 MCP SDK 打包） | MIT |
+| [ajv-formats](https://github.com/ajv-validator/ajv-formats) 3.0.1，© 2020 Evgeny Poberezkin | JSON Schema 格式校验（随 MCP SDK 打包） | MIT |
+| [fast-deep-equal](https://github.com/epoberezkin/fast-deep-equal) 3.1.3，© 2017 Evgeny Poberezkin | 随 ajv 打包 | MIT |
+| [fast-uri](https://github.com/fastify/fast-uri) 3.1.9，© 2011–2021 Gary Court，© 2021–present The Fastify team | 随 ajv 打包 | BSD-3-Clause |
+| [json-schema-traverse](https://github.com/epoberezkin/json-schema-traverse) 1.0.0，© 2017 Evgeny Poberezkin | 随 ajv 打包 | MIT |
+| [yaml](https://github.com/eemeli/yaml) 2.9.1，© Eemeli Aro | 读写笔记属性 | ISC |
+| [zod](https://github.com/colinhacks/zod) 4.6.7，© 2025 Colin McDonnell | 工具参数校验 | MIT |
+| [zod-to-json-schema](https://github.com/StefanTerdell/zod-to-json-schema) 3.25.2，© 2020 Stefan Terdell | 工具参数转 JSON Schema（随 MCP SDK 打包） | ISC |
+
+MCP 子包的构建同样用 esbuild（MIT），只在开发时使用，不进入产物。

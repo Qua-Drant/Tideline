@@ -21,7 +21,7 @@
 </p>
 
 <p align="center">
-  <a href="#teaser">Teaser</a> · <a href="#eight-charts">Eight Charts</a> · <a href="#install--update">Install &amp; Update</a> · <a href="#data--privacy">Data &amp; Privacy</a> · <a href="#support">Support</a> · <b><a href="https://github.com/Qua-Drant/Tideline/blob/main/README.md">简体中文</a></b>
+  <a href="#teaser">Teaser</a> · <a href="#eight-charts">Eight Charts</a> · <a href="#install--update">Install &amp; Update</a> · <a href="#companion-theme">Companion Theme</a> · <a href="#data--privacy">Data &amp; Privacy</a> · <a href="#standalone-mcp-server">MCP Server</a> · <a href="#support">Support</a> · <b><a href="https://github.com/Qua-Drant/Tideline/blob/main/README.md">简体中文</a></b>
 </p>
 
 </div>
@@ -88,6 +88,15 @@ On first launch Tideline opens a short onboarding tour. Trying it in a fresh vau
 </ol>
 </details>
 
+## Companion Theme
+
+The repository ships an optional Obsidian theme in [`theme/Tideline/`](https://github.com/Qua-Drant/Tideline/tree/main/theme/Tideline): a light *Paper* scheme and a dark *Night Voyage* scheme whose core colors match the plugin, so Obsidian's sidebars, tabs and editor share the same paper and ink as the Tideline view. The theme only sets Obsidian's own interface variables and leaves the plugin view alone; it uses system fonts only and loads nothing from the network.
+
+1. Copy the `theme/Tideline/` folder (`manifest.json` and `theme.css`) into `<vault>/.obsidian/themes/Tideline/` (your Obsidian configuration folder may have a different name than `.obsidian`).
+2. In Obsidian, pick **Tideline** under *Settings → Appearance → Themes*.
+
+The theme is optional and the plugin works without it; light or dark follows Obsidian's base color scheme in *Settings → Appearance*.
+
 ## Data & Privacy
 
 ### Your Notes Stay Yours
@@ -105,7 +114,24 @@ On first launch Tideline opens a short onboarding tour. Trying it in a fresh vau
 - **API keys**: Key selection uses Obsidian's SecretStorage (available since Obsidian 1.11.4). Tideline stores only the secret reference name and passes the key via environment variables when checking or launching the selected agent.
 - **Conversation history**: Conversation lists are stored in Obsidian's device-local storage; your chosen agent or provider may retain sessions separately according to its own policy. Conversations you explicitly save to the vault become regular Markdown notes.
 - **Protection lists**: Configurable under *Settings → Guidance → Permissions & Protection*. By default, your vault's Obsidian configuration directory and Tideline settings note are placed on the deny-modify list. Enforcement depends on whether the external agent honors protection rules and routes file/tool operations through Tideline for approval. For agents that read files directly (such as Codex, CodeBuddy and Antigravity), Tideline switches the session to ask mode so edits and commands require confirmation, without writing any agent config files into your vault; if you want stricter read restrictions, configure permissions directly on the agent side (e.g. `/permissions` in Antigravity).
-- **Standalone `stdio` MCP Server (optional, `mcp/` subpackage)**: If you want generic MCP clients to query or update Tideline tasks, projects, manual events, goals, and today's schedule even when Obsidian is closed, you can build `mcp/dist/tideline-mcp.mjs` from the isolated `mcp/` subpackage (never bundled into the Obsidian plugin release). It enforces 6-layer privacy/path guards, field-level minimal exposure for `日记/`, and optimistic concurrency checks; see [mcp/README.md](https://github.com/Qua-Drant/Tideline/blob/main/mcp/README.md).
+- **Standalone `stdio` MCP Server (optional, `mcp/` subpackage)**: If you want generic MCP clients to query or update Tideline's today schedule, tasks, projects, manual events, goals and ideas, and read weekly/quarterly reviews, even when Obsidian is closed, you can build `mcp/dist/tideline-mcp.mjs` from the isolated `mcp/` subpackage (never bundled into the Obsidian plugin release). It only touches your local vault and makes no network requests, and it enforces 6-layer privacy/path guards, field-level minimal exposure for `日记/`, and optimistic concurrency checks; see [Standalone MCP Server](#standalone-mcp-server) below and [mcp/README.md](https://github.com/Qua-Drant/Tideline/blob/main/mcp/README.md).
+
+## Standalone MCP Server
+
+The [`mcp/`](https://github.com/Qua-Drant/Tideline/tree/main/mcp) subpackage is a local `stdio` MCP server that lets generic MCP clients read and update Tideline notes in your vault while Obsidian is closed. It is fully isolated from the plugin: it is not part of the plugin release and does not need the plugin to be running.
+
+- **3 read-only resources**: today overview `tideline://today`, configuration and active policy `tideline://config`, and active/planned/paused projects `tideline://projects/active`.
+- **21 tools (9 read-only + 12 write)**: today's schedule (focus, effort, structured diary fields, manual events), tasks, projects, goals, ideas, and read-only weekly/quarterly review via `get_review`. Starting with `--read-only` registers only the 9 read-only tools and refuses every disk write.
+- **Guards**: 6-layer privacy and path guards, field-level minimal exposure for `日记/`, and optimistic concurrency checks before writes; no generic file read/write tools, no deleting or renaming notes; `stdout` carries MCP protocol messages only.
+
+Build from source (Node.js 20+), then have your MCP client launch the server with:
+
+```sh
+npm --prefix mcp ci && npm --prefix mcp run build
+node mcp/dist/tideline-mcp.mjs --vault <path-to-your-vault>
+```
+
+The build output `mcp/dist/tideline-mcp.mjs` is a single file; the third-party packages bundled into it and their licenses are listed at the top of the file and in [THIRD_PARTY_NOTICES.md](https://github.com/Qua-Drant/Tideline/blob/main/THIRD_PARTY_NOTICES.md). Client configuration examples, all options, the full tool list and the security model are in [mcp/README.md](https://github.com/Qua-Drant/Tideline/blob/main/mcp/README.md).
 
 <p align="center">
   <img src="https://raw.githubusercontent.com/Qua-Drant/Tideline/main/docs/media/divider-horizon.svg" alt="" width="72%">

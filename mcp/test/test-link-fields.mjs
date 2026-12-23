@@ -1,4 +1,6 @@
-// Link fields: how a link is written does not change whether its name is returned. Fixtures are fictional; every protected note carries 暗号 in its file name.
+// Link fields: how a link is written does not change whether its name is returned, and a write keeps every link the
+// result leaves out, every link without a note and every value that is not a plain link. Fixtures are fictional;
+// every protected note carries 暗号 in its file name.
 import assert from 'node:assert/strict';
 import {createRichTempVault, DEFAULT_NO_WRITE, expectCode, makeService, readVaultFile, setPolicy, suite, writeVaultFile} from './batch-a-helpers.mjs';
 import {parseFrontmatterObject} from '../src/yaml-io.ts';
@@ -118,6 +120,175 @@ await check('T2 the same spellings of notes that are not protected are returned 
       if (!/^(无引号|多包)/.test(label)) assert.ok(p.goals.length === 1 && t.project && t.parent && i.source, label);
       else assert.ok(i.source.includes('普通条目二'), label);
     }
+  });
+});
+
+// ---- 2. Writing back ------------------------------------------------------------------------------------------------
+const KEPT = {'受保护的链接': n => `"[[${n}|别名]]"`, '没有笔记的链接': () => '"[[还没建的条目]]"', '无引号的链接': n => `[[${n}]]`, '无引号且没有笔记': () => '[[还没建的条目]]'};
+const LISTS = {
+  goals: ['年度研究目标', '年度 目标'],
+  ideas: ['想法一', '想法二'],
+  literature: ['普通文献', '文献二'],
+  people: ['张三', '李四'],
+};
+for (const [field, [a, b]] of Object.entries(LISTS)) {
+  await check(`T3 update_project ${field}: replace, add, remove, clear and unrelated edits keep the links that were not returned`, async () => {
+    const bad = [];
+    const files = {};
+    const steps = [];
+    for (const [kind, yaml] of Object.entries(KEPT)) {
+      // 人物/ names are returned as written, so a protected person is an ordinary entry here
+      if (field === 'people' && kind === '受保护的链接') continue;
+      const keep = parseFrontmatterObject(note(['x:', `  - ${yaml('暗号条目')}`])).x[0];
+      const run = (what, fn, expected) => {
+        const id = `${kind} ${what}`;
+        files[`项目/${id}.md`] = ['status: active', `${field}:`, `  - ${yaml('暗号条目')}`, `  - "[[${a}]]"`, '  - 纯文字备忘'];
+        steps.push((svc, fm) => step(svc, fm, id, what, fn, expected));
+      };
+      const step = async (svc, fm, id, what, fn, expected) => {
+        const seen = (await svc.getProject({id}))[field];
+        const failed = why => bad.push(`${kind}, ${what}: ${why}`);
+        let r;
+        try {
+          r = await fn(svc, id, seen);
+        } catch (e) {
+          return failed(e.message);
+        }
+        const list = fm(`项目/${id}.md`)[field] ?? [];
+        if (JSON.stringify(list) !== JSON.stringify(expected)) failed(`the note has ${JSON.stringify(list)}, expected ${JSON.stringify(expected)}`);
+        if (kind.startsWith('受保护') && r.after[`${field}_redacted_count`] !== 1) failed('no count');
+        if (hasSecret([r.before, r.after])) failed('name returned');
+      };
+      const [A, B, TEXT] = [`[[${a}]]`, `[[${b}]]`, '纯文字备忘'];
+      // 人物 entries need no note, so plain text there is an ordinary entry; other fields keep it like a link without a note
+      const known = field === 'people' ? [TEXT, ...(kind === '没有笔记的链接' ? [keep] : [])] : [];
+      const left = list => list.filter(x => !known.includes(x));
+      const upd = patch => (svc, id) => svc.updateProject({id, ...patch});
+      run('原样传回', (svc, id, seen) => svc.updateProject({id, [field]: seen}), [keep, A, TEXT]);
+      run('整组替换', upd({[field]: [b]}), left([keep, TEXT, B]));
+      run('清空', upd({[field]: []}), left([keep, TEXT]));
+      run('只改别的字段', upd({due: '2026-12-01', status: 'paused'}), [keep, A, TEXT]);
+      if (field === 'ideas' || field === 'literature') {
+        run('增加', upd({[field]: {add: [b]}}), [keep, A, TEXT, B]);
+        run('去掉', upd({[field]: {remove: [a]}}), [keep, TEXT]);
+      }
+      if (field === 'goals') {
+        const goal = (goalId, op) => async (svc, id) => { await svc.upsertGoal({id: goalId, projects: {[op]: [id]}}); return svc.updateProject({id, due: '2026-12-01'}); };
+        run('upsert_goal 增加', goal(b, 'add'), [keep, A, TEXT, B]);
+        run('upsert_goal 去掉', goal(a, 'remove'), [keep, TEXT]);
+      }
+    }
+    await withVault(files, async (svc, fm) => { for (const one of steps) await one(svc, fm); });
+    assert.deepEqual(bad, []);
+  });
+}
+
+await check('T4 a new order for the returned links moves only those links', async () => {
+  await withVault({'项目/写回.md': ['status: active', 'goals:', '  - "[[年度研究目标]]"', '  - "[[暗号条目]]"', '  - "[[年度 目标]]"']}, async (svc, fm) => {
+    const r = await svc.updateProject({id: '写回', goals: ['年度 目标', '年度研究目标']});
+    assert.deepEqual(fm('项目/写回.md').goals, ['[[年度 目标]]', '[[暗号条目]]', '[[年度研究目标]]']);
+    assert.deepEqual(r.after.goals, ['年度 目标', '年度研究目标']);
+  });
+});
+
+await check('T5 a protected note with the name of a readable one: its link stays, the readable one is a separate entry', async () => {
+  const files = {
+    '目标/私密/年度研究目标.md': ['planned: 1'],
+    '想法/私密/想法一.md': ['stage: seed'],
+    '项目/写回.md': ['status: active', 'goals:', '  - "[[目标/私密/年度研究目标]]"', 'ideas:', '  - "[[想法/私密/想法一]]"', '  - "[[想法二]]"'],
+  };
+  await withVault(files, async (svc, fm) => {
+    const p = await svc.getProject({id: '写回'});
+    assert.deepEqual([p.goals, p.goals_redacted_count, p.ideas, p.ideas_redacted_count], [[], 1, ['想法二'], 1]);
+    await svc.updateProject({id: '写回', goals: p.goals, ideas: p.ideas});
+    await svc.updateProject({id: '写回', ideas: {remove: ['想法一']}});
+    await svc.upsertGoal({id: '年度研究目标', projects: {remove: ['写回']}});
+    assert.deepEqual([fm('项目/写回.md').goals, fm('项目/写回.md').ideas], [['[[目标/私密/年度研究目标]]'], ['[[想法/私密/想法一]]', '[[想法二]]']]);
+    await svc.updateProject({id: '写回', goals: ['年度研究目标'], ideas: {add: ['想法一']}});
+    assert.deepEqual(fm('项目/写回.md').goals, ['[[目标/私密/年度研究目标]]', '[[年度研究目标]]']);
+    assert.ok(fm('项目/写回.md').ideas.includes('[[想法一]]') && fm('项目/写回.md').ideas.includes('[[想法/私密/想法一]]'));
+  });
+});
+
+await check('T6 update_project: returned names without a note may be sent back, a name that is neither is still NOT_FOUND', async () => {
+  const files = {'项目/写回.md': ['status: active', 'ideas:', '  - "[[还没建的条目]]"', '  - "[[想法一]]"', '  - "[[暗号条目]]"']};
+  await withVault(files, async (svc, fm) => {
+    const before = fm('项目/写回.md').ideas;
+    await svc.updateProject({id: '写回', ideas: ['还没建的条目', '想法一']});
+    assert.deepEqual(fm('项目/写回.md').ideas, before);
+    for (const x of ['从没写过的条目', '暗号条目']) await expectCode(svc.updateProject({id: '写回', ideas: ['想法一', x]}), 'NOT_FOUND', x);
+    await expectCode(svc.updateProject({id: '写回', ideas: {add: ['还没建的条目']}}), 'NOT_FOUND', 'add');
+    assert.deepEqual(fm('项目/写回.md').ideas, before);
+  });
+});
+
+const EMPTY = [null, '', '  '];
+await check('T7 update_task project, upsert_idea source: sending back the empty value keeps what is in the note, a new value replaces it', async () => {
+  for (const [kind, yaml] of Object.entries(KEPT)) {
+    if (kind === '没有笔记的链接') continue; // returned as written, so null clears it (T8)
+    const files = {
+      '任务/写回.md': ['status: open', `project: ${yaml('暗号条目')}`, `parent: ${yaml('暗号条目')}`],
+      '想法/写回.md': ['stage: seed', `source: ${yaml('暗号条目')}`],
+    };
+    const secret = kind !== '无引号且没有笔记';
+    await withVault(files, async (svc, fm) => {
+      const [task, idea] = [fm('任务/写回.md'), fm('想法/写回.md')];
+      for (const v of EMPTY) {
+        const t = await svc.updateTask({id: '写回', project: v, priority: 'low'});
+        assert.deepEqual([fm('任务/写回.md').project, fm('任务/写回.md').parent], [task.project, task.parent], `${kind}: ${JSON.stringify(v)}`);
+        assert.deepEqual([t.after.project, t.after.project_redacted_count], [null, secret ? 1 : undefined]);
+        if (!secret) continue; // an unquoted source without a protected note is returned as text, so null clears it
+        const i = await svc.upsertIdea({id: '写回', source: v, stage: 'growing'});
+        assert.deepEqual(fm('想法/写回.md').source, idea.source, `${kind}: ${JSON.stringify(v)}`);
+        assert.deepEqual([i.after.source, i.after.source_redacted_count], [null, 1]);
+      }
+      const t = await svc.updateTask({id: '写回', project: '实验设计'});
+      const i = await svc.upsertIdea({id: '写回', source: '散步时想到的'});
+      assert.deepEqual([fm('任务/写回.md').project, t.after.project, 'project_redacted_count' in t.after], ['[[实验设计]]', '实验设计', false]);
+      assert.deepEqual([fm('想法/写回.md').source, i.after.source, 'source_redacted_count' in i.after], ['散步时想到的', '散步时想到的', false]);
+    });
+  }
+});
+
+await check('T8 update_task project, upsert_idea source: a value that is returned is still cleared by null', async () => {
+  await withVault({'任务/写回.md': ['status: open', 'project: "[[还没建的条目]]"'], '想法/写回.md': ['stage: seed', 'source: "[[实验设计]]"']}, async (svc, fm) => {
+    await svc.updateTask({id: '写回', project: null});
+    await svc.upsertIdea({id: '写回', source: null});
+    assert.deepEqual(['project' in fm('任务/写回.md'), 'source' in fm('想法/写回.md')], [false, false]);
+  });
+});
+
+await check('T9 update_task people: sending the returned names back changes nothing; replace and clear keep values that are not plain links', async () => {
+  const files = {'任务/写回.md': ['status: open', 'people:', '  - "[[人物/张三|三儿]]"', '  - [[李四]]', '  - "[[王五]]"']};
+  const each = fn => withVault(files, async (svc, fm) => { await fn(svc); return fm('任务/写回.md').people; });
+  assert.deepEqual(await each(async svc => svc.updateTask({id: '写回', people: (await svc.getTask({id: '写回'})).people})), ['[[人物/张三|三儿]]', [['李四']], '[[王五]]']);
+  assert.deepEqual(await each(svc => svc.updateTask({id: '写回', people: ['王五', '赵六']})), [[['李四']], '[[王五]]', '[[赵六]]']);
+  assert.deepEqual(await each(svc => svc.updateTask({id: '写回', people: []})), [[['李四']]]);
+  await withVault({'任务/写回.md': ['status: open', 'people: "[[张三]]"']}, async (svc, fm) => {
+    await svc.updateTask({id: '写回', people: []});
+    assert.ok(!('people' in fm('任务/写回.md')));
+  });
+});
+
+await check('T10 complete_task, convert_idea and literature links leave the other links of the notes they write as they are', async () => {
+  const files = {
+    '任务/写回.md': ['status: open', `scheduled: ${DATE}`, 'repeat: 每天', 'project: "[[暗号条目]]"', 'parent: [[暗号条目]]', 'people:', '  - [[李四]]', '  - "[[张三]]"'],
+    '想法/写回.md': ['stage: seed', 'source: "[[暗号条目]]"'],
+    '文献/写回文献.md': ['stage: inbox', 'projects:', '  - "[[暗号条目]]"', '  - [[暗号条目]]', '  - "[[还没建的条目]]"'],
+    '项目/写回.md': ['status: active'],
+  };
+  await withVault(files, async (svc, fm) => {
+    const [task, idea, lit] = ['任务/写回.md', '想法/写回.md', '文献/写回文献.md'].map(fm);
+    const c = await svc.completeTask({id: '写回', date: DATE});
+    assert.ok(!hasSecret(c), JSON.stringify(c));
+    const t = fm('任务/写回.md');
+    assert.deepEqual([t.project, t.parent, t.people], [task.project, task.parent, task.people]);
+    await svc.convertIdea({id: '写回', target: 'task'});
+    assert.deepEqual(fm('想法/写回.md').source, idea.source);
+    await svc.updateProject({id: '写回', literature: ['写回文献']});
+    assert.deepEqual(fm('文献/写回文献.md').projects, [...lit.projects, '[[写回]]']);
+    await svc.updateProject({id: '写回', literature: []});
+    assert.deepEqual(fm('文献/写回文献.md').projects, lit.projects);
   });
 });
 

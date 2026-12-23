@@ -1,9 +1,10 @@
 // Link names in tool results. A note may link to another note that ai.askRead protects; a file name is content
-// too, so such names are left out of the result and only counted. Notes on disk are never changed here.
+// too, so such names are left out of the result and only counted. Notes on disk are never changed here; the write
+// tools ask the same questions to keep what a result leaves out.
 import fs from 'node:fs';
 import path from 'node:path';
 import {FOLDERS, linkName} from '../../../src/data/index.ts';
-import type {IndexLike, IndexTable} from '../../../src/data/types.ts';
+import type {IndexLike, IndexTable, Model} from '../../../src/data/types.ts';
 import {isExplicitlyAllowedAskRead, matchesPolicyEntry, normalizePolicyEntry, resolveSafeVaultPath} from '../security.ts';
 import type {LivePolicy} from '../security.ts';
 import type {ServiceBase} from './shared.ts';
@@ -173,6 +174,28 @@ const ANY_TABLE: readonly IndexTable[] = ['tasks', 'projects', 'goals', 'ideas',
 export const isHiddenSource = (ctx: ServiceBase, raw: unknown): boolean => pointsAtProtected(ctx, raw, ANY_TABLE);
 export function visibleSource(ctx: ServiceBase, notePath: string, value: string): {name: string; hidden: number} {
   return isHiddenSource(ctx, rawField(ctx, notePath, 'source')) ? {name: '', hidden: 1} : {name: value, hidden: 0};
+}
+
+/**
+ * Drops links from the model that only a hidden entry stands for (a protected note may have the name of a readable one),
+ * so an update compares against the same lists the client was given.
+ */
+export function dropHiddenLinks(ctx: ServiceBase, model: Model): void {
+  const seen = (notePath: string, field: string, ids: string[], notes: readonly {id: string; title: string; citekey?: string}[]): string[] => {
+    const {names, hidden} = visibleLinks(ctx, notePath, field);
+    if (!hidden) return ids;
+    const shown = new Set(names);
+    return ids.filter(id => {
+      const n = notes.find(x => x.id === id);
+      return [n?.title, n?.citekey, id.split('/').pop()!.replace(/\.md$/, '')].some(x => !!x && shown.has(x));
+    });
+  };
+  for (const p of model.projects) {
+    p.goalIds = seen(p.id, 'goals', p.goalIds, model.goals);
+    p.ideaIds = seen(p.id, 'ideas', p.ideaIds, model.ideas);
+    p.literatureIds = seen(p.id, 'literature', p.literatureIds, model.literature);
+  }
+  for (const l of model.literature) l.projectIds = seen(l.id, 'projects', l.projectIds, model.projects);
 }
 
 /** `{<field>_redacted_count: n}` for each field that left something out; empty when nothing was. */

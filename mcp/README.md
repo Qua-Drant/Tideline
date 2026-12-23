@@ -106,6 +106,7 @@ node /absolute/path/to/Tideline/mcp/dist/tideline-mcp.mjs --vault /path/to/your-
    - 汇总接口（`get_today`、`tideline://today`、`list_goals`、`get_review` 周复盘）自动跳过受保护日记文件并返回 `diary_redacted_by_policy: true` / `spent_redacted_by_policy: true`；`get_review` 逐日按策略判定，被拒的日子字段为 `null` 并标 `redacted_by_policy: true`，其数值绝不计入任何合计。
    - `list_ideas` 列表模式跳过受保护想法；按 `id` 精确读取受保护笔记返回 `POLICY_ASK_READ_DENIED`（季度复盘同理）。
    - 关联字段（项目的 `goals`、`ideas`、`literature`，任务的 `project`、`parent`，想法的 `source`）指向受保护笔记时，不论链接写成哪种样子（双链、别名、锚点、路径、Markdown 链接、无引号的 YAML 写法等），返回值里都不含它的名字，另给 `<字段>_redacted_count` 写明去掉了几个；没有去掉时不出现这个字段。`人物/`、`书籍/` 从不列目录：这些字段里只有写明路径的链接（如 `[[人物/某人]]`）会去掉，只写名字的照原样返回。
+   - 写回只改有变化的部分：项目和任务的链接列表整组替换、增删或清空时，返回值里去掉的链接、没有对应笔记的链接和认不出的写法都留在笔记里。没有对应笔记的 `goals`、`ideas`、`literature` 链接照旧返回名字，但不能经 MCP 增删；`people` 按名字增删。单个链接的字段（任务的 `project`、想法的 `source`）读出来是空而笔记里有值时，把空传回来不会清掉它；明确传新值才会替换。
 3. **`日记/` 字段级最小暴露（硬锁）**
    - 即使显式传入 `--allow-ask-read-paths 日记/`，所有工具与资源对 `日记/YYYY-MM-DD.md` **仅允许读写**：
      - 结构化 frontmatter 键：`effort`、`habits`、`scores`、`highlight`、`quote`；

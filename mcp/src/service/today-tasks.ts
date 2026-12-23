@@ -5,7 +5,7 @@ import {completeTask as completeModelTask} from '../../../src/data/complete.ts';
 import {dayView} from '../../../src/data/day.ts';
 import {FOLDERS, linkName} from '../../../src/data/index.ts';
 import {buildModel} from '../../../src/data/model.ts';
-import {createPersist, setBody} from '../../../src/data/persist.ts';
+import {createPersist, mergeLinks, setBody} from '../../../src/data/persist.ts';
 import type {Frontmatter, IndexEvent, IndexTask} from '../../../src/data/types.ts';
 import {todayActions} from '../../../src/data/write.ts';
 import {addDays, parseTask} from '../../../src/ui/task-parse.ts';
@@ -29,7 +29,7 @@ import {
   toWikiLink,
   VALID_REMINDERS,
 } from './shared.ts';
-import {visibleLink} from './links.ts';
+import {linkValue, visibleLink} from './links.ts';
 import type {ServiceBase} from './shared.ts';
 
 export async function getToday(ctx: ServiceBase, params: {date?: string} = {}) {
@@ -730,16 +730,20 @@ export async function updateTask(ctx: ServiceBase, params: {
             else fm.order = params.order;
           }
           if (params.project !== undefined) {
-            if (params.project === null || params.project.trim() === '') delete fm.project;
-            else fm.project = toWikiLink(params.project);
+            // A value the result shows as null (protected, or not a plain link) is not cleared by sending null back
+            if (params.project?.trim()) fm.project = toWikiLink(params.project);
+            else if (linkValue(ctx, fm.project, 'projects').name) delete fm.project;
           }
           if (params.list !== undefined) {
             if (params.list === null || params.list.trim() === '') delete fm.list;
             else fm.list = params.list;
           }
           if (params.people !== undefined) {
-            if (params.people.length === 0) delete fm.people;
-            else fm.people = params.people.map(p => toWikiLink(p));
+            // Only the difference is written: other spellings of the same link and entries that are not plain links stay
+            const had = (Array.isArray(fm.people) ? (fm.people as unknown[]) : [fm.people]).map(linkName).filter(Boolean).map(n => `[[${n}]]`);
+            const next = mergeLinks(fm.people, params.people.map(p => toWikiLink(p)), had);
+            if (next?.length) fm.people = next;
+            else if (next) delete fm.people;
           }
           if (params.tags !== undefined) {
             if (params.tags.length === 0) delete fm.tags;

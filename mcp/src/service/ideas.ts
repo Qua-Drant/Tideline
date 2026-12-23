@@ -21,7 +21,7 @@ import {
   summarizeTask,
   toWikiLink,
 } from './shared.ts';
-import {redactedCounts, visibleSource} from './links.ts';
+import {isHiddenSource, redactedCounts, visibleSource} from './links.ts';
 import type {ServiceBase} from './shared.ts';
 
 export const IDEA_STAGES = ['seed', 'growing', 'ready', 'adopted', 'parked'] as const;
@@ -249,7 +249,8 @@ export async function upsertIdea(ctx: ServiceBase, params: UpsertIdeaParams) {
           apply('stage', params.stage);
           if (params.review !== undefined) apply('review', params.review ? true : null);
           apply('tags', tags);
-          apply('source', source);
+          // A source the result left out is not cleared by sending null back; a new value replaces it
+          if (source !== null || !isHiddenSource(ctx, fm.source)) apply('source', source);
           apply('created', params.created);
         });
         working = res.text;

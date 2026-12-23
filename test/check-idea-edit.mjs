@@ -49,6 +49,10 @@ const FM = 'stage: growing\ntags: [属性里的, 旧]\ncreated: "2026-01-02 03:0
   assert.deepEqual(v.source.frontmatter(P), {stage: 'growing', tags: ['属性里的', '新'], created: '2026-01-02 03:04:05', untitled: true, 别的属性: {a: [1, 2]}});
   v = open('#旧 字\n', 'tags: 旧\n'); r = await editIdea(v.writer, P, '#旧 字', '字'); assert.deepEqual(r.tags, []); assert(!('tags' in v.source.frontmatter(P)), '标签删光了就删掉这个键');
   v = memVault([[P, '没有属性块']]); await editIdea(v.writer, P, '没有属性块', '改了'); assert.equal(v.files.get(P), '改了', '原来末尾没有换行就不添'); v = memVault([[P, '---\nstage: seed\n---']]); await editIdea(v.writer, P, '', '从空的写起'); assert.equal(v.files.get(P), '---\nstage: seed\n---\n从空的写起\n');
+  // 换行跟正文走；正文里一个换行也没有时才看属性块
+  for (const [fm, body, after, want] of [['---\r\nstage: seed\r\n---\r\n', '单行', '一\n二', '一\r\n二'], ['---\r\nstage: seed\r\n---\r\n', '', '一\n二', '一\r\n二\r\n'], ['---\r\nstage: seed\r\n---\r\n', '甲\n乙\n', '一\n二', '一\n二\n'], ['---\r\nstage: seed\r\n---\r\n', '甲\n', '一\n二', '一\n二\n'], ['---\nstage: seed\n---\n', '甲\r\n乙\r\n', '一\n二', '一\r\n二\r\n'], ['---\nstage: seed\n---\n', '单行', '一\n二', '一\n二']]) {
+    const p = '想法/换行.md', v = memVault([[p, fm + body]]), r = await editIdea(v.writer, p, body.replace(/\r\n/g, '\n').trim(), after); assert.equal(r.state, 'saved'); assert.equal(v.files.get(p), fm + want, JSON.stringify([fm, body])); await undoEdit(v.writer, p, r.undo); assert.equal(v.files.get(p), fm + body);
+  }
   console.log('✓ 改正文：LF 和 CRLF 都只动改了的那几个字，文件名、别的属性、首尾空白和附件原样');
 }
 {

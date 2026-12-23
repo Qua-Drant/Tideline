@@ -228,6 +228,11 @@ export function createThought({core, r12Art, r14Marine, view}: {core: ThoughtCor
     return true;
   }
 
+  // 点星星算看过：去掉“待回顾”，可以撤销
+  function review(id: string, on: boolean){
+    const i = d.ideas.find(x => x.id === id); if (!i) return; i.review = on; view.lower?.touch?.();
+    if (on) update(); else announce('已去掉“待回顾”', () => review(id, true));
+  }
   const ideas = createIdeas({d, view, update, openNote, announce, newProject: core.newProject});
   // 事件（原型 paper.js 里这一页的几处 addEventListener 与 handleAction 的思索分支）
   HOST.addEventListener('click', e => {
@@ -235,7 +240,7 @@ export function createThought({core, r12Art, r14Marine, view}: {core: ThoughtCor
     if (b.id === 'lighthouse-toggle') { ideas.closeTags(); ui.lamp = !ui.lamp; ui.menu = null; update(); $('#lighthouse-toggle').focus({preventScroll: true}); return; }
     if (b.id === 'sky-empty') { $('#idea-input').focus(); return; }
     if (ds.week) { ui.week = Number(ds.week); update(); return; }
-    if (ds.star) { const i = d.ideas.find(x => x.id === ds.star); if (i?.review) { i.review = false; view.lower?.touch?.(); } ui.ideaReveal = ds.star; update(); ideas.focus(ds.star); return; } // 星星会重建，也可能因为去掉标记而消失：焦点跟到卡片上
+    if (ds.star) { const i = d.ideas.find(x => x.id === ds.star); if (i?.review) review(i.id, false); ui.ideaReveal = ds.star; update(); ideas.focus(ds.star); return; } // 星星会重建，也可能因为去掉标记而消失：焦点跟到卡片上
     switch (ds.action) {
       case 'new-idea': $('#idea-input').focus(); break;
       case 'sky-low': ui.skyLow = !ui.skyLow; update(); $('#sky-note button').focus({preventScroll: true}); break;

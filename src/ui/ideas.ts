@@ -16,7 +16,7 @@ import {stampOf} from '../data/dates.ts';
 import {createIdeaEditor} from './idea-editor.ts';
 import {createIdeaMedia} from './idea-media.ts';
 import {createIdeaSide} from './idea-side.ts';
-import {ideaNodes, markHits} from './idea-text.ts';
+import {ideaNodes, markHits, vaultPath} from './idea-text.ts';
 import {keepFocus, syncList} from './keyed.ts';
 import type {KeyedItem} from './keyed.ts';
 import type {Model, ModelIdea, UIState} from '../data/types.ts';
@@ -130,7 +130,7 @@ export function createIdeas({d, view, update, openNote, announce, newProject}: {
   }
   /** 一张卡片的画面由哪些内容决定：别的卡片变了，它就原样留着 */
   function sigOf(i: ModelIdea, drafted: boolean){
-    const open = opened(i), files = i.body.includes('![[') ? [...i.body.matchAll(/!\[\[([^[\]|\n]+)/g)].map(m => plugin.media?.(m[1].trim(), i.id)?.src) : null;
+    const open = opened(i), files = i.body.includes('![[') ? [...i.body.matchAll(/!\[\[([^[\]|\n]+)/g)].map(m => { const p = vaultPath(m[1]); return p && plugin.media?.(p, i.id)?.src; }) : null;
     return JSON.stringify([editor.id === i.id, i.title, i.body, i.stage, i.review, i.tags, i.created, i.untitled, i.pinned && !filtering() ? 'line' : !!i.pinned, terms(), drafted, ui.ideaFlash === i.id, files, HOST.root!.dataset.fontScale,
       open && [i.source, ui.menu, linked(i).map(p => [p.id, p.title]), ui.menu === 'idea-link' && Object.values(sources()).map(l => l.map(x => x.title))]]);
   }
@@ -205,7 +205,7 @@ export function createIdeas({d, view, update, openNote, announce, newProject}: {
   // 先回到样式里的高度，写了几行就撑多高
   function fitEntry(){ const el = $<HTMLTextAreaElement>('#idea-input'); el.style.removeProperty('height'); if (el.value.includes('\n') || el.scrollHeight > 40) el.style.height = Math.min(120, Math.max(32, el.scrollHeight)) + 'px'; side.fit(); }
   /** 新的一条放进模型（由 persist.ts 写成笔记）：没有标题，时间到秒；正文里的 #标签 也算。会把它挡住的筛选条件去掉，不展开它。created 只在补写以前记下的那条时给 */
-  function create(text: string, tags: string[], created = stampOf(d.clock)): ModelIdea{
+  function create(text: string, tags: string[], created = stampOf(plugin.clock())): ModelIdea{
     const all = [...new Set([...tags.map(cleanTag), ...bodyTags(text)].filter(Boolean))], i = {id: 'new-' + d.serial++, title: text.split('\n')[0].slice(0, 48), body: text, stage: 'seed', review: false, tag: all[0] || '', tags: all, created, untitled: true, projectIds: []} as unknown as ModelIdea;
     if (ui.ideaDate && ui.ideaDate !== d.clock.date) ui.ideaDate = null; if (ui.ideaTag && !tagsOf(i).some(t => underTag(t, ui.ideaTag!))) ui.ideaTag = null; ui.ideaQuery = '';
     ui.menu = null; ui.ideaFlash = i.id; d.ideas.unshift(i); view.lower?.touch?.(); update(); return i;

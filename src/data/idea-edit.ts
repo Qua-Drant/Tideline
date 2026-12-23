@@ -56,9 +56,10 @@ export async function editIdea(writer: Writer, path: string, before: string, aft
   try {
     if (!writer.edit) throw new Error('这里不能改正文');
     const found = await writer.edit(path, text => {
-      const {fm, body} = splitFm(text), core = body.trim(), now = lf(core); if (now !== before && now !== want) throw new Changed(now);
+      const {fm, body} = splitFm(text), core = body.trim(), now = lf(core), crlf = (body.includes('\n') ? body : fm).includes('\r\n'), eol = (s: string) => crlf ? s.replace(/\n/g, '\r\n') : s; // 换行跟正文走，正文里一个换行也没有才看属性块
+      if (now !== before && now !== want) throw new Changed(now);
       const at = core ? body.indexOf(core) : body.length; original = text;
-      return written = now === want ? text : (fm && !fm.endsWith('\n') ? fm + '\n' : fm) + body.slice(0, at) + (body.includes('\r\n') || (!core && fm.includes('\r\n')) ? want.replace(/\n/g, '\r\n') : want) + (core ? body.slice(at + core.length) : '\n');
+      return written = now === want ? text : (fm && !fm.endsWith('\n') ? fm + eol('\n') : fm) + body.slice(0, at) + eol(want) + (core ? body.slice(at + core.length) : eol('\n'));
     });
     if (!found) return {state: 'missing'};
     try {

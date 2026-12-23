@@ -180,3 +180,17 @@ await quiet(async () => {
   const m = await open({mac: true}); m.edit(B); m.type('苹果上存的'); m.press('Enter', ctrl); await sleep(5); assert(m.text(), 'macOS 上 Ctrl + 回车不算'); m.press('Enter', {metaKey: true}); await sleep(5); await m.lower.settle(); assert.match(m.files.get(B), /苹果上存的/); await m.close();
   console.log('✓ Ctrl + 回车：只在编辑框里拦下，存一遍，组字时不触发，关视图时清掉');
 }
+{
+  // 点星星去掉“待回顾”可以撤销
+  const p = await open(), star = () => p.all('.star-button').find(b => b.dataset.star === C), was = p.v.source.frontmatter(C), rings = () => star().querySelectorAll('svg path').length, lit = rings(); p.click(star()); await p.lower.settle(); assert(!p.v.source.frontmatter(C).review); assert.match(p.said(), /待回顾/); p.view.render(); assert(!star() || rings() < lit);
+  await p.undo(); p.view.render(); assert.deepEqual(p.v.source.frontmatter(C), was, '笔记里的属性恢复'); assert.equal(p.d.ideas.find(i => i.id === C).review, true); assert.equal(rings(), lit, '星星重新带圆圈'); await p.close(); console.log('✓ 去掉“待回顾”可以撤销');
+}
+{
+  // 正文里的附件路径：不合格的一律不去仓库里找
+  const bad = ['../../秘密.png', 'Z:/外面/图.png', '.obsidian/图.png', 'file:///Z:/图.png', '附件/a.png:流', '/etc/图.png'], N = '想法/路径.md', p = await open({files: new Map([...others, [N, note('created: "2026-10-20 08:00:00"', bad.map(x => `![[${x}]]`).join('\n') + '\n![[附件/好的.png|别名]]\n中间一句')]])});
+  p.view.render(); p.edit(N); p.view.render(); assert.deepEqual([...new Set(p.asked)], ['附件/好的.png']); await p.close(); console.log('✓ 仓库外的、隐藏的、带冒号的附件路径不去找');
+}
+{
+  // 创建时间用此刻的钟，不用上次重画时的
+  const p = await open(), el = p.$('#idea-input'); p.tick('42'); el.value = '隔了一会儿'; p.key(el, 'Enter'); await p.lower.settle(); assert.equal(p.v.source.frontmatter('想法/隔了一会儿.md').created, `${TODAY} ${NOW}:42`); await p.close(); console.log('✓ 创建时间到秒，用此刻的钟');
+}

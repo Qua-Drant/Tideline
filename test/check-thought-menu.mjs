@@ -41,7 +41,7 @@ const eventsLog = [];
 let lastFeedback = null;
 const viewStub = {
   root,
-  plugin: {index, writer: vault.writer},
+  plugin: {index, writer: vault.writer, clock: () => ({date: TODAY, time: NOW})},
   drawScenery() {},
   frames() {},
   go(page) { eventsLog.push(`go:${page}`); },

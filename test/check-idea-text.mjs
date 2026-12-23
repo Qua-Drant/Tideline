@@ -64,7 +64,7 @@ assert.equal(render('<img src=x onerror=alert(1)>').textContent, '<img src=x one
 assert.equal(show(render('![图](https://e.com/track.png)')), '<p><a class=idea-web-link href=https://e.com/track.png>[图片：图]</a></p>');
 assert.equal(render('[点](javascript:alert(1))').textContent, '点'); assert.equal(render('![[../../外面/a.png]]').textContent, '![[../../外面/a.png]]');
 ok('这些内容仍看得见：标签成为文字，远程图片换成可点的链接而不加载');
-for (const [p, want] of [['a/b.png', 'a/b.png'], ['a.png|300', 'a.png'], ['a/', null], ['a//b', null], ['./a', null], ['', null], ['#x', null]]) assert.equal(vaultPath(p), want, p);
+for (const [p, want] of [['a/b.png', 'a/b.png'], ['a.png|300', 'a.png'], ['a/', null], ['a//b', null], ['./a', null], ['', null], ['#x', null], ['附件/a.png:流', null], ['附件:a.png', null], ['a/b:c/d.png', null]]) assert.equal(vaultPath(p), want, p);
 assert.equal(safeLink('HTTPS://e.com'), 'HTTPS://e.com'); assert.equal(safeLink('https://e.com/a b'), null); assert.deepEqual(['a.PNG', 'a.m4a', 'a.bin', 'a.html'].map(kindOfMedia), ['image', 'file', 'file', 'file']);
 const deep = render('>'.repeat(20000) + ' 底'); assert(deep.textContent.includes('底')); ok('嵌套两万层的引用不会弄坏整页');
 

@@ -30,10 +30,10 @@ export const kindOfMedia = (path: string): MediaKind => IMAGE.test(path) ? 'imag
 const isMedia = (path: string) => /\.\w{1,5}$/.test(path) && !/\.md$/i.test(path);
 /** 不是图片的附件：一个链接，点了交给 Obsidian 打开。导入的录音用内容指纹当文件名，那样的名字不显示 */
 export const fileLink = (m: Media): Child => h('button', {type: 'button', class: 'idea-note-link', 'data-note-link': m.path}, m.alt || (/^[0-9a-f]{16,}\.(?:mp3|m4a|wav|ogg|oga|opus|flac|aac|amr|3gp)$/i.test(m.name) ? '录音' : m.name));
-/** 附件路径：只收仓库里的相对路径，别的返回 null */
+/** 附件路径：只收仓库里的相对路径，别的返回 null。带冒号的一律不收：盘符、协议，还有 Windows 上“文件名:流” */
 export function vaultPath(raw: string): string | null{
   const p = raw.split('|')[0].split('#')[0].trim();
-  if (!p || p.length > 1000 || p.includes('\\') || p.startsWith('/') || /^[a-z][a-z0-9+.-]*:/i.test(p) || [...p].some(c => c < ' ')) return null;
+  if (!p || p.length > 1000 || p.includes('\\') || p.startsWith('/') || p.includes(':') || [...p].some(c => c < ' ')) return null;
   return p.split('/').some(s => !s || s.startsWith('.')) ? null : p;
 }
 const decoded = (s: string): string => { try { return decodeURIComponent(s); } catch { return s; } };

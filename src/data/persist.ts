@@ -122,8 +122,8 @@ function linkMerges(d: Model, kind: EntityKind, path: string, spelled: Map<strin
 
 /** 写一次可能要做的几件事（按顺序做，失败的记下路径） */
 interface Job { path: string; run(): Promise<unknown> }
-/** 还没写成笔记的想法：text 是打算写的全文；why 是没写成的原因，正在写时是空的 */
-export interface Unmade { text: string; why: string }
+/** 还没写成笔记的想法：why 是没写成的原因，正在写时是空的；left 是断掉时自己留在那里的内容（可能是空文件），不能确定是自己留的就没有这一项 */
+export interface Unmade { why: string; left?: string }
 const CLASH = '同名的笔记已经在那里了';
 
 // 写进配置的想法标签：只在导入的想法里出现、配置里原来也没有的不写。思索页会把所有想法的标签并进 d.ideaTags，而且统一成 cleanTag 的写法，所以按那种写法比；配置里原有的照原来的写法和次序留着
@@ -137,23 +137,25 @@ function ownIdeaTags(d: Model): string[]{
 export function createPersist(writer: Writer){
   let last: Capture | null = null; // {kind: Map(id → {fm, body, title})}
   const spelled = new Map<string, string>(); // 差量写回时删掉的链接原写法（见 linkMerges）
-  // 新想法的 id 在动笔之前就换成了路径，所以“有没有写成笔记”看这里（路径 → 还没写成的），不看 id。写成了就拿掉
+  // 新想法的 id 在动笔之前就换成了路径，所以“有没有写成笔记”看这里（路径 → 还没写成的），不看 id。写成了、不再写了就拿掉
   const unmade = new Map<string, Unmade>();
-  /** 新想法一次写成：建笔记、写属性、写正文不分开。磁盘写到一半断掉时可能留下半份，下次认得出是自己留的才接着写 */
+  const peek = async (path: string): Promise<string | undefined> => { let now: string | undefined; await writer.edit?.(path, cur => { now = cur; throw new Error('只看一眼，不写'); }).catch(() => undefined); return now; };
+  /** 新想法一次写成：建笔记、写属性、写正文不分开。left 是上次断掉时自己留下的内容，还是那样才接着写 */
   async function makeIdea(path: string, a: Snap, made: () => void, left: string | undefined){
-    const fm: Frontmatter = {}; applyFm(fm, a.fmObj, {}); const text = newNote(fm, a.bodyObj.all ?? ''); unmade.set(path, {text, why: ''});
+    const fm: Frontmatter = {}; applyFm(fm, a.fmObj, {}); const text = newNote(fm, a.bodyObj.all ?? '');
     try {
       if (!writer.exists?.(path)) await writer.create(path, text);
-      else if (left === undefined || !writer.edit) throw new Error(CLASH);
-      else if (!await writer.edit(path, cur => { if (!left.startsWith(cur)) throw new Error(CLASH); return text; })) throw new Error(CLASH);
+      else if (left === undefined || !await writer.edit?.(path, cur => { if (cur !== left) throw new Error(CLASH); return text; })) throw new Error(CLASH);
       unmade.delete(path); made();
-    } catch (e) { const why = e instanceof Error ? e.message : String(e); unmade.set(path, {text, why: /already exists/i.test(why) ? CLASH : why || '写入出错'}); throw e; }
+    } catch (e) {
+      const raw = e instanceof Error ? e.message : String(e), why = /already exists/i.test(raw) ? CLASH : raw || '写入出错';
+      // 只有这时候认得出半份是自己留的：动笔前那里没有笔记（或者是自己上次留的），不是同名，断掉后马上就在。过后才出现的一律不算
+      const now = why !== CLASH && writer.exists?.(path) ? await peek(path) : undefined;
+      unmade.set(path, {why, ...(now !== undefined && (now === left || text.startsWith(now)) ? {left: now} : null)}); throw e;
+    }
   }
-  /** 上次没写成、现在也不再写的想法留下的半份：内容确实是自己写的那一截才移到回收站 */
-  async function sweep(path: string, text: string){
-    let mine = false; await writer.edit?.(path, cur => { mine = text.startsWith(cur); throw new Error('只看一眼，不写'); }).catch(() => undefined);
-    if (mine) await writer.trash(path); unmade.delete(path);
-  }
+  /** 不再写的想法留下的半份：还是断掉时那样才移到回收站，有人动过就留着 */
+  async function sweep(path: string, left: string){ if (await peek(path) === left) await writer.trash(path); unmade.delete(path); }
   function capture(d: Model): Capture{ const S = specs(d), out = {} as Capture;
     for (const [kind, s] of Object.entries(S) as [EntityKind, Spec<Entity>][]) { out[kind] = new Map(); for (const x of (d[kind] || []) as Entity[]) { const fmObj = s.fm(x), bodyObj = s.body(x); out[kind].set(x.id, {title: x[s.nameKey || 'title'], fm: snap(fmObj), body: snap(bodyObj), fmObj, bodyObj}); } }
     out.config = snap(configOf(d)); out.configObj = configOf(d); out.quarter = snap(quarterOf(d)); out.quarterObj = quarterOf(d);
@@ -197,11 +199,11 @@ export function createPersist(writer: Writer){
           const id = x.id, a = after.get(id)!, b = before.get(id);
           if (!b) { // 新条目：建笔记，id 换成路径（界面状态里引用旧 id 的地方一并换掉）
             // 想法另外要避开：模型里别的想法占着的路径，和上次撞了名的；自己留下半份的地方可以接着用
-            const idea = kind === 'ideas', taken = (p: string) => jobs.some(j => j.path === p) || (idea ? (p !== id && after.has(p)) || unmade.get(p)?.why === CLASH || (!unmade.has(p) && !!writer.exists?.(p)) : !!writer.exists?.(p));
+            const idea = kind === 'ideas', taken = (p: string) => jobs.some(j => j.path === p) || (idea ? (p !== id && after.has(p)) || unmade.get(p)?.why === CLASH || (unmade.get(p)?.left === undefined && !!writer.exists?.(p)) : !!writer.exists?.(p));
             let path = id.includes('/') ? id : `${s.folder}/${clean(a.title)}.md`, n = 2;
             if (!id.includes('/') || idea) while (taken(path)) path = `${s.folder}/${clean(a.title)} ${n++}.md`;
             renameRefs(d, id, path); x.id = path;
-            if (idea) { const left = unmade.get(path)?.text; unmade.set(path, {text: left ?? '', why: ''}); jobs.push({path, run: () => makeIdea(path, a, () => previous.ideas.set(path, a), left)}); continue; } // 写成的记进旧快照：这次别的笔记失败，下次也不会再写它
+            if (idea) { const left = unmade.get(path)?.left; unmade.set(path, {why: ''}); jobs.push({path, run: () => makeIdea(path, a, () => previous.ideas.set(path, a), left)}); continue; } // 写成的记进旧快照：这次别的笔记失败，下次也不会再写它
             jobs.push({path, run: () => writer.create(path, '---\n---\n').then(() => writer.frontmatter(path, fm => applyFm(fm, a.fmObj, {}, linkMerges(d, kind, path, spelled))).then(() => writeBody(writer, path, a.bodyObj, null)))});
             continue;
           }
@@ -223,7 +225,7 @@ export function createPersist(writer: Writer){
       // 登记了但快照里没有的（还没写成笔记就撤销了的新条目），或已经回到模型里的，不再留在队列里
       const present = (id: string) => (['tasks', 'goals', 'people'] as const).some(k => now[k].has(id));
       for (const id of [...trash]) if (!trashed.has(id) && !hold?.has(id) && (present(id) || !(['tasks', 'goals', 'people'] as const).some(k => previous[k].has(id)))) trash.delete(id);
-      for (const [path, x] of unmade) if (!jobs.some(j => j.path === path) && writer.exists?.(path)) jobs.push({path, run: () => sweep(path, x.text)});
+      for (const [path, {left}] of unmade) if (!jobs.some(j => j.path === path)) { if (left !== undefined && writer.exists?.(path)) jobs.push({path, run: () => sweep(path, left)}); else unmade.delete(path); }
       if (now.config !== previous.config) jobs.push({path: FOLDERS.config, run: () => writer.frontmatter(FOLDERS.config, fm => applyFm(fm, now.configObj, previous.configObj))});
       if (now.quarter !== last.quarter) { const q = `${FOLDERS.quarters}/${d.clock.date.slice(0, 4)}-Q${Math.floor((Number(d.clock.date.slice(5, 7)) - 1) / 3) + 1}.md`, {text, ...fmA} = now.quarterObj, {text: textB, ...fmB} = last.quarterObj;
         jobs.push({path: q, run: async () => { await writer.frontmatter(q, fm => applyFm(fm, fmA, fmB)); if (text !== textB) await writer.body(q, s => setLead(s, text)); }}); }

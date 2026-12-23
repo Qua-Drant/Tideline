@@ -4,6 +4,7 @@
 // 写完由 Obsidian 的改动通知回到索引，模型重建，画面重画。比一遍几百条只要零点几毫秒（JSON 字符串比较）。
 import {FOLDERS, linkName} from './index.ts';
 import {splitFm, keepEol} from './frontmatter.ts';
+import {cleanTag} from './ideas.ts';
 import type {
   EntityKind, Frontmatter, LibraryMeta, Model, ModelGoal, ModelIdea, ModelLibraryItem, ModelPerson, ModelProject, ModelStation, ModelTask, SavedViewFilter, Writer,
 } from './types.ts';
@@ -11,7 +12,7 @@ import type {
 /** 一条条目要写进笔记的正文部分：all 整篇正文、lead 开头一段、sections 某个二级标题下的内容、log 只追加的记录（人物的 ## 记录） */
 interface BodyParts { all?: string; lead?: string; sections?: Record<string, string>; log?: Record<string, string[]> }
 /** persist 认得的条目：都有 id；标题在 title（人物在 name）；Zotero 导入的文献带 source */
-interface Entity { id: string; title?: string; name?: string; source?: string }
+interface Entity { id: string; title?: string; name?: string; source?: string; untitled?: true }
 /** 每类条目怎么写回：放在哪个文件夹、属性怎么从 d 里的条目算出来、正文的哪些部分归它 */
 interface Spec<T extends Entity> {
   folder: string;
@@ -121,6 +122,14 @@ function linkMerges(d: Model, kind: EntityKind, path: string, spelled: Map<strin
 /** 写一次可能要做的几件事（按顺序做，失败的记下路径） */
 interface Job { path: string; run(): Promise<unknown> }
 
+// 写进配置的想法标签：只在导入的想法里出现、配置里原来也没有的不写（思索页会把所有想法的标签并进 d.ideaTags）
+function ownIdeaTags(d: Model): string[]{
+  const all = [...(d.ideaTags || [])]; if (!d.configIdeaTags) return all;
+  const names = (of: ModelIdea[]) => new Set(of.flatMap(i => [i.tag, ...(i.tags || [])]).flatMap(t => t ? [t, cleanTag(t)] : []));
+  const mine = names(d.ideas.filter(i => !i.imported)), theirs = names(d.ideas.filter(i => i.imported)), had = new Set(d.configIdeaTags);
+  return all.filter(t => had.has(t) || mine.has(t) || !theirs.has(t));
+}
+
 export function createPersist(writer: Writer){
   let last: Capture | null = null; // {kind: Map(id → {fm, body, title})}
   const spelled = new Map<string, string>(); // 差量写回时删掉的链接原写法（见 linkMerges）
@@ -128,7 +137,7 @@ export function createPersist(writer: Writer){
     for (const [kind, s] of Object.entries(S) as [EntityKind, Spec<Entity>][]) { out[kind] = new Map(); for (const x of (d[kind] || []) as Entity[]) { const fmObj = s.fm(x), bodyObj = s.body(x); out[kind].set(x.id, {title: x[s.nameKey || 'title'], fm: snap(fmObj), body: snap(bodyObj), fmObj, bodyObj}); } }
     out.config = snap(configOf(d)); out.configObj = configOf(d); out.quarter = snap(quarterOf(d)); out.quarterObj = quarterOf(d);
     return out; }
-  const configOf = (d: Model) => ({lists: d.lists.map(l => ({title: l.title, archived: !!l.archived})), views: d.savedViews.map(v => ({title: v.title, filter: filterOut(d, v.filter)})), ideaTags: [...(d.ideaTags || [])]});
+  const configOf = (d: Model) => ({lists: d.lists.map(l => ({title: l.title, archived: !!l.archived})), views: d.savedViews.map(v => ({title: v.title, filter: filterOut(d, v.filter)})), ideaTags: ownIdeaTags(d)});
   const quarterOf = (d: Model) => ({wheel: Object.fromEntries((d.review?.wheel || []).filter(w => w.value != null).map(w => [w.id, w.value])),
     harvest: (d.review?.quarter?.harvest || []).map(([title, done]) => ({title, done})), experiments: (d.review?.quarter?.experiments || []).map(([title, done, trend]) => ({title, done, trend})), text: d.review?.quarterText || ''});
   return {
@@ -164,8 +173,8 @@ export function createPersist(writer: Writer){
             jobs.push({path, run: () => writer.create(path, '---\n---\n').then(() => writer.frontmatter(path, fm => applyFm(fm, a.fmObj, {}, linkMerges(d, kind, path, spelled))).then(() => writeBody(writer, path, a.bodyObj, null)))});
             continue;
           }
-          // Zotero 导进来的文献不改文件名（Zotero Integration 按 citekey 找回这篇笔记）
-          if (a.title !== b.title && id.includes('/') && x.source !== 'zotero') { const to = `${s.folder}/${clean(a.title)}.md`; if (!writer.exists?.(to)) { jobs.push({path: id, run: () => writer.rename(id, to)}); renameRefs(d, id, to); x.id = to; } }
+          // Zotero 导进来的文献不改文件名（Zotero Integration 按 citekey 找回这篇笔记）；没有标题的想法，文件名不跟着内容变
+          if (a.title !== b.title && id.includes('/') && x.source !== 'zotero' && !x.untitled) { const to = `${s.folder}/${clean(a.title)}.md`; if (!writer.exists?.(to)) { jobs.push({path: id, run: () => writer.rename(id, to)}); renameRefs(d, id, to); x.id = to; } }
           const path = x.id;
           if (a.fm !== b.fm) jobs.push({path, run: () => writer.frontmatter(path, fm => applyFm(fm, a.fmObj, b.fmObj, linkMerges(d, kind, path, spelled)))});
           if (a.body !== b.body) jobs.push({path, run: () => writeBody(writer, path, a.bodyObj, b.bodyObj)});

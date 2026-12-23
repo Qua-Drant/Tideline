@@ -19,6 +19,7 @@ import {Lexer} from '../draw/proto/vendor/marked.mjs';
 import {createGoals} from '../ui/goals.ts';
 import type {createR12Art} from '../draw/proto/paper-r12-art.ts';
 import type {maritimeArt} from '../draw/proto/paper-maritime-r14.ts';
+import {cleanTag, ideaTitle} from '../data/ideas.ts';
 import type {Model, ModelIdea, UIState} from '../data/types.ts';
 import type {CompassView} from '../view.ts';
 
@@ -136,8 +137,8 @@ export function createThought({core, r12Art, r14Marine, view}: {core: ThoughtCor
   function ideaCard(i: ModelIdea){
     const expanded = i.id === ui.idea && ui.ideaExpanded !== false;
     return h('article', {class: `idea-card ${expanded ? 'expanded' : ''} ${ui.ideaFlash === i.id ? 'is-flash' : ''}`, 'data-idea-card': i.id},
-      h('div', {class: 'idea-card-meta'}, h('time', null, i.created.slice(0, 10)), ideaTagLinks(i), i.stage === 'adopted' ? h('span', {class: 'idea-stage-badge'}, '已采用') : null, h('button', {class: 'idea-card-star', 'data-idea': i.id, 'aria-label': `${expanded ? '折回' : '展开'} ${i.title}`}, ideaStar(i))),
-      h('button', {class: 'idea-card-title', 'data-idea': i.id, 'aria-expanded': String(expanded)}, i.title),
+      h('div', {class: 'idea-card-meta'}, h('time', null, i.created.slice(0, 10)), ideaTagLinks(i), i.stage === 'adopted' ? h('span', {class: 'idea-stage-badge'}, '已采用') : null, h('button', {class: 'idea-card-star', 'data-idea': i.id, 'aria-label': `${expanded ? '折回' : '展开'} ${ideaTitle(i)}`, 'aria-expanded': i.untitled ? String(expanded) : null}, ideaStar(i))),
+      i.untitled ? null : h('button', {class: 'idea-card-title', 'data-idea': i.id, 'aria-expanded': String(expanded)}, i.title),
       expanded ? h('div', {id: 'idea-detail', class: 'idea-detail'}, h('button', {class: 'fold', 'data-action': 'idea-source', 'aria-label': '展开想法的 Markdown'}), ideaBody(i)) : h('p', {class: 'idea-excerpt'}, ideaLinks(i.body.split('\n\n')[0])));
   }
   function renderIdeas(){
@@ -223,7 +224,6 @@ export function createThought({core, r12Art, r14Marine, view}: {core: ThoughtCor
       svg('svg', {class: 'idea-empty-art', viewBox: assetBoxes['telescope-r10'], preserveAspectRatio: 'xMaxYMax meet', role: 'img', 'aria-label': '岸边的三脚架望远镜，镜筒指向天空'}, partNodes(assetShapes['telescope-r10'] as readonly Part[])));
   }
   // 标签
-  const cleanTag = (v: string | null | undefined) => String(v || '').normalize('NFKC').trim().replace(/^#+/, '').trim().replace(/\s+/g, ' ');
   const tagsOf = (idea: ModelIdea) => [...new Set((idea.tags ?? (idea.tag ? [idea.tag] : [])).map(cleanTag).filter(Boolean))];
   function ideaTagNames(){ d.ideaTags ??= []; const all = [...new Set([...d.ideaTags, ...d.ideas.flatMap(tagsOf)].map(cleanTag).filter(Boolean))]; if (all.join('|') !== d.ideaTags.join('|')) d.ideaTags = all; return d.ideaTags; }
   const ideaTagLinks = (idea: ModelIdea) => { const tags = tagsOf(idea); return tags.length ? h('span', {class: 'idea-card-tags'}, tags.map(tag => h('button', {type: 'button', 'data-idea-tag-filter': tag, 'aria-label': `筛选标签：${tag}`}, tag))) : null; };
@@ -411,24 +411,25 @@ export function createThought({core, r12Art, r14Marine, view}: {core: ThoughtCor
     if (ds.ideaJumpProj) { view.lower?.openObject('project', ds.ideaJumpProj); return; }
     if (ds.convert) {
       const i = selectedIdea(); if (!i || i.stage === 'adopted') return;
+      const title = ideaTitle(i);
       ui.menu = null;
       if (ds.convert === 'task') {
-        const created = {id: 'new-' + d.serial++, title: i.title, description: i.body, markdown: i.body, date: null, status: 'open', peopleIds: [], listId: null, projectId: null, priority: 'medium'} as unknown as Model['tasks'][number];
+        const created = {id: 'new-' + d.serial++, title, description: i.body, markdown: i.body, date: null, status: 'open', peopleIds: [], listId: null, projectId: null, priority: 'medium'} as unknown as Model['tasks'][number];
         d.tasks.push(created);
         i.stage = 'adopted';
         view.lower?.touch?.(); renderThought();
-        view.frame.feedback(`已转为任务（收件箱） · ${i.title}`, null, 'check', {
+        view.frame.feedback(`已转为任务（收件箱） · ${title}`, null, 'check', {
           label: '去查看',
-          run: () => { const hit = (d.tasks.includes(created) ? created : null) || d.tasks.find(t => t.id === created.id || t.title === i.title); if (hit) view.lower?.openObject('task', hit.id); else view.go('tasks'); },
+          run: () => { const hit = (d.tasks.includes(created) ? created : null) || d.tasks.find(t => t.id === created.id || t.title === title); if (hit) view.lower?.openObject('task', hit.id); else view.go('tasks'); },
         });
       } else {
-        const proj = core.newProject?.(i.title, i.id);
+        const proj = core.newProject?.(title, i.id);
         if (proj) i.projectIds = [...new Set([...(i.projectIds || []), proj.id])];
         i.stage = 'adopted';
         view.lower?.touch?.(); renderThought();
-        view.frame.feedback(`已转为项目 · ${i.title}`, null, 'check', {
+        view.frame.feedback(`已转为项目 · ${title}`, null, 'check', {
           label: '去查看',
-          run: () => { const hit = (proj && d.projects.includes(proj) ? proj : null) || d.projects.find(p => p.id === proj?.id || p.title === i.title); if (hit) view.lower?.openObject('project', hit.id); else view.go('projects'); },
+          run: () => { const hit = (proj && d.projects.includes(proj) ? proj : null) || d.projects.find(p => p.id === proj?.id || p.title === title); if (hit) view.lower?.openObject('project', hit.id); else view.go('projects'); },
         });
       }
       return;

@@ -229,8 +229,8 @@ export function graphemePrefix(text: string, max: number): {text: string; trunca
 
 /** Accepts YYYY-MM-DD or YYYY-MM-DD HH:MM (idea "created"). */
 export function assertValidStamp(value: string, field: string): string {
-  const m = /^(\d{4}-\d{2}-\d{2})(?: (\d{2}:\d{2}))?$/.exec(value);
-  if (!m) throw new TidelineMcpError('INVALID_ARGUMENTS', `Invalid ${field} "${value}": expected YYYY-MM-DD or YYYY-MM-DD HH:MM.`);
+  const m = /^(\d{4}-\d{2}-\d{2})(?: (\d{2}:\d{2})(?::[0-5]\d)?)?$/.exec(value);
+  if (!m) throw new TidelineMcpError('INVALID_ARGUMENTS', `Invalid ${field} "${value}": expected YYYY-MM-DD, YYYY-MM-DD HH:MM or YYYY-MM-DD HH:MM:SS.`);
   assertValidDate(m[1], field);
   if (m[2]) assertValidTime(m[2], field);
   return value;

@@ -358,15 +358,16 @@ export function createAcpSession({provider, cwd, model, effort, mode, lists, cur
   function claudeRead(p: PolicyResult, tool: string, input: ToolInput): PolicyResult{
     const real = (at: string): string | null => { try { return fs().realpathSync.native(at).replace(/\\/g, '/').replace(/\/+$/, ''); } catch (e) { if ((e as ConnError).code === 'ENOENT') return null; throw e; } };
     const unclear: PolicyResult = {...p, decision: 'ask', paths: [input.file_path || input.path || input.pattern || '']};
+    const sameName = (a: string, b: string | null) => a.normalize('NFC').toLowerCase() === b?.normalize('NFC').toLowerCase();
     const spots = readSpots(tool, input, cwd); if (!spots) return unclear;
     try {
       const root = real(cwd); if (root === null) return unclear;
       for (const s of spots) {
-        const at = real(s.at); if (at === null) continue; // 还没有这个文件：没有内容可读
+        const at = real(s.at); if (at === null) { if (s.scope) return unclear; continue; } // 还没有这个文件：没有内容可读；要搜的文件夹不存在时，说不准会搜到哪里
         const inside = (at + '/').toLowerCase().startsWith(root.toLowerCase() + '/'), path = inside ? at.slice(root.length + 1) : at;
         const q = policy(s.scope ? 'LS' : 'Read', s.scope ? {path} : {file_path: path});
         if (q.decision !== 'default') return q;
-        if (!inside) return unclear;
+        if (!inside || (tool === 'Glob' && !sameName(path, relPath(s.at, cwd)))) return unclear; // Glob 的文件夹经过链接时，说不准会不会跟过去
       }
     } catch { return unclear; }
     return {...p, decision: 'allow'};

@@ -13,7 +13,7 @@ const ok = async (what, fn) => { n++; try { await fn(); console.log('✓ ' + wha
 const WIN = 'X:\\Vault', MAC = '/home/u/Vault', AGENT = 'X:/agent/fake-acp';
 const DEFAULT = {askRead: ['日记/', '人物/'], noWrite: ['.obsidian/', '潮线/配置.md'], autoWrite: ['收件箱/']};
 // 实际位置和写法不同的几处：目录联接、短文件名、指到仓库外的链接；不存在的文件；读不出实际位置的
-const REAL = {'X:/Vault/想法/链接': 'X:\\Vault\\日记', 'X:/Vault/想法/链接/a.md': 'X:\\Vault\\日记\\a.md', 'X:/Vault/RIJI~1/a.md': 'X:\\Vault\\日记\\a.md', 'X:/Vault/想法/外面.md': 'Y:\\别处\\外面.md', 'X:/Vault/想法/内链.md': 'X:\\Vault\\想法\\b.md'};
+const REAL = {'X:/Vault/想法/链接': 'X:\\Vault\\日记', 'X:/Vault/想法/链接/a.md': 'X:\\Vault\\日记\\a.md', 'X:/Vault/RIJI~1/a.md': 'X:\\Vault\\日记\\a.md', 'X:/Vault/想法/外面.md': 'Y:\\别处\\外面.md', 'X:/Vault/想法/内链.md': 'X:\\Vault\\想法\\b.md', 'X:/Vault/想法/内部链接': 'X:\\Vault\\任务'};
 const realpath = p => { const s = String(p).replace(/\\/g, '/'); if (/没有这个文件/.test(s)) throw Object.assign(new Error('ENOENT'), {code: 'ENOENT'}); if (/没有权限/.test(s)) throw Object.assign(new Error('EACCES'), {code: 'EACCES'}); return REAL[s] ?? p; };
 let current = null;
 globalThis.window = {
@@ -79,6 +79,17 @@ const CASES = [
   ['~ 开头的路径', 'Read', {file_path: '~/Vault/日记/a.md'}, ASKED],
   ['段尾带点', 'Read', {file_path: 'X:\\Vault\\日记.\\a.md'}, ASKED],
   ['通配符之后还有 ..', 'Glob', {pattern: '*/../日记/*.md', path: 'X:\\Vault\\想法'}, ASKED],
+  ['模式以 ! 开头', 'Glob', {pattern: '!没有这个文件夹/**'}, ASKED],
+  ['模式以 ! 开头，后面是想法', 'Glob', {pattern: '!想法/**'}, ASKED],
+  ['模式以 # 开头', 'Glob', {pattern: '#想法/**'}, ASKED],
+  ['模式只有文件名', 'Glob', {pattern: '没有这个文件.md'}, ASKED],
+  ['模式只有文件名，path 是想法', 'Glob', {pattern: 'a.md', path: 'X:\\Vault\\想法'}, PASS],
+  ['模式里是反斜杠', 'Glob', {pattern: '想法\\a*.md'}, ASKED],
+  ['绝对模式：仓库根加文件名', 'Glob', {pattern: 'X:/Vault/没有这个文件.md'}, ASKED],
+  ['绝对模式指向想法', 'Glob', {pattern: 'X:\\Vault\\想法\\*.md'}, PASS],
+  ['找文件的文件夹不存在', 'Glob', {pattern: '没有这个文件夹/*.md'}, ASKED],
+  ['搜索的文件夹不存在', 'Grep', {pattern: '方法', path: 'X:\\Vault\\没有这个文件夹'}, ASKED],
+  ['模式经过链接', 'Glob', {pattern: '想法/内部链接/*.md'}, ASKED],
   ['没写路径的读取', 'Read', {}, ASKED],
   ['macOS：绝对模式指向日记', 'Glob', {pattern: '/home/u/Vault/日记/*.md'}, ASKED, MAC],
   ['macOS：反斜杠', 'Glob', {pattern: '日\\记/*.md'}, ASKED, MAC],

@@ -72,18 +72,26 @@ function hits(p: string, item: string, scope: boolean): boolean{
 }
 const anyHit = (p: string, list: string[], scope: boolean) => list.filter(item => hits(p, item, scope));
 
+// Glob 实际会搜到的范围（宁可宽，不能窄）。模式按 gitignore 的写法匹配（同 rg --glob）：
+// 绝对模式从第一个通配符之前的目录找起（没有通配符就是上一级目录），和 path 无关。
+// 相对模式只有写成“明确的文件夹/…”时才固定在那个文件夹；没有中间的 /、以 ! 或 # 开头、带反斜杠的，会匹配任意层级，按整个 path 算。
+// 填了 path（不是仓库根）时也按整个 path 算：模式从 path 还是从仓库根算起，各平台不一样
+// 带 .. 或盘符的，按字面拼出来的位置也算进去
+function globScopes(pattern: string, base: string, root: string): string[]{
+  const x = slash(pattern).trimEnd(), segs = x.replace(/\/+$/, '').split('/'), wild = segs.findIndex(s => /[*?[{]/.test(s)), start = /^\/\/?/.exec(x)?.[0] ?? '';
+  const upTo = (end?: number) => start + segs.slice(0, end).filter(Boolean).join('/'), head = upTo(wild < 0 ? -1 : wild), up = segs.includes('..');
+  if (start || /^[a-zA-Z]:\//.test(x)) return [head || x, ...(up ? [upTo(wild < 0 ? undefined : wild)] : [])];
+  if (up || /^[a-zA-Z]:/.test(x)) return [base, slash(base).replace(/\/?$/, base ? '/' : '') + upTo(wild < 0 ? undefined : wild)];
+  return [head && !/^[!#]/.test(x) && !looseString(pattern).includes('\\') && relPath(base, root) === '' ? head : base];
+}
 // 这次调用会碰到哪些路径；scope 表示是搜索范围（目录），不是单个文件
-export function targets(tool: string, input: ToolInput): {path: string; scope: boolean}[]{
+export function targets(tool: string, input: ToolInput, root: string): {path: string; scope: boolean}[]{
   const out: {path: string; scope: boolean}[] = [];
   if (input.file_path) out.push({path: input.file_path, scope: false});
   if (input.notebook_path) out.push({path: input.notebook_path, scope: false});
   if (tool === 'Glob' || tool === 'Grep' || tool === 'LS') {
     const base = input.path ?? '';
-    // Glob 的模式本身带了目录（如 日记/**/*.md）：范围是第一个通配符之前的那个目录；模式是绝对路径（/ 开头）时与 path 无关
-    const segs = tool === 'Glob' ? slash(input.pattern || '').split('/') : [], wild = segs.findIndex(s => /[*?[{]/.test(s));
-    const head = (wild < 0 ? segs : segs.slice(0, wild)).filter(Boolean).join('/');
-    if (segs.length > 1 && !segs[0]) out.push({path: '/' + head, scope: true});
-    else out.push({path: head ? slash(base).replace(/\/?$/, base ? '/' : '') + head : base, scope: true});
+    for (const path of tool === 'Glob' ? globScopes(input.pattern || '', base, root) : [base]) out.push({path, scope: true});
   }
   return out;
 }
@@ -94,7 +102,7 @@ export function readSpots(tool: string, input: ToolInput, root: string): {at: st
   if (!READ_TOOLS.has(tool)) return null;
   const pattern = tool === 'Glob' ? looseString(input.pattern || '') : '', written = [input.file_path, input.notebook_path, input.path, pattern].map(s => looseString(s || ''));
   if (/[*?[{].*\.\./.test(pattern) || written.some(s => s.startsWith('~') || (s.includes('\\') && !/^([a-zA-Z]:|\\\\)/.test(root)))) return null;
-  const ts = targets(tool, input), out: {at: string; scope: boolean}[] = [];
+  const ts = targets(tool, input, root), out: {at: string; scope: boolean}[] = [];
   for (const t of ts) { const loc = locate(t.path, root); if (!loc || loc.rel === null) return null; out.push({at: loc.at, scope: t.scope}); }
   return out.length ? out : null;
 }
@@ -106,7 +114,7 @@ export function decide({tool, input = {}, root, lists = DEFAULT_LISTS, mode = 'c
   const res = (decision: PolicyResult['decision'], reason: string, extra: Partial<PolicyResult> = {}): PolicyResult => ({decision, reason, ...extra});
   if (tool.startsWith('mcp__')) return res('ask', '使用外部工具（MCP）', {kind: 'other'});
   if (READ_TOOLS.has(tool)) {
-    const ts = targets(tool, input), outside: string[] = [], guarded = new Set<string>();
+    const ts = targets(tool, input, root), outside: string[] = [], guarded = new Set<string>();
     // allowed 里可以是文件夹（“这次对话都允许”）或单篇笔记（你在对话里用 @ 提到的）
     for (const t of ts) { const r = relPath(t.path, root); if (r === null) { outside.push(slash(t.path)); continue; } if (!t.scope && allowed.has(r)) continue; for (const g of anyHit(r, L.askRead, t.scope)) if (!allowed.has(folder(g))) guarded.add(folder(g)); }
     if (outside.length) return res('ask', '要读仓库之外的位置', {kind: 'read', paths: outside});
@@ -115,7 +123,7 @@ export function decide({tool, input = {}, root, lists = DEFAULT_LISTS, mode = 'c
   }
   if (WRITE_TOOLS.has(tool)) {
     if (mode === 'read') return res('deny', '这一段对话是只读的', {kind: 'write'});
-    const ts = targets(tool, input).map(t => relPath(t.path, root));
+    const ts = targets(tool, input, root).map(t => relPath(t.path, root));
     if (ts.some(r => r === null)) return res('deny', '不能改仓库之外的文件', {kind: 'write'});
     const blocked = ts.flatMap(r => anyHit(r as string, L.noWrite, false));
     if (blocked.length) return res('deny', `“${folder(blocked[0])}”在不能改的名单里`, {kind: 'write', paths: ts});

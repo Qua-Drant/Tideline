@@ -213,3 +213,8 @@ writer（source-obsidian.ts obsidianWriter）→ processFrontMatter / vault.proc
     删了会怎样：别处的修改被悄悄覆盖；已删的笔记又被建出来；快照不跟着换的话，下一次 `commit` 会把正文再写一遍；索引不跟着换的话，改动通知到之前的一次重建会带回旧正文。
     新建的一条（记下、另存成一条、两份都留）：`persist` 把整篇一次写成，不像别的条目分“建笔记、写属性、写正文”三步，所以不会留下空笔记。id 在动笔之前就换成了路径，有没有写成要问 `lower.unmade(id)`，不能看 id 里有没有斜杠；同一次写回里别的笔记失败，不影响这一条算写成。没写成时界面把它从模型里拿掉，字留在草稿里（刚记下就改的那种，草稿带 `fresh`：记下时选的标签和时间）。磁盘写到一半断掉留下的半份，下次接着写或移到回收站，前提是内容确实是自己写的那一截。任务、项目等仍是三步加“下次操作时重试”。
     位置：`src/data/idea-edit.ts` `editIdea`、`undoEdit`；`src/data/persist.ts` `adopt`、`unmade`、`makeIdea`；`src/pages/lower.ts` `writeIdea`；`src/ui/idea-editor.ts`；检查 `test/check-idea-edit.mjs`、`test/check-idea-page.mjs`、`test/check-persist.mjs`。
+19. **Ctrl / Cmd + 回车登记在视图的按键表（`view.scope`）里，而且登记成“所有按键”**
+    是什么：`ui/ideas.ts` 用 `scope.register(null, null, …)` 登记，在函数里认 Mod + 回车；焦点在想法编辑框里才保存并返回 `false`，其余一律返回 `undefined`。
+    为什么：Obsidian 自带的 Mod + 回车（在新标签页打开链接）在 window 的捕获阶段就拦下了，页面上的 `keydown` 收不到。登记成 `['Mod'], 'Enter'` 也不行：指明了按键的登记，返回什么都算处理过，不会再问上一层，别处的 Mod + 回车就失灵了；两个参数都是 `null` 的，返回 `undefined` 才接着问。
+    删了会怎样：编辑框里按 Ctrl + 回车没有反应，或者潮线开着时 Obsidian 的这个快捷键不能用。
+    位置：`src/view.ts` `onOpen`、`onClose`；`src/ui/ideas.ts` `saveKey`；检查 `test/check-idea-page.mjs`。

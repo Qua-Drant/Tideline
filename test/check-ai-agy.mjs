@@ -25,6 +25,7 @@ export class Plugin {
 export class PluginSettingTab { constructor(app, plugin) { this.app = app; this.plugin = plugin; } }
 export class Setting { setName() { return this; } setDesc() { return this; } addButton() { return this; } addDropdown() { return this; } }
 export class ItemView {}
+export class Scope {}
 export class MarkdownView {}
 export class TFile {}
 export const Platform = {isMacOS: false};

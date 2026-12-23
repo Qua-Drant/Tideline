@@ -327,7 +327,7 @@ export function createIdeas({d, view, update, openNote, announce, newProject}: {
   function key(e: KeyboardEvent): boolean{
     const t = e.target as HTMLElement, mod = e.ctrlKey || e.metaKey; if (ui.page !== 'thought' || ui.lamp || e.isComposing) return false;
     if (media.key(e)) return true;
-    if (t.closest?.('.idea-editor')) { if (e.key === 'Escape') { editor.cancel(); return true; } if (e.key === 'Enter' && mod) { void editor.save(); return true; } return false; }
+    if (t.closest?.('.idea-editor')) { if (e.key !== 'Escape') return false; editor.cancel(); return true; }
     if (t.id === 'idea-input' && e.key === 'Tab' && !e.shiftKey && ui.tagTyping) { const first = (HOST.querySelector('#tag-inline-options [data-draft-tag]') as HTMLElement | null); if (first) { pickTyped(first.dataset.draftTag!); return true; } }
     if (t.id === 'idea-input' && e.key === 'Enter' && !e.shiftKey) { submit(); return true; }
     if (e.key === 'Escape') return escape(t); if (mod || e.altKey) return false;
@@ -335,6 +335,13 @@ export function createIdeas({d, view, update, openNote, announce, newProject}: {
   }
   const onKey = (e: KeyboardEvent) => { if (key(e)) { e.preventDefault(); e.stopImmediatePropagation(); } };
   HOST.addEventListener('keydown', e => onKey(e as KeyboardEvent), true);
+  // Ctrl / Cmd + 回车保存要登记在视图的按键表里：Obsidian 自己有同样的快捷键（在新标签页打开链接），在页面收到按键之前就拦走了。
+  // 两个参数都是 null（所有按键都来问）是有意的：登记成 Mod + Enter 的话，返回什么都算处理过，焦点在别处时 Obsidian 的快捷键就失灵；这样登记，返回 undefined 才接着往下问，返回 false 是拦下
+  const {scope} = view, saveKey = scope?.register(null, null, e => {
+    if (e.key !== 'Enter' || e.isComposing || e.shiftKey || e.altKey || e.ctrlKey === !!plugin.mac || e.metaKey !== !!plugin.mac || !editor.typing()) return undefined;
+    if (!e.repeat) void editor.save(); return false;
+  });
+  if (scope && saveKey) view.register(() => scope.unregister(saveKey));
   // 焦点不在页面里（比如刚点过空白处）时 Esc 也管用；焦点在别的窗格里就不管
   view.registerDocEvent?.('keydown', e => { const t = e.target as Node; if (e.key === 'Escape' && view.root.isConnected && (t === view.root.doc.body || view.root.contains(t))) onKey(e); }, {capture: true});
 

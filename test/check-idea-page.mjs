@@ -71,7 +71,7 @@ async function open({files = new Map([...others, ...Object.entries(IDEAS)]), sto
   p.type('改过的开头。 #新标签'); assert.equal(p.drafts.get(A).text, '改过的开头。 #新标签', '每打一个字都有草稿');
   // 别的笔记变了、整页重画：还是同一个输入框
   await p.outside(B, s => s.replace('乙的开头', '乙变了')); assert(p.text() === ta && ta.value.startsWith('改过的')); assert.match(p.card(B).textContent, /乙变了/);
-  p.key(ta, 'Enter'); assert(p.text(), '回车只换行'); p.key(p.text(), 'Enter', {ctrlKey: true}); await sleep(5); await p.lower.settle(); assert(!p.text()); assert.equal(p.drafts.get(A), null);
+  p.key(ta, 'Enter'); assert(p.text(), '回车只换行'); p.press('Enter', {ctrlKey: true}); await sleep(5); await p.lower.settle(); assert(!p.text()); assert.equal(p.drafts.get(A), null);
   assert.match(p.files.get(A), /---\n改过的开头。 #新标签\n\n!\[\[想法\/flomo\/附件\/a\.png\]\]\n!\[\[.*m4a\]\]\n$/); assert.deepEqual(p.v.source.frontmatter(A).tags, ['新标签']); assert(doc.activeElement === p.card(A), '焦点回到卡片');
   await p.undo(); assert.equal(p.files.get(A), before, '撤销后整篇逐字节还原'); assert.match(p.card(A).textContent, /甲的开头/);
   // 取消能找回；什么都没改就直接关上，不写笔记
@@ -81,7 +81,7 @@ async function open({files = new Map([...others, ...Object.entries(IDEAS)]), sto
 {
   // 编辑中外部改动
   const p = await open(), other = s => s.replace('乙的开头。', '手机上改的。'); p.edit(B); await p.outside(B, other); assert.equal(p.text().value, '手机上改的。', '还没动笔：直接换成新的'); assert.equal(p.says(), '');
-  p.type('我写的'); await p.outside(B, s => s.replace('手机上改的。', '又改了一次。')); assert.match(p.says(), /刚在别处改过.*又改了一次。/); const theirs = p.files.get(B); p.key(p.text(), 'Enter', {ctrlKey: true}); await sleep(5); assert.equal(p.files.get(B), theirs, '没选之前不能写'); assert.equal(p.drafts.get(B).text, '我写的');
+  p.type('我写的'); await p.outside(B, s => s.replace('手机上改的。', '又改了一次。')); assert.match(p.says(), /刚在别处改过.*又改了一次。/); const theirs = p.files.get(B); p.press('Enter', {ctrlKey: true}); await sleep(5); assert.equal(p.files.get(B), theirs, '没选之前不能写'); assert.equal(p.drafts.get(B).text, '我写的');
   p.act('theirs'); assert.equal(p.text(), null); assert.equal(p.files.get(B), theirs); await p.undo(); assert.equal(p.text().value, '我写的'); assert.equal(p.says(), '', '选过一次就不再问'); await p.save(); assert.match(p.files.get(B), /\n我写的\n$/);
   // 索引还没收到通知，保存时才发现
   p.edit(B); p.type('第二稿'); p.files.set(B, p.files.get(B).replace('我写的', '悄悄改的')); await p.save(); assert.match(p.files.get(B), /悄悄改的/); assert.match(p.says(), /悄悄改的/); p.act('mine'); await sleep(5); await p.lower.settle(); assert.match(p.files.get(B), /\n第二稿\n$/); assert.equal(p.text(), null);
@@ -167,7 +167,16 @@ await quiet(async () => {
   p.type('刚记下的一句 #生活，又添了几个字'); p.act('retry'); await sleep(20); assert(p.text(), '再失败也还在'); assert.match(p.says(), /没有存上/);
   // 换一条同样开头的，两份草稿各是各的；关掉再开也还在
   p.click(write('刚记下的一句 #生活'), '[data-action="idea-edit"]'); await sleep(20); assert.equal(p.drafts.all().size, 2); p.act('toss'); assert.equal(p.drafts.all().size, 1); const kept = {files: p.files, store: p.store}; p.mends(); await p.close(); assert.equal(named(kept, '刚记下').length, 0);
-  const q = await open(kept); assert.equal(q.$('#idea-status .idea-draft-badge').textContent, '1 条没存的修改'); q.click('#idea-status .idea-draft-badge'); assert.equal(q.text().value, '刚记下的一句 #生活，又添了几个字'); assert.match(q.says(), /还没有写成笔记/); q.view.render(); assert.match(q.says(), /还没有写成笔记/); q.tick('55'); q.key(q.text(), 'Enter', {ctrlKey: true}); await sleep(20); await q.lower.settle(); await sleep(20);
+  const q = await open(kept); assert.equal(q.$('#idea-status .idea-draft-badge').textContent, '1 条没存的修改'); q.click('#idea-status .idea-draft-badge'); assert.equal(q.text().value, '刚记下的一句 #生活，又添了几个字'); assert.match(q.says(), /还没有写成笔记/); q.view.render(); assert.match(q.says(), /还没有写成笔记/); q.tick('55'); q.press('Enter', {ctrlKey: true}); await sleep(20); await q.lower.settle(); await sleep(20);
   assert(!q.text()); assert.equal(q.drafts.all().size, 0); const [path, ...more] = named(q, '刚记下的'); assert.equal(more.length, 0); assert.deepEqual(q.v.source.frontmatter(path), {stage: 'seed', tags: ['方法', '生活'], created: `${TODAY} ${NOW}:07`, untitled: true}, '标签和记下的时间都在'); assert(q.card(path)); await q.close();
   console.log('✓ 刚记下就改、笔记没建成：字进草稿，重开还在，存上以后只有一份');
 });
+{
+  // Ctrl + 回车：Obsidian 的按键表先收到。焦点在编辑框里才保存并拦下，别处照样交给 Obsidian 的快捷键
+  const p = await open(), ctrl = {ctrlKey: true}, saves = () => p.v.writes.filter(w => w[0] === 'edit' && w[1] === B).length; p.edit(B); p.type('按键存的'); assert.equal(p.press('Enter', {...ctrl, isComposing: true}), true); await sleep(5); assert.equal(saves(), 0, '组字时不存'); p.hotkeys.length = 0;
+  assert.equal(p.press('Enter', ctrl), true); assert.equal(p.press('Enter', ctrl), true); await sleep(5); await p.lower.settle(); assert.equal(saves(), 1, '一次按键只存一遍'); assert.match(p.files.get(B), /按键存的/); assert.deepEqual(p.hotkeys, [], '拦下了，Obsidian 的快捷键收不到');
+  doc.activeElement = p.$('#idea-query'); p.press('Enter', ctrl); assert.deepEqual(p.hotkeys, ['Ctrl+Enter'], '焦点在别处：交给 Obsidian'); p.edit(B); p.press('p', ctrl); p.press('Enter', {ctrlKey: true, shiftKey: true}); p.press('Enter', {altKey: true}); assert.deepEqual(p.hotkeys, ['Ctrl+Enter', 'Ctrl+p', 'Ctrl,Shift+Enter', 'Alt+Enter'], '别的按键不碰');
+  p.$('[data-action="idea-cancel"]').focus(); p.press('Enter', ctrl); assert.equal(p.hotkeys.length, 5, '焦点在按钮上不算'); const scope = p.view.scope; assert.equal(scope.keys.length, 1); await p.close(); assert.equal(scope.keys.length, 0, '视图关掉时跟着清掉');
+  const m = await open({mac: true}); m.edit(B); m.type('苹果上存的'); m.press('Enter', ctrl); await sleep(5); assert(m.text(), 'macOS 上 Ctrl + 回车不算'); m.press('Enter', {metaKey: true}); await sleep(5); await m.lower.settle(); assert.match(m.files.get(B), /苹果上存的/); await m.close();
+  console.log('✓ Ctrl + 回车：只在编辑框里拦下，存一遍，组字时不触发，关视图时清掉');
+}

@@ -155,6 +155,6 @@ export function createIdeaEditor({d, view, render, create, discard, say}: {d: Mo
     return true;
   }
   function input(value: string){ const e = edit; if (!e) return; e.text = value; if (e.note && !['conflict', 'missing', 'unmade'].includes(e.note.kind)) note(null); keep(e); fit(); }
-  return {get id(){ return edit?.id ?? null; }, get box(){ return edit?.box ?? null; }, get dirty(){ return !!edit && dirty(edit); }, drafts, node, mounted, fit, check, start, leave, cancel, save, act, input};
+  return {get id(){ return edit?.id ?? null; }, get box(){ return edit?.box ?? null; }, get dirty(){ return !!edit && dirty(edit); }, /** 光标正在编辑框里 */ typing: () => { const ta = area(); return !!ta && ta.doc.activeElement === ta; }, drafts, node, mounted, fit, check, start, leave, cancel, save, act, input};
 }
 export type IdeaEditor = ReturnType<typeof createIdeaEditor>;

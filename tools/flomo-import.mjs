@@ -20,7 +20,8 @@ const USAGE = `用法：npm run flomo -- <命令> [选项]
   --expect-count <N>  flomo 页面上显示的总条数；和导出文件对不上就不导入
   --allow-missing     附件缺失的笔记也导入，正文末尾写明“附件缺失”
   --details <文件夹>  另写一份带文件名的明细（含笔记首句），必须在仓库外
-  --state <文件夹>    批次记录和隔离目录的位置，默认在用户目录的 .tideline-flomo 里，必须在仓库外
+  --state <文件夹>    批次记录和隔离目录的位置，默认在用户目录的 .tideline-flomo 里，必须在仓库外。
+                      批次记录里有带笔记首句的文件名，隔离目录里是笔记原文，请自己保管
   --config-dir <名字> Obsidian 的配置文件夹，默认 .obsidian`;
 const OPTIONS = {export: {type: 'string'}, vault: {type: 'string'}, confirm: {type: 'string'}, snapshot: {type: 'string'}, to: {type: 'string'}, batch: {type: 'string'}, yes: {type: 'boolean'}, 'expect-count': {type: 'string'}, 'allow-missing': {type: 'boolean'}, details: {type: 'string'}, state: {type: 'string'}, 'config-dir': {type: 'string'}, help: {type: 'boolean', short: 'h'}};
 const say = (...lines) => { for (const l of lines) console.log(l); };

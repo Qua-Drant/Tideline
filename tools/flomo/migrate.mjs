@@ -217,7 +217,7 @@ export const undo = (vault, {id, hooks = {}} = {}) => locked(vault, () => {
     for (const d of state.batches.flatMap(b => [...b.dirs]).sort((a, b) => b.length - a.length)) { const at = abs(vault.root, d); if (lstat(at)?.isDirectory() && !fs.readdirSync(at).length) fs.rmdirSync(at); }
     // 名单最后去掉，而且只在 想法/flomo/ 里一条笔记也不剩、并且那一项是脚本加的时候
     const left = [...scan(vault.root).files.keys()].filter(r => r.startsWith(FLOMO_DIR) && /\.md$/i.test(r)).length; let list = state.askRead ? '留着' : '不是脚本加的，没有动';
-    if (state.askRead && !left) { hooks.step?.('config'); const file = abs(vault.root, CONFIG), text = lstat(file)?.isFile() ? fs.readFileSync(file, 'utf8') : ''; if (sha(text) === state.askRead.before) list = '已经去掉'; else { const next = removeAskRead(text, state.askRead); if (next === null) list = '配置改过，认不准，请自己去掉'; else { replaceFile(vault.root, CONFIG, next); clearTmp(vault.root); list = '已经去掉'; } } if (list === '已经去掉') state.save({askRead: null}); }
+    if (state.askRead && !left) { hooks.step?.('config'); const file = abs(vault.root, CONFIG), raw = lstat(file)?.isFile() ? fs.readFileSync(file) : Buffer.alloc(0), text = raw.toString('utf8'); if (sha(raw) === state.askRead.before) list = '已经去掉'; else { const next = Buffer.from(text).equals(raw) ? removeAskRead(text, state.askRead) : null; if (next === null) list = '配置改过，认不准，请自己去掉'; else { if (next !== text) { replaceFile(vault.root, CONFIG, next); clearTmp(vault.root); } list = '已经去掉'; } } if (list === '已经去掉') state.save({askRead: null}); }
     if (!batch.complete) log(batch).add('complete', ''); log(batch).add('reverted', ''); return {...p, box, list, left};
   } finally { for (const l of logs.values()) l.close(); }
 });

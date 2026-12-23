@@ -1,8 +1,11 @@
 // 迁移脚本（tools/flomo-import.mjs）的中断与撤销：
 //   1. 在每一步中断再重跑，结果和一次做完相同；
-//   2. 全部撤销后整库逐字节相同；改过的、被链接的、转成任务的、挪走的留下，附件按引用。
+//   2. 全部撤销后整库逐字节相同；改过的、被链接的、转成任务的、挪走的留下，附件按引用；
+//   3. 导入后改过配置：没动“读取前先问”那一段就恢复原样，动过就只去掉 想法/flomo/ 这一项，认不准就不动。
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import {isDeepStrictEqual} from 'node:util';
+import YAML from 'yaml';
 import {askReadEffective, CONFIG} from '../tools/flomo/ask-read.mjs';
 import {TMP} from '../tools/flomo/files.mjs';
 import {makeSnapshot, plan, planUndo, run, saveReport, undo} from '../tools/flomo/migrate.mjs';
@@ -33,4 +36,35 @@ const CLEAN = (() => { const m = new Map(); return async () => { if (!m.size) { 
   // 两批共用一个附件
   const y = makeVault({test: true}), y0 = tree(y.root); good(await testRun(y, zipOf([A]))); good(await testRun(y, zipOf([A, B]))); const [first] = planUndo(y).state.batches; const u1 = await undo(y, {id: first.id}); assert.deepEqual([u1.move.length, u1.keep.length], [1, 0]); assert.equal(u1.attachments.length, 0); await undo(y); assert.deepEqual(tree(y.root), y0);
   console.log('✓ 撤销：全部撤销后整库逐字节相同；改过、被链接、转换过、挪走的留下并说明原因；附件按引用；中断可重跑');
+}
+{ // 3. 导入 → 使用者改配置 → 撤销。每行：导入前，改法，撤销后应有的配置（null：不动文件，请使用者自己去掉）
+  const own = '    - 想法/flomo/\n', add = x => t => t.replace(own, own + x), none = 'type: 配置\n', auto = 'ai:\n  autoWrite:\n    - 草稿/\n', block = 'ai:\n  askRead:\n    - 日记/\n', D2 = '    - 日记/\n    - 人物/\n', made = none + 'ai:\n  askRead:\n' + D2;
+  const cases = {
+    'A 没有 ai，往名单末尾加一项': [none, add('    - 私密/\n'), made + '    - 私密/\n'],
+    'B 没有 ai，前面是列表，往名单末尾加一项': ['状态:\n    - 甲\n', add('    - 私密/\n'), '状态:\n    - 甲\nai:\n  askRead:\n' + D2 + '    - 私密/\n'],
+    'C 没有 ai，在 ai 下加 noWrite': [none, add('  noWrite:\n    - 合同/\n'), made + '  noWrite:\n    - 合同/\n'],
+    'D 有 autoWrite，往名单末尾加一项': [auto, add('    - 私密/\n'), 'ai:\n  askRead:\n' + D2 + '    - 私密/\n  autoWrite:\n    - 草稿/\n'],
+    'E 已有名单，往末尾加一项': [block, add('    - 私密/\n'), block + '    - 私密/\n'],
+    'F 没再改': [none, t => t, none], 'F 有 autoWrite，没再改': [auto, t => t, auto],
+    '只改了别的属性': [none, t => t.replace('type: 配置', 'type: 别的配置\n新: 1').replace('---\n正文', '尾: 2\n---\n正文'), 'type: 别的配置\n新: 1\n尾: 2\n'], '有 autoWrite，只改 autoWrite': [auto, t => t.replace('草稿/', '草稿/\n    - 乙/'), auto + '    - 乙/\n'],
+    '换了顺序': [none, t => t.replace(D2 + own, own + '    - 人物/\n    - 日记/\n'), none + 'ai:\n  askRead:\n    - 人物/\n    - 日记/\n'],
+    '删了默认的两项': [none, t => t.replace(D2, ''), none + 'ai:\n  askRead: []\n'], '删了默认的两项，名单后面有注释': [none, t => t.replace(D2, '').replace('askRead:', 'askRead: # 我的'), none + 'ai:\n  askRead: [] # 我的\n'], '删了默认的一项': [auto, t => t.replace('    - 人物/\n', ''), 'ai:\n  askRead:\n    - 日记/\n  autoWrite:\n    - 草稿/\n'],
+    '项后面加注释': [none, t => t.replace(own, '    - 想法/flomo/ # 导入的\n'), made + '    # 导入的\n'], '名单里加注释': [none, t => t.replace(own, '    # 导入的\n' + own), made + '    # 导入的\n'], '名单末尾加注释': [none, add('    # 我的注释\n'), made + '    # 我的注释\n'],
+    '加了引号': [none, t => t.replace('- 想法/flomo/', '- "想法/flomo/"'), made], '默认项加了引号': [none, t => t.replace('- 日记/', "- '日记/'"), made.replace('- 日记/', "- '日记/'")], '换了缩进': [none, t => t.replace(D2 + own, (D2 + own).replace(/ {4}- /g, '  - ')), made.replace(/ {4}- /g, '  - ')],
+    '改成行内列表': [none, t => t.replace('askRead:\n' + D2 + own, 'askRead: [日记/, "想法/flomo/", 私密/]\n'), none + 'ai:\n  askRead: [日记/, 私密/]\n'], '行内列表末尾加一项': ['ai:\n  askRead: [日记/]\n', t => t.replace('flomo/]', 'flomo/, 私密/]'), 'ai:\n  askRead: [日记/, 私密/]\n'], '行内列表换了顺序': ['ai:\n  askRead: [日记/]\n', t => t.replace('日记/, 想法/flomo/', '想法/flomo/, 日记/'), 'ai:\n  askRead: [日记/]\n'], '行内列表只剩这一项': ['ai:\n  askRead: [日记/]\n', t => t.replace('日记/, 想法/flomo/', '想法/flomo/'), 'ai:\n  askRead: []\n'],
+    '整个 ai 写成行内': [none, t => t.replace(/ai:[\s\S]*?flomo\/\n/, 'ai: {askRead: [日记/, 想法/flomo/], noWrite: [合同/]}\n'), none + 'ai: {askRead: [日记/], noWrite: [合同/]}\n'],
+    '自己去掉了这一项': [none, t => t.replace(own, ''), made], '换成了子文件夹': ['ai:\n  askRead: [日记/]\n', t => t.replace('flomo/]', 'flomo/草稿/]'), 'ai:\n  askRead: [日记/, 想法/flomo/草稿/]\n'], '又加了上级': [none, add('    - 想法/\n'), made + '    - 想法/\n'],
+    '删了整个 ai': [none, t => t.replace(/ai:[\s\S]*?flomo\/\n/, ''), none], '清空了属性': [none, t => t.replace(/type:[\s\S]*?flomo\/\n/, ''), ''],
+    '写了两遍': [none, add('    - 想法/flomo/\n'), null], '改成了一串字': [none, t => t.replace(/askRead:[\s\S]*?flomo\/\n/, 'askRead: 想法/flomo/\n'), null], '用了锚点': [none, t => t.replace('askRead:', 'askRead: &甲').replace('---\n正文', '另: *甲\n---\n正文'), null], '语法错误': [none, t => t.replace('type: 配置', 'type: ['), null], '行内列表里有注释': [none, t => t.replace('askRead:\n' + D2 + own, 'askRead: [\n    日记/, # 甲\n    想法/flomo/ # 乙\n    ]\n'), null], '不是 UTF-8': [none, t => Buffer.concat([Buffer.from(t), Buffer.from([0xff])]), null],
+  };
+  const lists = t => YAML.parse(t.split(/^---\r?$/m)[1]), page = (fm, crlf) => { const t = `---\n${fm}---\n正文里也写着\n    - 想法/flomo/\n`; return crlf ? t.replace(/\n/g, '\r\n') : t; }, failed = [];
+  for (const [name, [before, edit, want]] of Object.entries(cases)) for (const crlf of [false, true]) {
+    const v = makeVault({test: true, edit: () => page(before, crlf)}), file = at(v.root, CONFIG); good(await testRun(v, zipOf([A])));
+    const now = fs.readFileSync(file, 'utf8'), changed = edit(now.replace(/\r\n/g, '\n')), mid = Buffer.isBuffer(changed) ? changed : Buffer.from(crlf ? changed.replace(/\n/g, '\r\n') : changed); if (!name.startsWith('F')) assert(!mid.equals(Buffer.from(now)), `${name}：没有改到`); fs.writeFileSync(file, mid);
+    const u = await undo(v), got = fs.readFileSync(file), right = want === null ? got.equals(mid) && /请自己去掉/.test(u.list) : got.toString() === page(want, crlf) && u.list === '已经去掉'; assert.equal(u.move.length, 1);
+    // 不靠上面手写的预期，再比一次意思：除了这一项，什么都没变
+    let kept = true; if (want !== null && !name.startsWith('F') && !['只改了别的属性', '有 autoWrite，只改 autoWrite', '删了整个 ai', '清空了属性'].includes(name)) try { const x = lists(mid.toString()); x.ai.askRead = x.ai.askRead.filter(y => y !== '想法/flomo/'); kept = isDeepStrictEqual(lists(got.toString()), x); } catch { kept = false; }
+    if (!right || !kept) failed.push(`${name}${crlf ? '（CRLF）' : ''}：${u.list}\n${got}`);
+  }
+  assert.deepEqual(failed, []); console.log(`✓ 导入后改过配置再撤销：${Object.keys(cases).length} 种改法 × LF、CRLF，只去掉 想法/flomo/ 这一项；认不准的不动，请使用者自己去掉`);
 }

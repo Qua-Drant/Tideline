@@ -37,9 +37,28 @@ export function planAskRead(text, configDir){
   if (!isDeepStrictEqual(after, {...before, ai: {...before.ai, askRead: [...had, FLOMO_DIR]}})) stop(`往“${CONFIG}”里加名单时核对不上，没有动它。${BY_HAND}`);
   return {at: start + at, insert, next};
 }
-/** 去掉当初加的那几个字。配置后来改过、认不准时返回 null */
+/** 撤销时去掉加进去的那一项。没动过当初加的那一段就恢复原样，动过就只去掉这一项；改完重新解析核对，认不准时返回 null */
 export function removeAskRead(text, {at, insert}){
-  if (text.slice(at, at + insert.length) === insert) return text.slice(0, at) + text.slice(at + insert.length);
-  // 前面的内容变过：只有这几个字恰好出现一次才去掉
-  const i = text.indexOf(insert); return i >= 0 && text.indexOf(insert, i + 1) < 0 ? text.slice(0, i) + text.slice(i + insert.length) : null;
+  const {fm, start} = yamlOf(text); if (!fm) return null;
+  const end = fm.search(/---[ \t]*(?:\r?\n)?$/), src = fm.slice(start, end), doc = YAML.parseDocument(src); if (doc.errors.length || (doc.contents && !YAML.isMap(doc.contents))) return null;
+  const now = doc.toJS() ?? {}, mine = x => typeof x === 'string' && x.replace(/\/*$/, '/') === FLOMO_DIR, had = now.ai?.askRead; if (had === undefined) return text; if (!Array.isArray(had)) return null;
+  if (!had.some(mine)) return text; // 使用者已经自己去掉了
+  const only = {...now, ai: {...now.ai, askRead: had.filter(x => !mine(x))}}, build = (from, to, by = '') => src.slice(0, from) + by + src.slice(to), means = (next, want) => { const d = YAML.parseDocument(next); return !d.errors.length && isDeepStrictEqual(d.toJS() ?? {}, want); }, done = next => text.slice(0, start) + next + text.slice(end);
+  // 当初加的那几个字还在，后面也没有接着写东西：整段去掉
+  const i = src.startsWith(insert, at - start) ? at - start : src.indexOf(insert);
+  if (i >= 0 && (i === at - start || src.indexOf(insert, i + 1) < 0)) {
+    const key = /^([ \t]*)(ai|askRead):/.exec(insert), added = key && YAML.parse(insert)[key[2]], next = build(i, i + insert.length); let want = only;
+    if (key) { const {ai, ...top} = now, {askRead, ...rest} = ai; want = key[2] === 'ai' ? isDeepStrictEqual(ai, added) && top : isDeepStrictEqual(askRead, added) && {...top, ai: rest}; if (/^[ \t]*/.exec(src.slice(i + insert.length))[0].length > key[1].length) want = false; }
+    if (want && means(next, want)) return done(next);
+  }
+  // 只去掉这一项
+  const list = doc.getIn(['ai', 'askRead'], true); if (!YAML.isSeq(list)) return null; const n = list.items.findIndex(x => YAML.isScalar(x) && mine(x.value)); if (n < 0) return null;
+  const [from, to] = list.items[n].range; let next;
+  if (list.flow) { const after = list.items[n + 1]?.range?.[0], before = list.items[n - 1]?.range?.[1], [a, b] = after !== undefined ? [from, after] : before !== undefined ? [before, to] : [list.range[0] + 1, list.range[1] - 1]; if (src.slice(a, b).includes('#')) return null; next = build(a, b); }
+  else {
+    const line = src.lastIndexOf('\n', from - 1) + 1, stop = src.indexOf('\n', to) + 1, head = /^([ \t]*)-[ \t]+$/.exec(src.slice(line, from)), tail = /^[ \t]*(#.*?)?\r?\n$/.exec(src.slice(to, stop)); if (!head || !tail) return null;
+    next = build(line, stop, tail[1] ? head[1] + src.slice(to, stop).trimStart() : ''); // 这一行后面写的注释留下
+    if (had.length === 1) { const colon = /^[ \t]*askRead[ \t]*:/m.exec(src); if (!colon || colon.index > line) return null; const k = colon.index + colon[0].length; next = next.slice(0, k) + ' []' + next.slice(k); } // 空着会被当成默认名单
+  }
+  return means(next, only) ? done(next) : null;
 }

@@ -22,22 +22,31 @@ globalThis.createEl = name => Object.assign(doc.createElement(name), {getContext
 
 globalThis.MutationObserver ??= class { observe() {} disconnect() {} };
 
+// Obsidian 的按键表：登记了具体按键的，不管返回什么都到此为止；按键和修饰键都是 null 的，返回 undefined 才接着问下一个、再问上一层。返回 false 时 Obsidian 拦下这次按键
+class Scope {
+  keys = []; constructor(parent) { this.parent = parent; }
+  register(mods, key, func) { const k = {modifiers: mods?.map(m => m === 'Mod' ? 'Ctrl' : m).sort().join(',') ?? null, key, func}; this.keys.push(k); return k; }
+  unregister(k) { this.keys = this.keys.filter(x => x !== k); }
+  handleKey(e, c) { for (const k of this.keys) { if ((k.modifiers !== null && k.modifiers !== c.modifiers) || (k.key && k.key.toLowerCase() !== c.key.toLowerCase())) continue; const r = k.func(e, c); if (r !== undefined || k.key !== null || k.modifiers !== null) return r; } return this.parent?.handleKey(e, c); }
+}
+
 // 打开一个潮线页。files、store 传进来就接着用（相当于关掉再开）
-async function open({files = new Map([...others, ...Object.entries(IDEAS)]), store = new Map()} = {}){
-  const v = memVault(files), subs = [], tell = (p, kind = 'change') => Promise.all(subs.map(f => f(p, kind))), writer = {...v.writer, exists: p => p === SOUND || v.writer.exists(p), open: p => { opened.push(p); }}, opened = []; let fail = false, full = false;
-  for (const k of ['create', 'frontmatter', 'body', 'edit']) writer[k] = async (p, ...a) => { if (fail && k === 'edit') { fail = false; throw new Error('文件正被别的程序占用'); } const r = await v.writer[k](p, ...a); await tell(p); return r; };
+async function open({files = new Map([...others, ...Object.entries(IDEAS)]), store = new Map(), mac = false} = {}){
+  const v = memVault(files), subs = [], asked = [], sayings = [], app = new Scope(), hotkeys = [], broken = new Map(), tell = (p, kind = 'change') => Promise.all(subs.map(f => f(p, kind))), writer = {...v.writer, exists: p => p === SOUND || v.writer.exists(p), open: p => { opened.push(p); }}, opened = []; let fail = false, full = false;
+  for (const k of ['create', 'frontmatter', 'body', 'edit', 'trash']) writer[k] = async (p, ...a) => { const f = broken.get(k); if (f && await f(p, ...a)) throw new Error('磁盘满了'); if (fail && k === 'edit') { fail = false; throw new Error('文件正被别的程序占用'); } const r = await v.writer[k](p, ...a); await tell(p); return r; };
   const index = new Index({...v.source, onChange(cb) { subs.push(cb); return () => {}; }}); await index.build();
   const root = doc.createElement('div'); root.id = 'compass-test-root'; root.classList.add('compass-root'); doc.body.replaceChildren(root); doc.activeElement = doc.body;
   const sheet = doc.createElement('main'), sky = doc.createElement('div'), feedback = doc.createElement('div'), help = doc.createElement('div'); sheet.id = 'sheet'; sky.id = 'sky'; feedback.id = 'feedback'; help.id = 'help'; sheet.append(sky, thoughtShell(), aiShell(), help); root.append(sheet, feedback); HOST.attach(root);
-  const drafts = createDrafts({load: k => structuredClone(store.get(k) ?? null), save: (k, x) => { if (full) throw new Error('满了'); store.set(k, structuredClone(x)); }}), media = p => p.endsWith('.png') || p === SOUND ? {path: p, src: 'app://' + p} : [...v.files.keys()].filter(k => k === p || k.endsWith(`/${p}.md`)).map(k => ({path: k, src: ''}))[0] ?? null;
-  let undo = null, said = ''; const cleanups = [], view = {root, page: 'thought', perf: {writes: 0}, plugin: {index, writer, media, drafts, settings: {ai: {enabled: false, providers: {}}}, local: {ai: {enabled: false}, device: {motion: 'off'}}, localStore: {load: () => null, save() {}}, clock: () => ({date: TODAY, time: NOW, seconds: '07'})}, registerDomEvent(el, type, fn, opts) { el.addEventListener(type, fn, opts); }, registerDocEvent() {}, register(f) { cleanups.push(f); },
-    frame: {feedback(m, u) { said = m; undo = u ?? null; }}, drawScenery() {}, frames() {}, go() {}, render() { lower.render('thought', false, 1280, 800); }}, lower = createLower(view); view.lower = lower;
+  const drafts = createDrafts({load: k => structuredClone(store.get(k) ?? null), save: (k, x) => { if (full) throw new Error('满了'); store.set(k, structuredClone(x)); }}), media = (p, id) => (asked.push(p), find(p, id)), find = p => p.endsWith('.png') || p === SOUND ? {path: p, src: 'app://' + p} : [...v.files.keys()].filter(k => k === p || k.endsWith(`/${p}.md`)).map(k => ({path: k, src: ''}))[0] ?? null;
+  app.register(null, null, (e, c) => { hotkeys.push([c.modifiers, c.key].join('+')); return false; }); let now = NOW, seconds = '07', undo = null, said = ''; const cleanups = [], view = {root, scope: new Scope(app), page: 'thought', perf: {writes: 0}, plugin: {mac, index, writer, media, drafts, settings: {ai: {enabled: false, providers: {}}}, local: {ai: {enabled: false}, device: {motion: 'off'}}, localStore: {load: () => null, save() {}}, clock: () => ({date: TODAY, time: now, seconds})}, registerDomEvent(el, type, fn, opts) { el.addEventListener(type, fn, opts); }, registerDocEvent() {}, register(f) { cleanups.push(f); },
+    frame: {feedback(m, u) { said = m; sayings.push(m); undo = u ?? null; }}, drawScenery() {}, frames() {}, go() {}, render() { lower.render('thought', false, 1280, 800); }}, lower = createLower(view); view.lower = lower;
   const d = lower.model(); d.ui.lamp = false; d.ui.page = 'thought'; view.render();
   const $ = s => root.querySelector(s), all = s => root.querySelectorAll(s), card = id => all('.idea-card').find(c => c.dataset.ideaCard === id), fire = (el, type, x = {}) => { assert(el, '没有要点的东西：' + type); const e = new Event(type, {bubbles: true, cancelable: true}); for (const [k, val] of Object.entries(x)) Object.defineProperty(e, k, {value: val, configurable: true}); return el.dispatchEvent(e); };
-  return {d, v, files: v.files, store, view, lower, tell, root, $, all, card, fire, opened, drafts, order: () => all('.idea-card').map(c => c.dataset.ideaCard), text: () => $('.idea-editor textarea'), says: () => $('.idea-editor-note')?.textContent ?? '', said: () => said,
+  return {d, v, asked, sayings, hotkeys, files: v.files, store, view, lower, tell, root, $, all, card, fire, opened, drafts, order: () => all('.idea-card').map(c => c.dataset.ideaCard), text: () => $('.idea-editor textarea'), says: () => $('.idea-editor-note')?.textContent ?? '', said: () => said,
     click: (el, s) => fire(s ? (typeof el === 'string' ? card(el) : el).querySelector(s) : typeof el === 'string' ? $(el) : el, 'click'), act: a => fire($(`[data-action="idea-${a}"]`), 'click'), key: (el, key, x) => fire(el, 'keydown', {key, ...x}),
     edit(id) { fire(card(id).querySelector('[data-action="idea-edit"]'), 'click'); return $('.idea-editor textarea'); }, type(s) { const t = $('.idea-editor textarea'); t.value = s; fire(t, 'input'); }, async save() { fire($('.idea-editor'), 'submit'); await sleep(5); await lower.settle(); }, async undo() { assert(undo, '应能撤销'); await undo(); await sleep(5); await lower.settle(); },
-    async outside(p, f) { await lower.settle(); v.files.set(p, f(v.files.get(p))); await tell(p); view.render(); }, failSave() { fail = true; }, fullStore(x) { full = x; }, async close() { await lower.close(); for (const f of cleanups) f(); HOST.detach(); }};
+    async outside(p, f) { await lower.settle(); v.files.set(p, f(v.files.get(p))); await tell(p); view.render(); }, failSave() { fail = true; }, /** 让某一种写入失败：f 返回 true 就抛错 */ breaks(k, f = () => true) { broken.set(k, f); }, mends() { broken.clear(); }, tick(s) { seconds = s; },
+    /** 像 Obsidian 那样按键：先问按键表，没拦下才到页面 */ press(key, x = {}) { const el = doc.activeElement, mods = [x.ctrlKey && 'Ctrl', x.metaKey && 'Meta', x.altKey && 'Alt', x.shiftKey && 'Shift'].filter(Boolean).sort().join(','); let stopped = false; const e = {key, target: el, ctrlKey: false, metaKey: false, altKey: false, shiftKey: false, isComposing: false, repeat: false, ...x, preventDefault() {}, stopPropagation() {}}; if ((view.scope ?? app).handleKey(e, {modifiers: mods, key}) === false) stopped = true; else fire(el, 'keydown', {key, ...x}); return stopped; }, fullStore(x) { full = x; }, async close() { await lower.close(); for (const f of cleanups) f(); HOST.detach(); }};
 }
 
 {
@@ -62,7 +71,7 @@ async function open({files = new Map([...others, ...Object.entries(IDEAS)]), sto
   p.type('改过的开头。 #新标签'); assert.equal(p.drafts.get(A).text, '改过的开头。 #新标签', '每打一个字都有草稿');
   // 别的笔记变了、整页重画：还是同一个输入框
   await p.outside(B, s => s.replace('乙的开头', '乙变了')); assert(p.text() === ta && ta.value.startsWith('改过的')); assert.match(p.card(B).textContent, /乙变了/);
-  p.key(ta, 'Enter'); assert(p.text(), '回车只换行'); p.key(ta, 'Enter', {ctrlKey: true}); await sleep(5); await p.lower.settle(); assert.equal(p.text(), null); assert.equal(p.drafts.get(A), null);
+  p.key(ta, 'Enter'); assert(p.text(), '回车只换行'); p.key(p.text(), 'Enter', {ctrlKey: true}); await sleep(5); await p.lower.settle(); assert(!p.text()); assert.equal(p.drafts.get(A), null);
   assert.match(p.files.get(A), /---\n改过的开头。 #新标签\n\n!\[\[想法\/flomo\/附件\/a\.png\]\]\n!\[\[.*m4a\]\]\n$/); assert.deepEqual(p.v.source.frontmatter(A).tags, ['新标签']); assert(doc.activeElement === p.card(A), '焦点回到卡片');
   await p.undo(); assert.equal(p.files.get(A), before, '撤销后整篇逐字节还原'); assert.match(p.card(A).textContent, /甲的开头/);
   // 取消能找回；什么都没改就直接关上，不写笔记
@@ -119,3 +128,46 @@ async function open({files = new Map([...others, ...Object.entries(IDEAS)]), sto
   await p.lower.settle(); assert(!p.v.source.frontmatter(OLD).review); assert.match(p.files.get(OLD), /年初的一句。/); p.view.render(); assert.equal(star(OLD), undefined); assert(doc.activeElement === p.card(OLD), '写完重画，焦点还在'); await p.close();
   console.log('✓ 星空：待回顾的一律亮，点一下跳过去并去掉标记，焦点不丢');
 }
+// —— 新建笔记失败：没建成就留着字和编辑框、说实话、列表里不留没有笔记的想法；再存一次只有一份 ——
+const named = (p, t) => [...p.files].filter(([k, v]) => k.startsWith('想法/') && (k.includes(t) || v.includes(t))).map(([k]) => k), quiet = async f => { const e = console.error; console.error = () => {}; try { return await f(); } finally { console.error = e; } };
+const HALF = {
+  建不出来: p => p.breaks('create'),
+  建了空文件就断了: p => p.breaks('create', path => { p.files.set(path, ''); return true; }),
+  写到一半断了: p => p.breaks('create', (path, text) => { p.files.set(path, text.slice(0, 20)); return true; }),
+  属性没写进去: p => p.breaks('frontmatter', path => path.startsWith('想法/')),
+  正文没写进去: p => p.breaks('body', path => path.startsWith('想法/')),
+};
+const lost = {
+  另存成一条: async (p, text) => { p.edit(A); p.type(text); await p.lower.settle(); p.files.delete(A); await p.tell(A, 'delete'); p.view.render(); assert.match(p.says(), /笔记已经不在了/); return 'save-new'; },
+  两份都留: async (p, text) => { p.edit(B); p.type(text); await p.outside(B, s => s.replace('乙的开头', '别处改的')); assert.match(p.says(), /刚在别处改过/); return 'both'; },
+};
+await quiet(async () => {
+  for (const [how, setup] of Object.entries(lost)) for (const [why, breaks] of Object.entries(HALF)) {
+    const p = await open(), text = '不能丢的字', at = `${how}，${why}`, action = await setup(p, text), whole = p.drafts.get(p.$('.is-editing').dataset.ideaCard); breaks(p); p.sayings.length = 0; p.act(action); await sleep(20);
+    if (p.text()) { // 没建成
+      assert.equal(p.text().value, text, at); assert.deepEqual({...p.drafts.get(p.$('.is-editing').dataset.ideaCard), at: 0}, {...whole, at: 0}, at + '：草稿原样'); assert.match(p.says(), /没有存上：磁盘满了/, at); assert(!p.sayings.some(m => /另存成|都留下/.test(m)), at + '：不能说成功：' + p.sayings); assert.match(p.said(), /没有存上/); assert(!p.d.ideas.some(i => i.body.includes(text)), at + '：列表里不留没有笔记的想法');
+      await sleep(250); assert.equal(p.text()?.value, text, at + '：之后的写回也不动它'); p.mends(); p.act(action); await sleep(20); await p.lower.settle(); await sleep(250);
+    } else assert(p.sayings.some(m => /另存成|都留下/.test(m)));
+    assert(!p.text(), at); assert.equal(p.drafts.all().size, 0, at); assert.equal(named(p, text).length, 1, `${at}：只有一份 ${named(p, text)}`); assert.match(p.files.get(named(p, text)[0]), new RegExp(`untitled: true[\\s\\S]*\\n${text}\\n`), at); assert.equal([...p.files].filter(([k, v]) => k.startsWith('想法/') && !/created/.test(v)).length, 0, at + '：没有空笔记'); await p.close();
+  }
+});
+console.log('✓ 另存成一条、两份都留：笔记没建成（五种断法）时字、草稿、编辑框都在，再存一次只有一份');
+await quiet(async () => {
+  // 同一次写回里别的笔记失败、这一条其实建好了：算建成，也说明另一篇没写成；再有写回时不重写它
+  const p = await open(), action = await lost.两份都留(p, '建好了的'), other = [...p.files.keys()].find(k => k.startsWith('任务/')), task = p.d.tasks.find(t => t.id === other); p.breaks('frontmatter', path => path === other); task.priority = 'high'; p.act(action); await sleep(20);
+  assert(!p.text()); assert.equal(p.drafts.all().size, 0); assert.match(p.said(), /两份都留下了.*写回失败：任务\//); const path = '想法/建好了的.md', first = p.files.get(path) + '\n后来在别处补的\n'; p.files.set(path, first); p.mends(); await p.lower.settle(); await sleep(20); assert.equal(p.files.get(path), first, '不再写第二遍'); assert.match(p.files.get(other), /priority: high/, '失败的那篇照常重试'); assert.deepEqual(named(p, '建好了的'), [path]); await p.close();
+  // 点的时候，更早的一次写回正写到一半、随后失败：这一条照样写
+  const q = await open(), act = await lost.两份都留(q, '赶上别的在写'), t = q.d.tasks.find(t => t.id === other); let release; q.breaks('frontmatter', path => path === other && !release && new Promise(r => { release = () => r(true); })); t.priority = 'low'; const early = q.lower.settle(); await sleep(5); assert(release, '前一次写回还没完'); q.act(act); release(); await early; await sleep(30); assert(!q.text()); assert.equal(named(q, '赶上别的在写').length, 1); assert.match(q.files.get(other), /priority: low/); await q.close();
+  console.log('✓ 别的笔记失败、这一条建好了：不算没建成，不重复');
+});
+await quiet(async () => {
+  // 刚记下就点修改，笔记没建成：不能对着没有笔记的卡片打字
+  const p = await open(), el = p.$('#idea-input'), write = t => { el.value = t; p.fire(el, 'input'); p.key(el, 'Enter'); return p.all('.idea-card').find(c => c.textContent.includes(t)); }; p.breaks('create'); p.d.ui.draftTags = ['方法'];
+  p.click(write('刚记下的一句 #生活'), '[data-action="idea-edit"]'); await sleep(20); assert.equal(p.text()?.value, '刚记下的一句 #生活'); assert.match(p.says(), /没有存上：磁盘满了.*还没有写成笔记/); assert(!p.d.ideas.some(i => i.body.includes('刚记下的')), '列表里没有它'); assert.equal(p.drafts.all().size, 1);
+  p.type('刚记下的一句 #生活，又添了几个字'); p.act('retry'); await sleep(20); assert(p.text(), '再失败也还在'); assert.match(p.says(), /没有存上/);
+  // 换一条同样开头的，两份草稿各是各的；关掉再开也还在
+  p.click(write('刚记下的一句 #生活'), '[data-action="idea-edit"]'); await sleep(20); assert.equal(p.drafts.all().size, 2); p.act('toss'); assert.equal(p.drafts.all().size, 1); const kept = {files: p.files, store: p.store}; p.mends(); await p.close(); assert.equal(named(kept, '刚记下').length, 0);
+  const q = await open(kept); assert.equal(q.$('#idea-status .idea-draft-badge').textContent, '1 条没存的修改'); q.click('#idea-status .idea-draft-badge'); assert.equal(q.text().value, '刚记下的一句 #生活，又添了几个字'); assert.match(q.says(), /还没有写成笔记/); q.view.render(); assert.match(q.says(), /还没有写成笔记/); q.tick('55'); q.key(q.text(), 'Enter', {ctrlKey: true}); await sleep(20); await q.lower.settle(); await sleep(20);
+  assert(!q.text()); assert.equal(q.drafts.all().size, 0); const [path, ...more] = named(q, '刚记下的'); assert.equal(more.length, 0); assert.deepEqual(q.v.source.frontmatter(path), {stage: 'seed', tags: ['方法', '生活'], created: `${TODAY} ${NOW}:07`, untitled: true}, '标签和记下的时间都在'); assert(q.card(path)); await q.close();
+  console.log('✓ 刚记下就改、笔记没建成：字进草稿，重开还在，存上以后只有一份');
+});

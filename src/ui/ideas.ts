@@ -73,8 +73,8 @@ export const ideaPhotoShell = () => h('div', {id: 'idea-photo', class: 'idea-pho
 export function createIdeas({d, view, update, openNote, announce, newProject}: {d: Model; view: CompassView} & Hooks){
   const ui = d.ui as IdeasUI, plugin = view.plugin, $ = <T extends HTMLElement = HTMLElement>(s: string) => HOST.querySelector(s) as T;
   ui.ideaQuery ??= ''; ui.ideaLimit ??= BATCH; ui.tagOpen ??= []; ui.tagFind ??= '';
-  const say = (message: string, undo?: () => unknown, icon: string | null = 'check') => view.frame.feedback(message, undo, icon), textOf = createSearchText();
-  const media = createIdeaMedia(view), editor = createIdeaEditor({d, view, create, say, render: anchor => { keep = anchor ?? null; render(); }}), side = createIdeaSide({d, ui, filter, tagNames});
+  const say = (message: string, undo?: (() => unknown) | null, icon: string | null = 'check') => view.frame.feedback(message, undo, icon), textOf = createSearchText();
+  const media = createIdeaMedia(view), editor = createIdeaEditor({d, view, create, discard, say, render: anchor => { keep = anchor ?? null; render(); }}), side = createIdeaSide({d, ui, filter, tagNames});
   let keep: string | null = null; // 这次重画要稳住位置的卡片
   const cards = () => [...HOST.querySelectorAll('#idea-list .idea-card')] as HTMLElement[], cardOf = (id: string) => cards().find(c => c.dataset.ideaCard === id);
   const find = (id: string | null | undefined) => d.ideas.find(i => i.id === id), at = (b: Element) => find(b.closest<HTMLElement>('[data-idea-card]')?.dataset.ideaCard);
@@ -204,12 +204,14 @@ export function createIdeas({d, view, update, openNote, announce, newProject}: {
   function pickTyped(tag: string){ const el = $<HTMLTextAreaElement>('#idea-input'), end = el.selectionStart; el.setRangeText(`#${tag} `, el.value.slice(0, end).lastIndexOf('#'), end, 'end'); closeTags(); el.focus({preventScroll: true}); }
   // 先回到样式里的高度，写了几行就撑多高
   function fitEntry(){ const el = $<HTMLTextAreaElement>('#idea-input'); el.style.removeProperty('height'); if (el.value.includes('\n') || el.scrollHeight > 40) el.style.height = Math.min(120, Math.max(32, el.scrollHeight)) + 'px'; side.fit(); }
-  /** 新的一条放进模型（由 persist.ts 写成笔记）：没有标题，时间到秒；正文里的 #标签 也算。会把它挡住的筛选条件去掉，不展开它 */
-  function create(text: string, tags: string[]): ModelIdea{
-    const all = [...new Set([...tags.map(cleanTag), ...bodyTags(text)].filter(Boolean))], i = {id: 'new-' + d.serial++, title: text.split('\n')[0].slice(0, 48), body: text, stage: 'seed', review: false, tag: all[0] || '', tags: all, created: stampOf(d.clock), untitled: true, projectIds: []} as unknown as ModelIdea;
+  /** 新的一条放进模型（由 persist.ts 写成笔记）：没有标题，时间到秒；正文里的 #标签 也算。会把它挡住的筛选条件去掉，不展开它。created 只在补写以前记下的那条时给 */
+  function create(text: string, tags: string[], created = stampOf(d.clock)): ModelIdea{
+    const all = [...new Set([...tags.map(cleanTag), ...bodyTags(text)].filter(Boolean))], i = {id: 'new-' + d.serial++, title: text.split('\n')[0].slice(0, 48), body: text, stage: 'seed', review: false, tag: all[0] || '', tags: all, created, untitled: true, projectIds: []} as unknown as ModelIdea;
     if (ui.ideaDate && ui.ideaDate !== d.clock.date) ui.ideaDate = null; if (ui.ideaTag && !tagsOf(i).some(t => underTag(t, ui.ideaTag!))) ui.ideaTag = null; ui.ideaQuery = '';
     ui.menu = null; ui.ideaFlash = i.id; d.ideas.unshift(i); view.lower?.touch?.(); update(); return i;
   }
+  /** 没写成笔记的一条从模型里拿掉（字已经在草稿里） */
+  function discard(i: ModelIdea){ const at = d.ideas.indexOf(i); if (at < 0) return; d.ideas.splice(at, 1); if (ui.idea === i.id) ui.idea = null; if (ui.ideaFlash === i.id) ui.ideaFlash = null; view.lower?.touch?.(); update(); }
   function submit(){
     const el = $<HTMLTextAreaElement>('#idea-input'), text = el.value.trim(); if (!text) { el.focus(); return; }
     const tags = [...ui.draftTags]; ui.draftTags = []; ui.tagPicker = false; ui.tagTyping = null; el.value = ''; create(text, tags); fitEntry(); say('记下了'); el.focus({preventScroll: true});

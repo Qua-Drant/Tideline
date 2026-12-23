@@ -207,3 +207,43 @@ console.log('✓ 重载模型保留未知清单名，其他修改不会清空关
   assert.equal(savedMilestones.some(ms => 'date' in ms), false, '落盘 milestones 绝不能包含内存插值 date');
   console.log('✓ 项目里程碑写回：准确落盘 [{title, state}] 且不写出假 date');
 }
+
+// 新条目没建成时“下次操作时重试”：在任务、项目、人物、目标、想法互相关联的一批新条目里，让每一处写入轮流失败一次，重试后的路径、关联和内容都和一次写成的一样
+{
+  const added = m => { const add = (k, x) => m[k].push(x);
+    add('projects', {id: 'new-p', title: '新项目', status: 'active', goalIds: ['new-g'], peopleIds: ['new-h'], ideaIds: ['new-i'], literatureIds: [], stations: [], description: '项目说明'}); add('goals', {...m.goals[0], id: 'new-g', title: '新目标'}); add('people', {...m.people[0], id: 'new-h', name: '新人物', history: []});
+    m.ideas.unshift({id: 'new-i', title: '新想法', body: '想法 #甲\n第二行', stage: 'seed', review: false, tag: '甲', tags: ['甲'], created: `${TODAY} ${NOW}:07`, untitled: true, projectIds: []});
+    add('tasks', {id: 'new-t', title: '新任务', status: 'open', priority: 'high', projectId: 'new-p', peopleIds: ['new-h'], listId: null, description: '任务说明', markdown: '任务说明'}); add('tasks', {id: 'new-u', title: '新任务', status: 'open', priority: 'medium', projectId: 'new-p', parentId: 'new-t', peopleIds: [], listId: null}); m.ui.taskDetail = 'new-t'; };
+  const start = async () => { const v = memVault(Object.entries(sandboxFiles())), ix = new Index(v.source); await ix.build(); const m = buildModel(ix, {date: TODAY, time: NOW}, null), per = createPersist(v.writer); per.reset(m); return {v, m, per}; };
+  const refs = m => [m.tasks, m.projects, m.goals, m.people, m.ideas].map(l => l.map(x => [x.id, x.projectId, x.parentId, x.peopleIds, x.goalIds, x.ideaIds])).concat([[m.ui.taskDetail]]), notes = v => Object.fromEntries([...v.files].map(([p]) => [p, [v.source.frontmatter(p), v.files.get(p).replace(/^---\n[\s\S]*?---\n/, '')]]));
+  const whole = await start(); added(whole.m); await whole.per.commit(whole.m); const want = notes(whole.v), wantRefs = refs(whole.m), steps = whole.v.writes.length; assert(steps >= 8); for (const p of ['项目/新项目.md', '目标/新目标.md', '人物/新人物.md', '想法/新想法.md', '任务/新任务.md', '任务/新任务 2.md']) assert(want[p], p); assert.equal(whole.m.tasks.at(-1).projectId, '项目/新项目.md'); assert.equal(want['任务/新任务.md'][0].project, '[[新项目]]');
+  console.error = () => {};
+  try { for (let at = 0; at < steps; at++) for (const late of [false, true]) { // late：写进去了才报错
+    const {v, m, per} = await start(); let n = 0; for (const k of ['create', 'frontmatter', 'body']) { const f = v.writer[k]; v.writer[k] = async (...a) => { const hit = n++ === at; if (hit && !late) throw new Error('断了'); await f(...a); if (hit) throw new Error('断了'); }; }
+    added(m); await assert.rejects(per.commit(m), /写回失败/); assert.deepEqual(refs(m), wantRefs, `第 ${at} 处失败时，id 和关联照样换成路径`); await per.commit(m); assert.deepEqual(notes(v), want, `第 ${at} 处失败${late ? '（写完才报错）' : ''}，重试后`); assert.deepEqual(refs(m), wantRefs); assert.equal(await per.commit(m), 0, '写成以后不再写');
+  } } finally { console.error = originalError; }
+  console.log(`✓ 互相关联的新条目，${steps} 处写入轮流失败：重试后路径、关联、内容都和一次写成的一样`);
+}
+
+// 新想法一次写成一篇；没写成的认得出来，半份的接着写或收走，别人的不碰
+{
+  const start = async () => { const v = memVault(Object.entries(sandboxFiles())), ix = new Index(v.source); await ix.build(); const m = buildModel(ix, {date: TODAY, time: NOW}, null), per = createPersist(v.writer); per.reset(m); return {v, m, per, mine: () => [...v.files.keys()].filter(k => k.startsWith('想法/买菜')).sort()}; };
+  const idea = (body, x = {}) => ({id: 'new-' + body.length, title: '买菜', body, stage: 'seed', review: false, tag: '', tags: [], created: `${TODAY} ${NOW}:07`, untitled: true, projectIds: [], ...x}), P = '想法/买菜.md', P2 = '想法/买菜 2.md';
+  /** 下一次新建写到一半断掉：磁盘上留下 half(全文)；返回 null 就什么也不留 */
+  const cut = (v, half, message = '断了') => { const f = v.writer.create; v.writer.create = async (p, text) => { v.writer.create = f; const h = half(text); if (h !== null) v.files.set(p, h); throw new Error(message); }; };
+  console.error = () => {};
+  try {
+    { const {v, m, per} = await start(); m.ideas.unshift(idea('买菜\n鸡蛋', {tag: 'yes', tags: ['yes', '生活/厨房', '2026', 'a: b'], source: '某个项目'})); await per.commit(m); assert.deepEqual(v.source.frontmatter(P), {stage: 'seed', tags: ['yes', '生活/厨房', '2026', 'a: b'], source: '[[某个项目]]', created: `${TODAY} ${NOW}:07`, untitled: true}); assert.match(v.files.get(P), /^---\nstage: seed\ntags:\n  - "yes"\n  - 生活\/厨房\n[\s\S]*\ncreated: \d{4}-\d\d-\d\d \d\d:\d\d:07\nuntitled: true\n---\n买菜\n鸡蛋\n$/); assert.equal(per.unmade(P), null); }
+    for (const [half, note] of [[() => null, '什么也没留下'], [() => '', '空文件'], [t => t.slice(0, 30), '半份'], [t => t, '全写了才报错']]) {
+      { const {v, m, per, mine} = await start(); m.ideas.unshift(idea('买菜\n鸡蛋')); cut(v, half); await assert.rejects(per.commit(m), /写回失败：想法\/买菜\.md/); assert.equal(per.unmade(P).why, '断了', note); await per.commit(m); assert.deepEqual(mine(), [P], note); assert.match(v.files.get(P), /untitled: true\n---\n买菜\n鸡蛋\n$/, note + '：重试后补全'); assert.equal(per.unmade(P), null); assert.equal(await per.commit(m), 0); }
+      { const {v, m, per, mine} = await start(), trashed = []; v.writer.trash = async p => { trashed.push(p); v.files.delete(p); }; m.ideas.unshift(idea('买菜\n鸡蛋')); cut(v, half); await assert.rejects(per.commit(m)); m.ideas.shift(); const left = mine().length; await per.commit(m); assert.deepEqual(mine(), [], note + '：不再写的，半份收走'); assert.equal(trashed.length, left); }
+    }
+    // 断掉以后，那个位置上来了别人写的笔记：不覆盖、不删
+    for (const keep of [true, false]) { const {v, m, per, mine} = await start(), other = '---\nuntitled: true\n---\n别人写的\n'; m.ideas.unshift(idea('买菜\n鸡蛋')); cut(v, () => null); await assert.rejects(per.commit(m)); v.files.set(P, other); if (!keep) { m.ideas.shift(); await per.commit(m); assert.deepEqual(mine(), [P]); } else { await assert.rejects(per.commit(m)); assert.match(per.unmade(P).why, /同名/); await per.commit(m); assert.deepEqual(mine(), [P2, P]); assert.equal(m.ideas[0].id, P2); } assert.equal(v.files.get(P), other); }
+    // 磁盘上有只差大小写的同名笔记（索引里查不到）：下一次换个名字
+    { const {v, m, per, mine} = await start(); m.ideas.unshift(idea('买菜\n鸡蛋')); cut(v, () => null, 'File already exists.'); await assert.rejects(per.commit(m)); await per.commit(m); assert.deepEqual(mine(), [P2]); }
+    // 前一条没写成，又记了一条同样开头的：各是各的
+    { const {v, m, per, mine} = await start(); m.ideas.unshift(idea('买菜\n鸡蛋')); cut(v, () => ''); await assert.rejects(per.commit(m)); m.ideas.unshift(idea('买菜\n牛奶和面')); await per.commit(m); assert.deepEqual(mine(), [P2, P]); assert.match(v.files.get(P), /鸡蛋/); assert.match(v.files.get(P2), /牛奶/); }
+  } finally { console.error = originalError; }
+  console.log('✓ 新想法一次写成；写到一半断掉的接着写或收走，同名的、别人写的不碰');
+}

@@ -3,7 +3,7 @@
 // 把 d 和上一次的快照逐条比一遍：哪条变了，就只把变了的属性写回那一篇笔记；新出现的建笔记；显式登记删除的（d.trash，见 trash.ts）移到回收站（Obsidian 的“删除”）。
 // 写完由 Obsidian 的改动通知回到索引，模型重建，画面重画。比一遍几百条只要零点几毫秒（JSON 字符串比较）。
 import {FOLDERS, linkName} from './index.ts';
-import {splitFm, keepEol} from './frontmatter.ts';
+import {splitFm, keepEol, newNote} from './frontmatter.ts';
 import {cleanTag} from './ideas.ts';
 import type {EditResult} from './idea-edit.ts';
 import type {
@@ -122,6 +122,9 @@ function linkMerges(d: Model, kind: EntityKind, path: string, spelled: Map<strin
 
 /** 写一次可能要做的几件事（按顺序做，失败的记下路径） */
 interface Job { path: string; run(): Promise<unknown> }
+/** 还没写成笔记的想法：text 是打算写的全文；why 是没写成的原因，正在写时是空的 */
+export interface Unmade { text: string; why: string }
+const CLASH = '同名的笔记已经在那里了';
 
 // 写进配置的想法标签：只在导入的想法里出现、配置里原来也没有的不写。思索页会把所有想法的标签并进 d.ideaTags，而且统一成 cleanTag 的写法，所以按那种写法比；配置里原有的照原来的写法和次序留着
 function ownIdeaTags(d: Model): string[]{
@@ -134,6 +137,23 @@ function ownIdeaTags(d: Model): string[]{
 export function createPersist(writer: Writer){
   let last: Capture | null = null; // {kind: Map(id → {fm, body, title})}
   const spelled = new Map<string, string>(); // 差量写回时删掉的链接原写法（见 linkMerges）
+  // 新想法的 id 在动笔之前就换成了路径，所以“有没有写成笔记”看这里（路径 → 还没写成的），不看 id。写成了就拿掉
+  const unmade = new Map<string, Unmade>();
+  /** 新想法一次写成：建笔记、写属性、写正文不分开。磁盘写到一半断掉时可能留下半份，下次认得出是自己留的才接着写 */
+  async function makeIdea(path: string, a: Snap, made: () => void, left: string | undefined){
+    const fm: Frontmatter = {}; applyFm(fm, a.fmObj, {}); const text = newNote(fm, a.bodyObj.all ?? ''); unmade.set(path, {text, why: ''});
+    try {
+      if (!writer.exists?.(path)) await writer.create(path, text);
+      else if (left === undefined || !writer.edit) throw new Error(CLASH);
+      else if (!await writer.edit(path, cur => { if (!left.startsWith(cur)) throw new Error(CLASH); return text; })) throw new Error(CLASH);
+      unmade.delete(path); made();
+    } catch (e) { const why = e instanceof Error ? e.message : String(e); unmade.set(path, {text, why: /already exists/i.test(why) ? CLASH : why || '写入出错'}); throw e; }
+  }
+  /** 上次没写成、现在也不再写的想法留下的半份：内容确实是自己写的那一截才移到回收站 */
+  async function sweep(path: string, text: string){
+    let mine = false; await writer.edit?.(path, cur => { mine = text.startsWith(cur); throw new Error('只看一眼，不写'); }).catch(() => undefined);
+    if (mine) await writer.trash(path); unmade.delete(path);
+  }
   function capture(d: Model): Capture{ const S = specs(d), out = {} as Capture;
     for (const [kind, s] of Object.entries(S) as [EntityKind, Spec<Entity>][]) { out[kind] = new Map(); for (const x of (d[kind] || []) as Entity[]) { const fmObj = s.fm(x), bodyObj = s.body(x); out[kind].set(x.id, {title: x[s.nameKey || 'title'], fm: snap(fmObj), body: snap(bodyObj), fmObj, bodyObj}); } }
     out.config = snap(configOf(d)); out.configObj = configOf(d); out.quarter = snap(quarterOf(d)); out.quarterObj = quarterOf(d);
@@ -144,6 +164,8 @@ export function createPersist(writer: Writer){
   return {
     // 模型刚从笔记建好时调用：以此为准
     reset(d: Model){ last = capture(d); },
+    // 这条想法还没有写成笔记（正在写，或者没写成）时返回它；写成了、或者本来就有笔记时是 null
+    unmade(id: string): Unmade | null { const x = unmade.get(id); return x && (!x.why || !last?.ideas.has(id)) ? x : null; },
     // 模型里有没有还没写回的改动（与上次快照逐项比较：条目、标题、属性、正文、配置、季度）。按索引重建模型之前用它判断会不会冲掉刚做的修改
     // hold：撤销期内删掉的条目（快照里留着、模型里已经拿掉）不算改动
     pending(d: Model, {hold}: {hold?: Set<string>} = {}): boolean{
@@ -174,9 +196,12 @@ export function createPersist(writer: Writer){
         for (const x of (d[kind] || []) as Entity[]) {
           const id = x.id, a = after.get(id)!, b = before.get(id);
           if (!b) { // 新条目：建笔记，id 换成路径（界面状态里引用旧 id 的地方一并换掉）
+            // 想法另外要避开：模型里别的想法占着的路径，和上次撞了名的；自己留下半份的地方可以接着用
+            const idea = kind === 'ideas', taken = (p: string) => jobs.some(j => j.path === p) || (idea ? (p !== id && after.has(p)) || unmade.get(p)?.why === CLASH || (!unmade.has(p) && !!writer.exists?.(p)) : !!writer.exists?.(p));
             let path = id.includes('/') ? id : `${s.folder}/${clean(a.title)}.md`, n = 2;
-            if (!id.includes('/')) while (writer.exists?.(path) || jobs.some(j => j.path === path)) path = `${s.folder}/${clean(a.title)} ${n++}.md`;
+            if (!id.includes('/') || idea) while (taken(path)) path = `${s.folder}/${clean(a.title)} ${n++}.md`;
             renameRefs(d, id, path); x.id = path;
+            if (idea) { const left = unmade.get(path)?.text; unmade.set(path, {text: left ?? '', why: ''}); jobs.push({path, run: () => makeIdea(path, a, () => previous.ideas.set(path, a), left)}); continue; } // 写成的记进旧快照：这次别的笔记失败，下次也不会再写它
             jobs.push({path, run: () => writer.create(path, '---\n---\n').then(() => writer.frontmatter(path, fm => applyFm(fm, a.fmObj, {}, linkMerges(d, kind, path, spelled))).then(() => writeBody(writer, path, a.bodyObj, null)))});
             continue;
           }
@@ -198,6 +223,7 @@ export function createPersist(writer: Writer){
       // 登记了但快照里没有的（还没写成笔记就撤销了的新条目），或已经回到模型里的，不再留在队列里
       const present = (id: string) => (['tasks', 'goals', 'people'] as const).some(k => now[k].has(id));
       for (const id of [...trash]) if (!trashed.has(id) && !hold?.has(id) && (present(id) || !(['tasks', 'goals', 'people'] as const).some(k => previous[k].has(id)))) trash.delete(id);
+      for (const [path, x] of unmade) if (!jobs.some(j => j.path === path) && writer.exists?.(path)) jobs.push({path, run: () => sweep(path, x.text)});
       if (now.config !== previous.config) jobs.push({path: FOLDERS.config, run: () => writer.frontmatter(FOLDERS.config, fm => applyFm(fm, now.configObj, previous.configObj))});
       if (now.quarter !== last.quarter) { const q = `${FOLDERS.quarters}/${d.clock.date.slice(0, 4)}-Q${Math.floor((Number(d.clock.date.slice(5, 7)) - 1) / 3) + 1}.md`, {text, ...fmA} = now.quarterObj, {text: textB, ...fmB} = last.quarterObj;
         jobs.push({path: q, run: async () => { await writer.frontmatter(q, fm => applyFm(fm, fmA, fmB)); if (text !== textB) await writer.body(q, s => setLead(s, text)); }}); }

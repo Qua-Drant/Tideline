@@ -211,4 +211,5 @@ writer（source-obsidian.ts obsidianWriter）→ processFrontMatter / vault.proc
     界面：`ui/idea-editor.ts` 每次重画前看一眼笔记（`check`）：没动笔就跟着换成新正文，动过笔就停下来让使用者选；没存的字一直在草稿里（`data/idea-drafts.ts`，本机存储）。
     为什么：正文可能要改好几分钟，期间同步或 Obsidian 里都可能改过同一篇；`commit` 只和内存里的快照比，会整篇盖掉。
     删了会怎样：别处的修改被悄悄覆盖；已删的笔记又被建出来；快照不跟着换的话，下一次 `commit` 会把正文再写一遍；索引不跟着换的话，改动通知到之前的一次重建会带回旧正文。
-    位置：`src/data/idea-edit.ts` `editIdea`、`undoEdit`；`src/data/persist.ts` `adopt`；`src/pages/lower.ts` `writeIdea`；`src/ui/idea-editor.ts`；检查 `test/check-idea-edit.mjs`、`test/check-idea-page.mjs`。
+    新建的一条（记下、另存成一条、两份都留）：`persist` 把整篇一次写成，不像别的条目分“建笔记、写属性、写正文”三步，所以不会留下空笔记。id 在动笔之前就换成了路径，有没有写成要问 `lower.unmade(id)`，不能看 id 里有没有斜杠；同一次写回里别的笔记失败，不影响这一条算写成。没写成时界面把它从模型里拿掉，字留在草稿里（刚记下就改的那种，草稿带 `fresh`：记下时选的标签和时间）。磁盘写到一半断掉留下的半份，下次接着写或移到回收站，前提是内容确实是自己写的那一截。任务、项目等仍是三步加“下次操作时重试”。
+    位置：`src/data/idea-edit.ts` `editIdea`、`undoEdit`；`src/data/persist.ts` `adopt`、`unmade`、`makeIdea`；`src/pages/lower.ts` `writeIdea`；`src/ui/idea-editor.ts`；检查 `test/check-idea-edit.mjs`、`test/check-idea-page.mjs`、`test/check-persist.mjs`。

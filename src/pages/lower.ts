@@ -152,9 +152,14 @@ export function createLower(view: CompassView){
     hold,
     // 插件自己改了模型（键盘、计时器、撤销纸条消失）之后调用：照常排一次写回
     touch(){ if (closed) return; dirty = true; revision++; scheduleWrite(); },
-    // 改完模型马上写回、等写完（今日页完成任务用：它的画面读索引，要等笔记写好）
-    async settle(){ if (closed) return; dirty = true; revision++; window.clearTimeout(timer);
-      for (let i = 0; i < 3 && (writing || dirty); i++) { try { await (writing || flush()); } catch { return; } } },
+    // 改完模型马上写回、等写完（今日页完成任务用：它的画面读索引，要等笔记写好）。返回这次没写成的错误（flush 里已经提示过）；
+    // 等到的是更早就开始的一次写回时，它失败了也接着写自己的
+    async settle(): Promise<Error | null>{ if (closed) return null; dirty = true; revision++; window.clearTimeout(timer);
+      for (let i = 0; i < 3 && (writing || dirty); i++) { const earlier = !!writing; try { await (writing || flush()); } catch (e) { if (!earlier) return e as Error; } }
+      return null; },
+    /** 这条想法还没有写成笔记时，返回没写成的原因（正在写时是空的）；写成了是 null */
+    unmade: (id: string): string | null => id.includes('/') ? persist.unmade(id)?.why ?? null : '',
+    get closed(){ return closed; },
     editIdea: (id: string, before: string, after: string) => writeIdea(id, () => editIdea(plugin.writer, id, before, after)),
     undoEdit: (id: string, undo: EditUndo) => writeIdea(id, () => undoEdit(plugin.writer, id, undo)),
     // nav：只有版式与模型仍有效时，才直接露出已经画好的页面。

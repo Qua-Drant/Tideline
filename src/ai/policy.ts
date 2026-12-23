@@ -90,8 +90,7 @@ function globScopes(pattern: string, base: string, root: string): string[]{
 // 这次调用会碰到哪些路径；scope 表示是搜索范围（目录），不是单个文件
 export function targets(tool: string, input: ToolInput, root: string): {path: string; scope: boolean}[]{
   const out: {path: string; scope: boolean}[] = [];
-  if (input.file_path) out.push({path: input.file_path, scope: false});
-  if (input.notebook_path) out.push({path: input.notebook_path, scope: false});
+  for (const p of [input.file_path, input.notebook_path]) if (typeof p === 'string' && p.trim()) out.push({path: p, scope: false});
   if (tool === 'Glob' || tool === 'Grep' || tool === 'LS') {
     const base = input.path ?? '';
     for (const path of tool === 'Glob' ? globScopes(input.pattern || '', base, root) : [base]) out.push({path, scope: true});
@@ -118,10 +117,11 @@ export function decide({tool, input = {}, root, lists = DEFAULT_LISTS, mode = 'c
   if (tool.startsWith('mcp__')) return res('ask', '使用外部工具（MCP）', {kind: 'other'});
   if (READ_TOOLS.has(tool)) {
     const ts = targets(tool, input, root), outside: string[] = [], guarded = new Set<string>();
-    // allowed 里可以是文件夹（“这次对话都允许”）或单篇笔记（你在对话里用 @ 提到的）
-    for (const t of ts) { const r = relPath(t.path, root); if (r === null) { outside.push(slash(t.path)); continue; } if (!t.scope && allowed.has(r)) continue; for (const g of anyHit(r, L.askRead, t.scope)) if (!allowed.has(folder(g))) guarded.add(folder(g)); }
+    // 写的是文件夹时，里面含有名单项也算。allowed 里可以是文件夹（“这次对话都允许”）或单篇笔记（你在对话里用 @ 提到的）
+    for (const t of ts) { const r = relPath(t.path, root); if (r === null) { outside.push(slash(t.path)); continue; } if (!t.scope && allowed.has(r)) continue; for (const g of anyHit(r, L.askRead, true)) if (!allowed.has(folder(g))) guarded.add(folder(g)); }
     if (outside.length) return res('ask', '要读仓库之外的位置', {kind: 'read', paths: outside});
     if (guarded.size) return res('ask', '读取前先问的文件夹', {kind: 'read', paths: ts.map(t => relPath(t.path, root)), folders: [...guarded]});
+    if (ts.some(t => !t.scope && relPath(t.path, root) === '')) return res('ask', '要读的是整个仓库', {kind: 'read', paths: ['']});
     return res('default', '', {kind: 'read'});
   }
   if (WRITE_TOOLS.has(tool)) {

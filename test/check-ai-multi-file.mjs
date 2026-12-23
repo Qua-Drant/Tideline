@@ -12,19 +12,20 @@ const LISTS = {askRead: ['日记/', '人物/'], noWrite: ['.obsidian/', '潮线/
 const OPTIONS = [{optionId: 'once', kind: 'allow_once'}, {optionId: 'no', kind: 'reject_once'}];
 const IDS = Object.keys(PRESETS), MODES = ['read', 'confirm', 'auto'];
 
-// 假磁盘：links 里的前缀换成它指向的位置
-let current = null; const links = new Map();
-const real = p => { let x = slash(p); for (const [a, b] of links) if (x === a || x.startsWith(a + '/')) x = b + x.slice(a.length); return x; };
+// 假磁盘：links 里的前缀换成它指向的位置，stuck 里的查不出实际位置
+let current = null; const links = new Map(), stuck = new Set();
+const real = p => { let x = slash(p); if (stuck.has(x)) throw Object.assign(new Error('EACCES'), {code: 'EACCES'}); for (const [a, b] of links) if (x === a || x.startsWith(a + '/')) x = b + x.slice(a.length); return x; };
 const fs = {existsSync: p => p === AGENT, readFileSync: () => '内容', lstatSync: () => ({}), realpathSync: Object.assign(real, {native: real})};
 globalThis.window = {require: name => ({fs, path, os: {homedir: () => 'X:\\Home'}, child_process: {spawn: () => current, execFileSync(){ throw new Error('不找命令'); }}})[name], setTimeout: (f, ms) => setTimeout(f, ms).unref()};
-async function open(id, mode = 'confirm', lists = LISTS){
+async function open(id, mode = 'confirm', lists = LISTS, cwd = CWD){
   const out = [], events = [], replies = new Map(), S = {asks: [], answer: 'deny', during: null}; let buf = '', seq = 0;
   const send = m => out.forEach(f => f(JSON.stringify(m) + '\n'));
   current = {stdout: {setEncoding(){}, on(e, f){ if (e === 'data') out.push(f); }}, stderr: {setEncoding(){}, on(){}}, on(){}, kill(){}, stdin: {end(){}, write(c){ buf += c; let i; while ((i = buf.indexOf('\n')) >= 0) { const m = JSON.parse(buf.slice(0, i)); buf = buf.slice(i + 1); setImmediate(() => {
     if (!m.method) { replies.get(m.id)?.(m); replies.delete(m.id); } else if (m.id !== undefined) send({jsonrpc: '2.0', id: m.id, result: m.method === 'initialize' ? {protocolVersion: 1, agentCapabilities: {}} : {sessionId: 's'}}); }); } }}};
-  S.session = createAcpSession({provider: {...PRESETS[id], id, command: AGENT, args: []}, cwd: CWD, mode, lists, currentLists: () => lists, onEvent: e => events.push(e), ask: async q => { S.asks.push(q); S.during?.(); return S.answer; }, files: {read: async () => null, write: async () => {}}});
+  S.session = createAcpSession({provider: {...PRESETS[id], id, command: AGENT, args: []}, cwd, mode, lists, currentLists: () => lists, onEvent: e => events.push(e), ask: async q => { S.asks.push(q); S.during?.(); return S.answer; }, files: {read: async () => null, write: async () => {}}});
   for (let i = 0; i < 300 && !events.some(e => e.type === 'init' || e.type === 'error'); i++) await new Promise(r => setTimeout(r, 1));
   assert.ok(events.some(e => e.type === 'init'), JSON.stringify(events));
+  S.tell = u => send({jsonrpc: '2.0', method: 'session/update', params: {sessionId: 's', update: {sessionUpdate: 'tool_call_update', toolCallId: 't' + seq, ...u}}});
   // 先发通知，再发请求；得到：决定（ask 是出了卡片）、回给代理的选项、卡片
   S.use = async ({seen = [], request}, answer = 'deny') => {
     S.answer = answer; const a0 = S.asks.length, tid = 't' + ++seq, given = {toolCallId: tid, ...request};
@@ -196,6 +197,107 @@ await ok('读、搜索单个位置，等回答时换了：拒绝；没换的照�
     const s = await open(id); s.during = () => { if (moved) links.set('X:/Vault/日记', 'X:/Vault/别处'); }; const r = await s.use(shape, 'session'); links.clear();
     if (r.got !== 'ask' || r.passed === moved || (moved && s.session.allowed.size)) wrong.push(`${id}·${what}·${moved ? '换了' : '没换'}：${r.got} ${r.passed} ${[...s.session.allowed]}`); s.session.close(); }
   assert.deepEqual(wrong, []);
+});
+// 等回答时代理写的那个路径（经过链接）改指到别处：卡片上写的位置没变，也不算数
+const LINK = 'X:/Vault/想法/链', D = '日记/c.md', SEARCH = {
+  Grep: (id, p) => ({request: {...(id === 'claude' ? {_meta: {claudeCode: {toolName: 'Grep'}}} : {name: 'Grep'}), kind: 'search', title: '搜', rawInput: {pattern: 'x', path: p}}}),
+  Glob: (id, p) => ({request: {...(id === 'claude' ? {_meta: {claudeCode: {toolName: 'Glob'}}} : {name: 'Glob'}), kind: 'search', title: '找', rawInput: {pattern: p + '/*.md'}}}),
+};
+await ok('等回答时，代理写的路径改指到别处：读、改、搜索，一个和几个文件都拒绝；没变的照常', async () => {
+  const wrong = [], via = ['想法/链/c.md'], some = ['想法/a.md', '想法/链/c.md', '项目/b.md'];
+  for (const id of IDS) for (const [what, shape] of [['读一个', READ[id](via)], ['读几个', READ[id](some)], ['改一个', WRITE[id](via)], ['改几个', WRITE[id](some)], ['搜索', SEARCH.Grep(id, '想法/链')], ['按名字找', SEARCH.Glob(id, '想法/链')]])
+    for (const [how, during, passed] of [['没变', () => {}, true], ['改指到别处', () => links.set(LINK, 'X:/Vault/.obsidian'), false], ['链接没了', () => links.delete(LINK), false], ['变得说不准', () => { stuck.add('X:/Vault/想法/链/c.md'); stuck.add('X:/Vault/想法/链'); }, false], ['仓库根改指到别处', () => links.set('X:/Vault', 'Z:/别的库'), false]]) {
+      links.set(LINK, 'X:/Vault/日记'); const s = await open(id); s.during = during; const r = await s.use(shape, 'once'); links.clear(); stuck.clear();
+      if (r.got !== 'ask' || r.passed !== passed) wrong.push(`${id}·${what}·${how}：${r.got} ${r.passed}`); s.session.close(); }
+  assert.deepEqual(wrong.slice(0, 12), [], `共 ${wrong.length} 项`);
+});
+await ok('判断时说不准在哪里：回答时还说不准的按回答，变得说得准了就拒绝', async () => {
+  const wrong = []; for (const id of IDS) for (const set of [['想法/a.md'], ['想法/a.md', '想法/b.md']]) for (const clears of [false, true]) {
+    stuck.add('X:/Vault/想法/a.md'); const s = await open(id); s.during = () => { if (clears) stuck.clear(); }; const r = await s.use(READ[id](set), 'once'); stuck.clear();
+    if (r.got !== 'ask' || r.passed === clears) wrong.push(`${id}·${set.length}·${clears}：${r.got} ${r.passed}`); s.session.close(); }
+  assert.deepEqual(wrong, []);
+});
+await ok('区分大小写的磁盘：只差大小写的两个写法各判断一次，卡片上分开列；不区分的合成一个', async () => {
+  const root = '/home/u/vault', lists = {askRead: ['日记/'], noWrite: ['潮线/配置.md'], autoWrite: ['想法/']}; links.set(root + '/想法/A.md', root + '/潮线/配置.md'); links.set(root + '/想法/B.md', root + '/日记/x.md');
+  try { for (const id of IDS) { const s = await open(id, 'auto', lists, root), e = fs => ({request: {kind: 'edit', rawInput: {file_path: fs[0]}, locations: fs.map(path => ({path}))}});
+    assert.equal((await s.use(e(['想法/a.md', '想法/A.md']))).got, 'deny', id); assert.equal((await s.use({request: {_meta: {claudeCode: {toolName: 'Read'}}, kind: 'read', rawInput: {file_path: '想法/b.md'}, locations: [{path: '想法/B.md'}]}})).got, 'ask', id);
+    assert.deepEqual((await s.use(e(['项目/c.md', '项目/C.md']))).shown, ['项目/c.md', '项目/C.md'], id); s.session.close(); } } finally { links.clear(); }
+  const s = await open('custom'), r = await s.use({request: {kind: 'edit', locations: at(['项目/c.md', '项目/C.md'])}}); assert.equal(r.card.files, undefined); s.session.close();
+});
+
+await ok('等回答时同一个编号又来了通知：说了别的文件或别的类别就拒绝；只是换个写法、重复一遍的照常', async () => {
+  const wrong = []; for (const id of IDS) for (const [what, shape, later, passed] of [['改，多一个文件', WRITE[id]([G, '想法/a.md']), {locations: at(['想法/b.md'])}, false], ['改，多一个没写明的', WRITE[id]([G, '想法/a.md']), {locations: [{}]}, false], ['读，后来说要改', READ[id]([D]), {kind: 'edit'}, false], ['读，多一个文件', READ[id]([D]), {rawInput: {file_path: '日记/d.md'}}, false],
+    ['改，重复一遍', WRITE[id]([G, '想法/a.md']), {kind: 'edit', locations: at([G])}, true], ['读，换个写法', READ[id]([D]), {kind: 'read', locations: [{path: 'x:/vault/' + D}]}, true], ['只有状态', READ[id]([D]), {status: 'in_progress'}, true]]) {
+    const s = await open(id); s.during = () => s.tell(later); const r = await s.use(shape, 'once'); if (r.got !== 'ask' || r.passed !== passed) wrong.push(`${id}·${what}：${r.got} ${r.passed}`); s.session.close(); }
+  assert.deepEqual(wrong, []);
+});
+
+// —— 补丁里前面有空格的指令 ——
+const lines = (...x) => ['*** Begin Patch', ...x, '*** End Patch'].join('\n');
+await ok('补丁：正文里带空格的指令是笔记内容；其余地方缩进的指令照样算', async () => {
+  const wrong = [], sent = {request: input => ({request: {kind: 'edit', rawInput: {input}, locations: at([G])}}), notice: input => ({seen: [{kind: 'other', title: 'apply_patch', rawInput: {input}}], request: {}})};
+  const cases = [
+    ['正文里的上下文行', lines(`*** Update File: ${G}`, '@@', ' 说明', ` *** Delete File: ${B}`, ` *** Move to: ${B}`, ' *** End Patch', ` *** Add File: ${B}`, '-旧', '+新'), false], ['增删的行', lines(`*** Update File: ${G}`, '@@', `-*** Delete File: ${B}`, `+*** Update File: ${B}`), false], ['新笔记的正文', lines(`*** Add File: ${G}`, `+*** Delete File: ${B}`, `+ *** Delete File: ${B}`), false],
+    ['正文第一行像移动', lines(`*** Update File: ${G}`, ` *** Move to: ${B}`, '-旧', '+新'), false], ['增删的行像 diff 的开头', lines(`*** Update File: ${G}`, '@@', `--- ${B}`, `+++ ${B}`, '@@', '-旧', '+新'), false], ['缩进的 Update 之后的正文', lines(` *** Update File: ${G}`, '@@', ` *** Delete File: ${B}`, '-旧', '+新'), false],
+    ['diff 的上下文行', `diff --git a/${G} b/${G}\n--- a/${G}\n+++ b/${G}\n@@ -1,2 +1,2 @@\n *** Delete File: ${B}\n-旧\n+新\n`, false], ['没有 diff --git 的', `--- a/${G}\n+++ b/${G}\n@@ -1,2 +1,2 @@\n *** Delete File: ${B}\n-旧\n+新\n`, false],
+    ['紧跟开头', lines(` *** Delete File: ${B}`), true], ['制表符', lines(`\t*** Delete File: ${B}`), true], ['特殊空格', lines(`\u0085\u00a0*** Delete File: ${B}\u0085`), true], ['Add 之后', lines(`*** Add File: ${G}`, '+x', ` *** Delete File: ${B}`), true], ['Delete 之后', lines(`*** Delete File: ${G}`, `  *** Update File: ${B}`, '@@', '-旧', '+新'), true], ['正文之后顶格的', lines(`*** Update File: ${G}`, '@@', ' x', '-旧', '+新', `*** Delete File: ${B}`), true],
+    ['下一段补丁里缩进的', lines(`*** Update File: ${G}`, '@@', '-旧', '+新') + '\n' + lines(` *** Delete File: ${B}`), true], ['行尾多一个回车', lines(`*** Delete File: ${B}\r`).replace(/\n/g, '\r\n'), true], ['名字里有制表符', lines(`*** Delete File: 收件箱/x\t/../../${B}`), true], ['没写名字', lines(`*** Update File: ${G}`, '@@', '-旧', '+新', '*** Delete File:  '), true],
+  ];
+  for (const id of IDS) { const s = await open(id, 'auto'), r = await s.use({request: {kind: 'edit', locations: at([G]), rawInput: lines(` *** Delete File: ${B}`)}}); assert.equal(r.got, 'deny', '参数整个是补丁'); for (const [what, text, no] of cases) for (const [how, f] of Object.entries(sent)) { const r = await s.use(f(text)), want = no ? 'deny' : how === 'notice' ? 'ask' : 'allow'; if (r.got !== want) wrong.push(`${id}·${what}·${how}：应 ${want}，得 ${r.got}`); } s.session.close(); }
+  assert.deepEqual(wrong, []);
+});
+await ok('普通笔记的正文写着补丁指令、diff --git 或不能改的文件名：照常能改', async () => {
+  const wrong = [], bodies = [` *** Delete File: ${B}\n*** Delete File: ${B}`, `diff --git a/${B} b/${B}\n--- a/${B}\n+++ b/${B}\n@@ -1 +1 @@\n-a\n+b`, `配置在 ${B}，不要改\n${abs(B)}`];
+  for (const id of IDS) for (const mode of ['confirm', 'auto']) { const s = await open(id, mode);
+    for (const body of bodies) for (const [how, shape] of [['替换', {request: {kind: 'edit', name: 'Edit', _meta: {claudeCode: {toolName: 'Edit'}}, rawInput: {file_path: abs(G), old_string: body, new_string: body + '\n新'}, content: [{...diff(G), oldText: body, newText: body + '\n新'}], locations: at([G])}}], ['整篇写', {request: {kind: 'edit', name: 'Write', _meta: {claudeCode: {toolName: 'Write'}}, rawInput: {file_path: abs(G), content: body}, content: [{...diff(G), newText: body}], locations: at([G])}}],
+      ['补丁', {request: {kind: 'edit', rawInput: {input: lines(`*** Update File: ${G}`, '@@', ...body.split('\n').map(l => ' ' + l), '-旧', '+新')}, locations: at([G])}}], ['补丁里新增', {request: {kind: 'edit', rawInput: {input: lines(`*** Add File: ${G}`, ...body.split('\n').map(l => '+' + l))}, locations: at([G])}}]])
+      { const r = await s.use(shape, 'once'), want = mode === 'auto' ? 'allow' : 'ask'; if (r.got !== want || !r.passed) wrong.push(`${id}·${mode}·${how}·${body.slice(0, 12)}：${r.got}`); }
+    s.session.close(); }
+  assert.deepEqual(wrong, []);
+});
+
+// —— 类别互相矛盾、缺路径 ——
+const named = (tool, more) => ({_meta: {claudeCode: {toolName: tool}}, name: tool, ...more});
+await ok('Claude 找文件和搜索：没写 path 的，别处写的整个仓库、之前通知里的另一个模式都算；写了的由模式定范围', async () => {
+  const s = await open('claude'), glob = (rawInput, more = {}, seen = []) => ({seen, request: named('Glob', {kind: 'search', rawInput, ...more})}), P = '想法/*.md';
+  for (const [what, shape, want] of [['只有模式', glob({pattern: P}), 'allow'], ['自己写了整个仓库，locations 照抄', glob({pattern: P, path: CWD}, {locations: [{path: CWD}]}), 'allow'], ['locations 是仓库根', glob({pattern: P}, {locations: [{path: CWD}]}), 'ask'], ['locations 是 .', glob({pattern: P}, {locations: [{path: '.'}]}), 'ask'], ['search_path 是仓库根', glob({pattern: P, search_path: CWD}), 'ask'], ['path 是空的', glob({pattern: P, path: ''}, {locations: [{path: CWD}]}), 'ask'],
+    ['path 是想法，locations 是仓库根', glob({pattern: '*.md', path: '想法'}, {locations: [{path: CWD}]}), 'ask'], ['locations 顶不了没写的 path', glob({pattern: '日记/*.md'}, {locations: at(['想法'])}), 'ask'], ['搜索：locations 顶不了没写的 path', {request: named('Grep', {kind: 'search', rawInput: {pattern: 'x'}, locations: at(['想法'])})}, 'ask'],
+    ['之前的模式不一样', glob({pattern: P}, {}, [named('Glob', {kind: 'search', rawInput: {pattern: '日记/*.md'}})]), 'ask'], ['之前的模式一样', glob({pattern: P}, {}, [named('Glob', {kind: 'search', rawInput: {}}), named('Glob', {kind: 'search', rawInput: {pattern: P}})]), 'allow'], ['之前的通知没有工具名', glob({pattern: P}, {}, [{kind: 'search', title: 'Glob', rawInput: {pattern: P}}]), 'allow'], ['之前搜的是整个仓库', {seen: [named('Grep', {kind: 'search', rawInput: {pattern: 'x'}})], request: named('Read', {kind: 'read', rawInput: {file_path: '想法/a.md'}})}, 'ask'],
+    ['读整个仓库', {request: named('Read', {kind: 'read', rawInput: {file_path: '.'}})}, 'ask'], ['读整个仓库（绝对路径）', {request: named('Read', {kind: 'read', rawInput: {file_path: CWD}, locations: [{path: CWD}]})}, 'ask'], ['读普通文件，locations 是整个仓库', {request: named('Read', {kind: 'read', rawInput: {file_path: '想法/a.md'}, locations: [{path: CWD}]})}, 'ask'], ['读，一个路径都没写', {request: named('Read', {kind: 'read', rawInput: {}})}, 'ask'], ['读，路径只有空格', {request: named('Read', {kind: 'read', rawInput: {file_path: ' '}})}, 'ask'], ['读，路径不是字符串', {request: named('Read', {kind: 'read', rawInput: {file_path: 3}})}, 'ask']])
+    assert.equal((await s.use(shape)).got, want, what);
+  s.session.close(); const t = await open('claude', 'confirm', {...LISTS, askRead: ['项目/私密/']}); assert.equal((await t.use({request: named('Read', {kind: 'read', rawInput: {file_path: '项目'}})})).got, 'ask', '读的文件夹里有先问的'); t.session.close();
+  const u = await open('claude', 'confirm', {...LISTS, askRead: []}); assert.equal((await u.use({request: named('Read', {kind: 'read', rawInput: {file_path: '.'}})})).got, 'ask', '名单为空'); u.session.close();
+});
+await ok('写、删、移没写明是哪个文件：拒绝；几个里有一个没写明也拒绝。六家 × 三档', async () => {
+  const wrong = []; for (const id of IDS) for (const mode of MODES) { const s = await open(id, mode);
+    for (const kind of ['edit', 'delete', 'move']) for (const shape of [{request: {kind}}, ...['', ' ', '\t\n', 3, null, {}, []].flatMap(v => [{request: {kind, rawInput: {path: v}}}, {request: {kind, rawInput: {file_path: v}, locations: []}}]), {request: {kind, rawInput: {paths: [G, '']}}}, {request: {kind, rawInput: {paths: [G, 3]}}}, {request: {kind, rawInput: {files: [{path: G}, {path: ' '}]}}}, {request: {kind, rawInput: {files: [{path: G}, {content: 'x'}]}}}, {request: {kind, rawInput: {source: G, destination: ''}}}, {request: {kind, locations: [...at([G]), {path: ' '}]}},
+      {request: {kind, content: [diff(G), {type: 'diff', oldText: 'a', newText: 'b'}], locations: at(['收件箱/乙.md'])}}, {seen: [{kind}], request: {}}, {seen: [{kind, rawInput: {path: ''}}], request: {kind: 'read', name: 'Read'}}]) { const r = await s.use(shape, 'once'); if (r.got !== 'deny' || r.passed) wrong.push(`${id}·${mode}·${JSON.stringify(shape)}：${r.got}`); }
+    s.session.close(); }
+  assert.deepEqual(wrong.slice(0, 12), [], `共 ${wrong.length} 项`);
+});
+// 标准：每一处说法单独写成一个信息齐全的单文件请求，各得一个决定；整个请求不能比其中最严的松
+await ok('类别从几处来、互相矛盾：不比任何一处单独说时松。六家 × 三档', async () => {
+  const wrong = []; let count = 0;
+  const TYPE = [['kind', k => ({kind: k}), ['read', 'search', 'edit', 'delete', 'move', 'other']], ['工具名', n => named(n), ['Read', 'Grep', 'Glob', 'Edit', 'apply_patch', 'delete_file']], ['diff', () => ({}), ['diff']], ['参数', () => ({}), ['params']]].flatMap(([src, make, all]) => all.map(v => ({src, what: `${src} ${v}`, v, make: () => make(v)})));
+  const put = (t, p) => { const m = t.make(), key = /^(search|Grep|Glob)$/.test(t.v) ? 'path' : 'file_path'; if (t.v === 'diff') return {...m, content: [diff(p)]}; return {...m, rawInput: {[key]: abs(p), ...(t.v === 'params' ? {old_string: 'a', new_string: 'b'} : {}), ...(t.v === 'Glob' ? {pattern: '*.md'} : t.v === 'Grep' ? {pattern: 'x'} : {})}}; };
+  const says = t => /^(edit|delete|move|Edit|apply_patch|delete_file|diff|params)$/.test(t.v) ? 'write' : t.v === 'other' ? null : 'read';
+  for (const id of IDS) for (const mode of MODES) { const s = await open(id, mode);
+    for (const a of TYPE) for (const b of TYPE) for (const [p, q] of [[G, G], [G, B], [B, G], ['日记/a.md', '日记/a.md'], ['日记/a.md', G]]) for (const how of ['同一个请求', '之前的通知']) {
+      const x = put(a, p), y = put(b, q); if ((!says(a) && !says(b)) || (how === '同一个请求' && a.src === b.src)) continue; count++;
+      const one = how === '之前的通知' ? {seen: [y], request: x} : {request: {...y, ...x, rawInput: {...y.rawInput, ...x.rawInput}, content: [...(y.content || []), ...(x.content || [])], locations: at([p, q])}};
+      const want = strictest([a, b].flatMap(t => says(t) ? [p, q].map(f => alone(f, says(t) === 'write', mode, id)) : [])), r = await s.use(one, 'once'); if (RANK.indexOf(r.got) < RANK.indexOf(want)) wrong.push(`${id}·${mode}·${how}·${a.what}（${p}）+ ${b.what}（${q}）：至少 ${want}，得 ${r.got}`); }
+    s.session.close(); }
+  assert.deepEqual(wrong.slice(0, 12), [], `共 ${wrong.length} / ${count} 项偏松`);
+});
+await ok('命令带着改动内容：改动也按文件判断，卡片写明要改哪些；不带的照旧', async () => {
+  for (const id of IDS) for (const mode of MODES) { const s = await open(id, mode), cmd = {kind: 'execute', title: 'x', rawInput: {command: 'x'}}, no = mode === 'read' ? 'deny' : 'ask';
+    assert.equal((await s.use({request: cmd})).got, no); assert.equal((await s.use({request: {...cmd, content: [diff(B)]}})).got, 'deny'); assert.equal((await s.use({seen: [{kind: 'edit', content: [diff(B)]}], request: cmd})).got, 'deny'); assert.equal((await s.use({request: {...cmd, content: [{type: 'diff', oldText: '', newText: 'x'}]}})).got, 'deny');
+    const r = await s.use({request: {...cmd, content: [diff(G)]}}); assert.equal(r.got, no); if (r.card) assert.deepEqual([r.card.tool, r.card.input.command, r.card.reason], ['Bash', 'x', '还要改：' + G]); s.session.close(); }
+});
+await ok('一条消息里写了两个工具名：都算', async () => { const s = await open('claude', 'auto'); assert.equal((await s.use({request: {_meta: {claudeCode: {toolName: 'Read'}}, name: 'Edit', kind: 'read', rawInput: {file_path: B}}})).got, 'deny'); s.session.close(); });
+await ok('一处说看、一处说改：按改文件出卡片；说法矛盾的都不给“这次对话都允许”', async () => {
+  for (const id of IDS) { const s = await open(id), r = await s.use({request: named('Read', {kind: 'read', rawInput: {file_path: '日记/a.md'}, content: [diff('日记/a.md')]})}); assert.deepEqual([r.got, r.card.policy.kind, r.card.policy.folders, r.card.diff?.newText], ['ask', 'write', undefined, '新'], id);
+    const t = await s.use({request: named('Grep', {kind: 'read', rawInput: {pattern: 'x', path: '日记'}})}); assert.deepEqual([t.got, t.card.policy.folders], ['ask', undefined], id); s.session.close(); }
 });
 await ok('写法经过链接：按实际位置判断，其中一个指向不能改的地方就拒绝', async () => {
   links.set('X:/Vault/链接', 'X:/Vault/.obsidian'); try { for (const id of IDS) for (const i of [0, 1, 2]) { const s = await open(id, 'auto'), r = await s.use(WRITE[id](put('链接/app.json', i)), 'once'); assert.equal(r.got, 'deny', `${id} ${i}`); s.session.close(); } } finally { links.clear(); }

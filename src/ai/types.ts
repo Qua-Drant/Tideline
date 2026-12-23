@@ -118,15 +118,20 @@ export interface AcpToolCall {
   _meta?: {claudeCode?: {toolName?: string}; 'codebuddy.ai/toolName'?: unknown};
 }
 
+export type ToolClaim = 'read' | 'search' | 'write' | 'shell' | 'mcp';
 /** 同一个编号的通知与请求并在一起（tool-files.ts 的 merge） */
 export interface ToolRecord {
   kind?: string; name?: string; title?: string; raw?: AcpRawInput;
   /** 提到的全部文件，照代理的写法 */
   paths: string[]; diffs: AcpContentItem[];
-  /** 带着改动内容：是要改文件 */
-  writes: boolean;
-  /** 有一项没写明是哪个文件 */
-  gap: boolean;
+  /** 各条通知与请求说过的类别（kind、工具名、diff）：后来的说法不同，先前的也留着 */
+  claims: ToolClaim[];
+  /** 搜索的范围：写了 path 的、没写的（空串）都照原样留着 */
+  searches: {tool: string; pattern: string; path: string}[];
+  /** 参数里有改动内容；clear 是有明确写成文件的位置，或带着补丁 */
+  writes: boolean; clear: boolean;
+  /** 有一项没写明是哪个文件；loose 是有一段 diff 没写（只有一个文件时就是它的） */
+  gap: boolean; loose: boolean;
 }
 /** 一次请求要动的一个文件（确认卡片逐个列出）；changes 是代理给的改前改后，可能有几段，也可能没给 */
 export interface AskFile { path: string; changes: AcpContentItem[] }

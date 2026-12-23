@@ -104,7 +104,7 @@ export function createThought({core, r12Art, r14Marine, view}: {core: ThoughtCor
   const skyLow = () => !!ui.skyLow && !ui.lamp;
   function renderSkyNote(){
     const box = $('#sky-note'); box.hidden = ui.lamp; view.root.toggleAttribute('data-sky-low', skyLow()); if (ui.lamp) return;
-    setNodes(box, () => [h('span', null, `亮着的是近 ${LIT_DAYS} 天记下的，和发展中、已成形的想法，最多 ${LIT_MAX} 颗。`), h('button', {type: 'button', 'data-action': 'sky-low', 'aria-expanded': String(!ui.skyLow)}, ui.skyLow ? '展开天空' : '收起天空')]);
+    setNodes(box, () => [h('span', null, `亮着的是近 ${LIT_DAYS} 天记下的、待回顾的，和发展中、已成形的想法，最多 ${LIT_MAX} 颗。`), h('button', {type: 'button', 'data-action': 'sky-low', 'aria-expanded': String(!ui.skyLow)}, ui.skyLow ? '展开天空' : '收起天空')]);
   }
   const skyGlint = (x: number, y: number, r: number, color: string) => [inkEl([[x - r, y], [x, y - .45], [x + r, y]], .6, color), inkEl([[x, y - r * 1.45], [x - .2, y], [x, y + r * 1.45]], .65, color)];
   // 风景里的两样（第 3b 期起输出描述，见 draw/scene.ts）：想法之间的虚线、灯塔的灯光
@@ -235,7 +235,7 @@ export function createThought({core, r12Art, r14Marine, view}: {core: ThoughtCor
     if (b.id === 'lighthouse-toggle') { ideas.closeTags(); ui.lamp = !ui.lamp; ui.menu = null; update(); $('#lighthouse-toggle').focus({preventScroll: true}); return; }
     if (b.id === 'sky-empty') { $('#idea-input').focus(); return; }
     if (ds.week) { ui.week = Number(ds.week); update(); return; }
-    if (ds.star) { const i = d.ideas.find(x => x.id === ds.star); if (i?.review) { i.review = false; view.lower?.touch?.(); } ui.ideaReveal = ds.star; update(); return; }
+    if (ds.star) { const i = d.ideas.find(x => x.id === ds.star); if (i?.review) { i.review = false; view.lower?.touch?.(); } ui.ideaReveal = ds.star; update(); ideas.focus(ds.star); return; } // 星星会重建，也可能因为去掉标记而消失：焦点跟到卡片上
     switch (ds.action) {
       case 'new-idea': $('#idea-input').focus(); break;
       case 'sky-low': ui.skyLow = !ui.skyLow; update(); $('#sky-note button').focus({preventScroll: true}); break;

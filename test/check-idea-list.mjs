@@ -63,7 +63,10 @@ const today = '2026-10-29', sky = [idea('2026-09-30'), idea('2026-09-29'), idea(
 assert.deepEqual(ids(litIdeas(sky, today)), [2, 3, 0, 6].map(k => sky[k].id));
 const many = Array.from({length: 70}, (_, k) => idea(`2026-10-${String(1 + k % 29).padStart(2, '0')} 08:00:${String(k % 60).padStart(2, '0')}`)), lit = litIdeas(many, today);
 assert.equal(lit.length, LIT_MAX); assert(lit.every(i => many.filter(x => !lit.includes(x)).every(x => x.created <= i.created)));
-ok('星空：近 30 天（含今天）记下的，加上发展中、已成形的；最多 48 颗，多了留新的');
+const due = [idea('2020-05-01', [], '', {review: true}), idea('2021-05-01', [], '', {review: true}), idea('2022-05-01')], full = litIdeas([...many, ...due], today);
+assert.deepEqual(ids(litIdeas(due, today)), ids(due.slice(0, 2)), '待回顾的不论多旧都亮'); assert.equal(full.length, LIT_MAX); assert.deepEqual(ids(full), [...ids(due.slice(0, 2)), ...ids(lit.slice(2))], '满了先留待回顾的，挤掉的是别的里最旧的；仍从旧到新');
+const allDue = many.map(i => ({...i, review: true})); assert.deepEqual(ids(litIdeas([...allDue, idea('2026-10-29 23:00:00')], today)), ids(lit), '待回顾的自己就满了：留新的');
+ok('星空：近 30 天（含今天）记下的、待回顾的，加上发展中、已成形的；最多 48 颗，先留待回顾的，再留新的');
 const spots = placeStars(ids(lit)); assert.equal(new Set(spots.values()).size, LIT_MAX);
 assert.deepEqual([...placeStars(ids(lit))], [...spots]);
 const next = [...ids(lit).slice(5), '想法/新的.md'], moved = placeStars(next, spots); for (const id of ids(lit).slice(5)) assert.equal(moved.get(id), spots.get(id)); assert.equal(new Set(moved.values()).size, next.length);

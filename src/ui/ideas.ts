@@ -336,5 +336,5 @@ export function createIdeas({d, view, update, openNote, announce, newProject}: {
   // 焦点不在页面里（比如刚点过空白处）时 Esc 也管用；焦点在别的窗格里就不管
   view.registerDocEvent?.('keydown', e => { const t = e.target as Node; if (e.key === 'Escape' && view.root.isConnected && (t === view.root.doc.body || view.root.contains(t))) onKey(e); }, {capture: true});
 
-  return {render, resized, fit: () => side.fit(), lit: () => litIdeas(d.ideas, d.clock.date), closeTags};
+  return {render, resized, /** 焦点放到这张卡片上 */ focus: (id: string) => cardOf(id)?.focus({preventScroll: true}), fit: () => side.fit(), lit: () => litIdeas(d.ideas, d.clock.date), closeTags};
 }

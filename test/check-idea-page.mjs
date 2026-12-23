@@ -111,3 +111,11 @@ async function open({files = new Map([...others, ...Object.entries(IDEAS)]), sto
   const first = p.all('.idea-card')[1]; first.focus(); p.key(first, 'ArrowDown'); assert(doc.activeElement === p.all('.idea-card')[2]); p.key(doc.activeElement, 'e'); assert(p.text()); p.key(p.text(), 'Escape'); await p.close();
   console.log('✓ 记录框、刚记下就改、键盘');
 }
+{
+  // 星空：待回顾的一律亮、带圆圈；点一下跳到那条、去掉标记并写进笔记。星星因此消失时，焦点落在那张卡片上
+  const OLD = '想法/很早的.md', p = await open({files: new Map([...others, ...Object.entries(IDEAS), [OLD, note('stage: seed\nreview: true\ncreated: 2026-01-05', '年初的一句。')]])}), star = id => p.all('.star-button').find(b => b.dataset.star === id);
+  assert(star(OLD), '30 天以前、还在萌芽的待回顾想法也亮'); assert.equal(star(OLD).getAttribute('aria-label'), '回顾：很早的'); const rings = b => b.querySelectorAll('svg path').length; assert(rings(star(OLD)) > rings(star(B)), '带圆圈'); assert.match(p.$('#sky-note').textContent, /近 30 天记下的、待回顾的，和发展中、已成形的想法，最多 48 颗/);
+  star(OLD).focus(); p.click(star(OLD)); assert(p.card(OLD).classList.contains('expanded')); assert.equal(star(OLD), undefined, '去掉标记后不再符合条件'); assert(doc.activeElement === p.card(OLD), '焦点落在那张卡片上');
+  await p.lower.settle(); assert(!p.v.source.frontmatter(OLD).review); assert.match(p.files.get(OLD), /年初的一句。/); p.view.render(); assert.equal(star(OLD), undefined); assert(doc.activeElement === p.card(OLD), '写完重画，焦点还在'); await p.close();
+  console.log('✓ 星空：待回顾的一律亮，点一下跳过去并去掉标记，焦点不丢');
+}

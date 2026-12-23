@@ -5,7 +5,7 @@ import {cleanTag} from './ideas.ts';
 import type {ModelIdea} from './types.ts';
 
 /** 这里用到的几项（没有标题的想法，title 只是文件名） */
-export type IdeaRow = Pick<ModelIdea, 'id' | 'title' | 'body' | 'stage' | 'tags' | 'created' | 'untitled' | 'pinned'>;
+export type IdeaRow = Pick<ModelIdea, 'id' | 'title' | 'body' | 'stage' | 'tags' | 'created' | 'untitled' | 'pinned'> & Partial<Pick<ModelIdea, 'review'>>;
 
 const addDays = (d: string, n: number) => { const t = new Date(d + 'T12:00:00Z'); t.setUTCDate(t.getUTCDate() + n); return t.toISOString().slice(0, 10); };
 const dayOf = (i: Pick<IdeaRow, 'created'>) => i.created.slice(0, 10);
@@ -115,10 +115,10 @@ export const orderIdeas = <T extends IdeaRow>(ideas: readonly T[]): T[] => [...i
 
 // —— 星空 ——
 export const LIT_DAYS = 30, LIT_MAX = 48;
-/** 天上亮哪几颗：近 30 天记下的，和发展中、已成形的；超过 48 颗时留新的。从旧到新 */
+/** 天上亮哪几颗：近 30 天记下的、待回顾的，和发展中、已成形的；超过 48 颗时先留待回顾的，再留新的。从旧到新 */
 export function litIdeas<T extends IdeaRow>(ideas: readonly T[], today: string): T[]{
-  const from = addDays(today, 1 - LIT_DAYS);
-  return ideas.filter(i => dayOf(i) >= from || i.stage === 'growing' || i.stage === 'ready').sort((a, b) => a.created < b.created ? 1 : a.created > b.created ? -1 : a.id < b.id ? -1 : 1).slice(0, LIT_MAX).reverse();
+  const from = addDays(today, 1 - LIT_DAYS), newer = (a: T, b: T) => a.created < b.created ? 1 : a.created > b.created ? -1 : a.id < b.id ? -1 : 1;
+  return ideas.filter(i => i.review || dayOf(i) >= from || i.stage === 'growing' || i.stage === 'ready').sort((a, b) => Number(!!b.review) - Number(!!a.review) || newer(a, b)).slice(0, LIT_MAX).sort((a, b) => newer(b, a));
 }
 /** 星星能落的位置：横向是页宽的几分之几，纵向是像素。按 Halton 数列取，彼此隔开，按钮不会盖住别的星 */
 export const STAR_SPOTS: readonly (readonly [number, number])[] = (() => {

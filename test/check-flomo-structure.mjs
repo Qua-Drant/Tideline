@@ -3,11 +3,13 @@
 //   2. data-tags 是标签的唯一依据，解析不了就报错；属性的次序、引号随便换都认得；
 //   3. 列表（li 里套 p、有序、任务、嵌套）、加粗与高亮的各种写法；有序、任务、嵌套和行内样式的写法没有核实过；
 //   4. 正文相同、时间不同的都导入；长正文一字不差；统计里没有的项目报 0；自报条数与填写的条数；
-//   5. 没有关的 <p>：遇到真的列表或新的 <p> 就结束；因为新的 <p> 断开的都数出来；正文里写着的 <ul> 仍是文字。
+//   5. 没有关的 <p>：遇到真的列表、新的 <p> 或外面的结束标签就结束，断开几处都数出来；正常关上的段落里，写着的 <ul>、<p> 仍是文字；
+//   6. 随机的正文：写着的标签和没有关的段落混在一起，期望由生成它的那棵树得出。
 import assert from 'node:assert/strict';
 import {Lexer} from '../src/draw/proto/vendor/marked.mjs';
 import {draftMemo, exportError, parseExport} from '../src/import/flomo.ts';
 import {parseContent} from '../src/import/html.ts';
+import {CLOSING, grow, leaveOpen, lift, paragraphs, plain, random, write, WRITTEN} from './flomo-tree.mjs';
 
 const time = n => `2024-01-02 03:04:${String(n).padStart(2, '0')}`;
 const memo = (n, content, {tags = '[]', files = ''} = {}) => `<div class="memo" data-tags="${tags.replace(/&/g, '&amp;').replace(/"/g, '&quot;')}">\n  <div class="time">${time(n)}</div>\n  <div class="content">${content}</div>\n  <div class="files">${files}</div>\n</div>`;
@@ -65,16 +67,34 @@ const shown = md => { const go = ts => (ts || []).map(t => t.type === 'br' ? '\n
   const said = top => parseExport(page([memo(1, '<p>共 9 条</p>'), memo(2, '<p>二</p>')], top)).said; assert.equal(said('<div class="date">于 2026/1/2 导出 1,002 条 MEMO</div>'), 1002); assert.equal(said('<div>虚构用户</div>'), null); assert.equal(said('共 3 条，导出 2 条'), null, '说法不止一个时不猜');
   console.log('✓ 正文相同、时间不同各算一条；长正文一字不差；没有的项目报 0；页面自报的条数只在说法唯一时才认');
 }
-{ // 5. 没有关的段落。每行：正文，Markdown，当成文字的标签，因为新的 <p> 断开几处
-  const L = 'data-list-layout="bullet"';
-  for (const [html, want, literal, splits] of [
-    [`<p> 甲 <ul ${L}><li>一</li><li>二</li></ul> <p>乙</p><p>丙<ul><li>三</li></ul><p>丁</p>`, '甲\n\n- 一\n- 二\n\n乙\n\n丙\n\n- 三\n\n丁', 0, 0], ['<p>甲<ol start="2">\n<li><p>一</p></li>\n</ol><p>乙</p>', '甲\n\n2. 一\n\n乙', 0, 0], ['<p>甲<ul><li>一</li></ul>乙</p><p>丙</p>', '甲\n\n- 一\n\n乙\n\n丙', 0, 0],
-    ['<p>甲<p>乙</p>', '甲\n\n乙', 0, 1], ['<p>甲<p>乙<p>丙', '甲\n\n乙\n\n\\<p>丙', 1, 2], ['<p>甲<p>乙</p>丙</p>', '甲\n\n乙\n\n丙', 0, 1], ['<p>用 <p> 包起来</p>', '用\n\n包起来', 0, 1], ['<p>甲<p class="x">乙</p><p>丙</p>', '甲\n\n乙\n\n丙', 0, 1],
-    ['<ul><li><p>一<ul><li><p>二</p></li></ul></li></ul>', '- 一\n    - 二', 0, 0], ['<ul><li><p>一</li><li><p>二</p></li></ul>', '- 一\n- 二', 0, 0], ['<ul><li><p>一<p>二</p></li><li>三</li></ul>', '- 一\n\n    二\n- 三', 0, 1], ['<p>甲<ul><li><p>一<ol><li><p>二</li></ol></li></ul><p>乙</p>', '甲\n\n- 一\n    1. 二\n\n乙', 0, 0], ['<p>甲<b>粗</b><ul><li><b>一</b></li></ul><p>乙</p>', '甲**粗**\n\n- **一**\n\n乙', 0, 0],
-    // 正文里写着的，不是真的列表
+{ // 5. 没有关的段落。每行：正文，Markdown，当成文字的标签，断开几处
+  const L = 'data-list-layout="bullet"', check = (html, want, literal, splits) => { const [, d] = drafts(page([memo(1, '<p>前一条</p>'), memo(2, html), memo(3, '<p>后一条</p>')])); assert.equal(d.body, want, html); assert.deepEqual([[...d.unknown.values()].reduce((a, n) => a + n, 0), d.counts.splits], [literal, splits], html); };
+  for (const one of [
+    [`<p> 甲 <ul ${L}><li>一</li><li>二</li></ul> <p>乙</p><p>丙<ul><li>三</li></ul><p>丁</p>`, '甲\n\n- 一\n- 二\n\n乙\n\n丙\n\n- 三\n\n丁', 0, 2], ['<p>甲<ol start="2">\n<li><p>一</p></li>\n</ol><p>乙</p>', '甲\n\n2. 一\n\n乙', 0, 1], ['<p>甲<ul><li>一</li></ul><p>乙</p>', '甲\n\n- 一\n\n乙', 0, 1],
+    ['<p>甲<p>乙</p>', '甲\n\n乙', 0, 1], ['<p>甲<p>乙<p>丙', '甲\n\n乙\n\n\\<p>丙', 1, 2], ['<p>用 <p> 包起来</p>', '用\n\n包起来', 0, 1], ['<p>甲<p class="x">乙</p><p>丙</p>', '甲\n\n乙\n\n丙', 0, 1],
+    ['<ul><li><p>一<ul><li><p>二</p></li></ul></li></ul>', '- 一\n    - 二', 0, 1], ['<ul><li><p>一</li><li><p>二</p></li></ul>', '- 一\n- 二', 0, 1], ['<ul><li><p>一<p>二</p></li><li>三</li></ul>', '- 一\n\n    二\n- 三', 0, 1], ['<p>甲<ul><li><p>一<ol><li><p>二</li></ol></li></ul><p>乙</p>', '甲\n\n- 一\n    1. 二\n\n乙', 0, 3], ['<p>甲<b>粗</b><ul><li><b>一</b></li></ul><p>乙</p>', '甲**粗**\n\n- **一**\n\n乙', 0, 1],
+    // 外面的 </p> 写了，里面的没关；多出来的 </p> 不露成文字
+    ['<p>外段<ul><li><p>内项一</li></ul></p>', '外段\n\n- 内项一', 0, 2], ['<ul><li><p>外一<ul><li><p>内二</li></ul></p></li></ul>', '- 外一\n    - 内二', 0, 2], ['<p>外<ul><li><p>一</p></li><li><p>二</li></ul></p><p>后</p>', '外\n\n- 一\n- 二\n\n后', 0, 2], ['<ul><li><p>内</li></ul></p>', '- 内', 0, 1], ['<p>甲<ul><li>一</p></li></ul>', '甲\n\n- 一', 0, 1],
+    ['<p>外<ul><li><p>内</li></ul></p></p>', '外\n\n- 内', 0, 2], ['<p>零<ul><li><p>一<ul><li><p>二</li></ul></li></ul></p></p>', '零\n\n- 一\n    - 二', 0, 3], ['<p>甲<ul><li><p>一</li><li> 乙</p><p>丙</p></li></ul>', '甲\n\n- 一\n- 乙\n\n    丙', 0, 2], ['<div>一<b>粗<p>甲<p>乙</p></b></div>', '一**粗**\n\n**甲**\n\n**乙**', 0, 1], ['<p>写 <ul> 呢<p>乙</p>', '写 \\<ul> 呢\n\n乙', 1, 1], ['<p>写 <ul> 和 <li>一</li></ul><p>后</p>', '写 \\<ul> 和 \\<li>一\\</li>\\</ul>\n\n后', 4, 1], ['<p>写 <ul></ul><p>后</p>', '写 \\<ul>\\</ul>\n\n后', 2, 1], ['<p>写 <ul></ul>', '\\<p>写 \\<ul>\\</ul>', 3, 0],
+    // 正常关上的段落：里面写着的列表、<p> 都是文字
+    ['<ul><li><p>正文写着 <ul><li> 开头</p></li><li><p>正常项二</p></li></ul>', '- 正文写着 \\<ul>\\<li> 开头\n- 正常项二', 2, 0], ['<ol><li><p>示例写 <ol><li> 这样</p></li><li><p>第二项</p></li></ol>', '1. 示例写 \\<ol>\\<li> 这样\n2. 第二项', 2, 0], ['<p>甲 <ul><li>x</li></ul> 乙</p>', '甲 \\<ul>\\<li>x\\</li>\\</ul> 乙', 4, 0], ['<ul><li><p>甲<ul><li>x</li></ul></p></li></ul>', '- 甲\\<ul>\\<li>x\\</li>\\</ul>', 4, 0], ['<p>甲<ul><li>一</li></ul>乙</p><p>丙</p>', '甲\\<ul>\\<li>一\\</li>\\</ul>乙\n\n丙', 4, 0],
+    ['<p>用 <p>包</p> 起来</p>', '用 \\<p>包\\</p> 起来', 2, 0], ['<p>甲<p>乙</p>丙</p>', '甲\\<p>乙\\</p>丙', 2, 0], ['<ul><li><p>一</p><ul><li><p>二</p></li></ul></li></ul>', '- 一\n    - 二', 0, 0], ['<p>外<ul><li><p>内</p></li></ul></p>', '外\\<ul>\\<li>\\<p>内\n\n\\</li>\\</ul>\\</p>', 6, 0],
     ['<p>用 <ul> 做列表</p>', '用 \\<ul> 做列表', 1, 0], ['<p>写成 <ul></ul> 就行</p>', '写成 \\<ul>\\</ul> 就行', 2, 0], ['<p>写 <ul><li> 开头</p>', '写 \\<ul>\\<li> 开头', 2, 0], ['<p>写 <ul><li> 开头，用</p><p></ul> 结尾</p>', '写 \\<ul>\\<li> 开头，用\n\n\\</ul> 结尾', 3, 0], ['<p>写 <ul> <li>一</li></p><ul><li>真的</li></ul>', '写 \\<ul> \\<li>一\\</li>\n\n- 真的', 3, 0], ['<p>先 <ol>，再 <li>一</li></ol></p>', '先 \\<ol>，再 \\<li>一\\</li>\\</ol>', 4, 0],
-    ['<ul><li><p>前</li>后</p></li></ul>', '- 前\\</li>后', 1, 0], ['<p>前</p>后</p>', '前\\</p>后', 1, 0], ['<h2>题<p>后</h2>', '## 题\\<p>后', 1, 0], ['<p>页面里的 <head> 和 <p 怎么写</p>', '页面里的 \\<head> 和 \\<p 怎么写', 1, 0],
-  ]) { const [, d] = drafts(page([memo(1, '<p>前一条</p>'), memo(2, html), memo(3, '<p>后一条</p>')])); assert.equal(d.body, want, html); assert.deepEqual([[...d.unknown.values()].reduce((a, n) => a + n, 0), d.counts.splits], [literal, splits], html); }
-  for (const s of ['<p>x' + '<ul><li>'.repeat(20000), '<p>x<ul><li>'.repeat(5000) + '</li></ul>'.repeat(5000), '<p>x'.repeat(50000)]) { const t = performance.now(); parseContent(s, () => {}); assert(performance.now() - t < 5000, '故意写坏的内容拖了很久'); }
-  console.log('✓ 没有关的段落：遇到真的列表或新的 <p> 就结束，断开几处有数；正文里写着的 <ul>、</li>、<head> 仍是文字');
+    ['<ul><li><p>前</li>后</p></li></ul>', '- 前\\</li>后', 1, 0], ['<ul><li><p>前</li><li>后</p></li></ul>', '- 前\\</li>\\<li>后', 2, 0], ['<p>前</p>后</p>', '前\\</p>后', 1, 0], ['<h2>题<p>后</h2>', '## 题\\<p>后', 1, 0], ['<p>页面里的 <head> 和 <p 怎么写</p>', '页面里的 \\<head> 和 \\<p 怎么写', 1, 0],
+    ['<p>写 <ul><li> 呢</p><p>乙</p></li></ul>', '写 \\<ul>\\<li> 呢\n\n乙\n\n\\</li>\\</ul>', 4, 0], ['<p>写 <ul><li> 呢</p></ul>', '写 \\<ul>\\<li> 呢\n\n\\</ul>', 3, 0], ['<ul><li><p>写 </li></li></ul></p>', '\\<ul>\\<li>\n\n写 \\</li>\\</li>\\</ul>', 5, 0], ['<p>甲 <li><p>乙 <p>丙</p></li></li></p></p>', '甲 \\<li>\\<p>乙 \\<p>丙\n\n\\</li>\\</li>\\</p>\\</p>', 7, 0], ['<ul><li><p>写 </ul> 呢</p>', '\\<ul>\\<li>\n\n写 \\</ul> 呢', 3, 0], ['<ul><li><p>写 </li> 呢</p>', '\\<ul>\\<li>\n\n写 \\</li> 呢', 3, 0],
+    // 一处是写着的字，一处真的没关
+    ['<ul><li><p>写着 <ul><li> 开头</p></li></ul><p>甲<ul><li>一</li></ul><p>乙</p>', '- 写着 \\<ul>\\<li> 开头\n\n甲\n\n- 一\n\n乙', 2, 1], ['<p>甲<ul><li><p>写着 </li> 呢</p></li></ul><p>乙</p>', '甲\n\n- 写着 \\</li> 呢\n\n乙', 1, 1], ['<ul><li><p>一</li></ul><p>前</p>后</p>', '- 一\n\n前\\</p>后', 1, 1], ['<p>用 <p>包</p> 起来</p><p>甲<p>乙</p>', '用 \\<p>包\\</p> 起来\n\n甲\n\n乙', 2, 1],
+    ['列一 <ul> 二<p>写 </ul> 呢</p>', '列一 \\<ul> 二\n\n写 \\</ul> 呢', 2, 0], ['<p>乙<ul><li><p>写 </li><li> <ul> <li>一</li> 呢</p></li><li><p>用 <ol> 呢</p></li></ul><p>后</p>', '乙\n\n- 写 \\</li>\\<li> \\<ul> \\<li>一\\</li> 呢\n- 用 \\<ol> 呢\n\n后', 6, 1], ['<li>甲<p>乙<ul><li>一</li></li></ul>', '\\<li>甲\n\n乙\n\n- 一\n- \\</li>', 2, 1], ['<p>甲<ul><li><p>写 </ul> 呢</p></li></ul>', '甲\n\n- 写 \\</ul> 呢', 1, 1], ['<p>乙<ul><li>甲</li></ul><ul><li><p>写 </li></ul> 呢 <ul><li> 丙</p></li></ul>', '乙\n\n- 甲\n\n* 写 \\</li>\\</ul> 呢 \\<ul>\\<li> 丙', 4, 1], ['<p>写 <ul><li> 呢<p>乙 </li> 丙</p>', '写 \\<ul>\\<li> 呢\n\n乙 \\</li> 丙', 3, 1], ['<p>零<ul><li><p>外<ul><li><p>内</li><li><p>写 </li> 呢</p></li></ul></p></li></ul></p>', '零\n\n- 外\n    - 内\n    - 写 \\</li> 呢', 1, 3],
+  ]) check(...one);
+  // 故意写坏的长内容：不拖慢；来不及分清、当文字留下的也数出来
+  const r = (s, n = 20000) => s.repeat(n); let unsure = 0; for (const s of ['<p>x' + r('<ul><li>'), r('<p>x<ul><li>', 5000) + r('</li></ul>', 5000), r('<p>x', 50000), r('<ul>') + r('<p></p>'), r('<ul><li><p>x</li>'), r('<ul><li><p>x</li>') + r('</p>'), r('<ul><li>') + r('<p><ul><li></p>'), r('<ul><li>') + r('<p>x</li></p>')]) { unsure = 0; const t = performance.now(); parseContent(s, () => {}, () => unsure++); assert(performance.now() - t < 5000, '故意写坏的内容拖了很久'); }
+  assert(unsure > 0, '当文字留下的没有数出来');
+  console.log('✓ 没有关的段落：遇到真的列表、新的 <p> 或外面的结束标签就结束，断开几处有数；正常关上的段落里写着的 <ul>、<p>、</li>、<head> 仍是文字');
+}
+{ // 6. 随机的正文：期望由生成它的那棵树直接得出
+  const rnd = random(20240102), run = (html, want, splits) => { let n = 0; const got = parseContent(html, () => {}, () => n++).kids; assert.deepEqual(plain(got), plain(want), html); assert.equal(n, splits, html); }; let closed = 0, open = 0;
+  for (let i = 0; i < 6000; i++) { const kids = grow(rnd, {written: i % 2 ? WRITTEN : [...WRITTEN, ...CLOSING], loose: ['<head>', '<p ']}); run(write(kids), kids, 0); closed += paragraphs(kids).length; }
+  // 去掉一部分 </p>。夹着写着的字的段落照样关好，两种互不影响；一半的份数里段落套着列表，外面的 </p> 写在列表后面
+  for (let i = 0; i < 8000; i++) { const kids = grow(rnd, {written: i % 4 < 2 ? WRITTEN : [], loose: ['<head>', '<p '], nest: i % 2 > 0}), [off, splits] = leaveOpen(rnd, kids); run(write(kids, p => off.has(p)), lift(kids), splits); open += off.size; }
+  assert(closed > 5000 && open > 5000, `${closed} ${open}`); console.log('✓ 随机的正文 14000 份：全部关好的，写着的标签都是文字；去掉一部分 </p> 的，段落和列表照样分得清，断开几处一处不差');
 }

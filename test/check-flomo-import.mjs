@@ -61,10 +61,10 @@ import {A, at, B, C, counts, D, E, fresh, good, html, makeVault, MEDIA, memo, no
 { // 5. 条数的说明与提醒
   const v = makeVault({test: true}), F = memo('2024-01-01 00:00:00', '<p>新的</p>'), P = memo('2024-01-02 00:00:00', '<p>机密首句丙<p>机密正文<p>机密正文</p>'), cli = (command, input) => { const r = spawnSync(process.execPath, [fileURLToPath(new URL('../tools/flomo-import.mjs', import.meta.url)), command, '--export', input, '--vault', v.root, '--state', v.stateDir], {encoding: 'utf8'}); assert.equal(r.status, 0, r.stdout + r.stderr); for (const s of SECRET) assert(!r.stdout.includes(s), s); return r.stdout; };
   good(await testRun(v, zipOf([A, B, C]))); fs.rmSync(at(v.root, '想法/flomo/2022/2022-02-03 040506 机密首句乙 原有想法.md')); const all = zipOf([A, B, C, F, F, P]), text = cli('report', all);
-  for (const part of ['其中完全相同的重复 1 条，只导入一次，所以不同的笔记是 5 条', '导出 6 条 = 已经导入过 2 + 导入后被你删掉 1 + 新导入 2 + 导出里完全相同的重复 1', '自动断开：2 处', '  第 6 条（2024-01-02 00:00:00）：2 处\n']) assert(text.includes(part), `${part}\n${text}`); assert(!text.includes('不止一份'));
+  for (const part of ['其中完全相同的重复 1 条，只导入一次，所以不同的笔记是 5 条', '导出 6 条 = 已经导入过 2 + 导入后被你删掉 1 + 新导入 2 + 导出里完全相同的重复 1', '自动断开（写得太乱分不清、当文字留下的也算）：2 处', '  第 6 条（2024-01-02 00:00:00）：2 处\n']) assert(text.includes(part), `${part}\n${text}`); assert(!text.includes('不止一份'));
   assert.match(cli('test-import', all), /写了 2 条笔记\n导出 6 条 = 已经导入过 2 \+ 导入后被你删掉 1 \+ 新导入 2 \+ 导出里完全相同的重复 1\n/);
   // 同步留下的冲突副本：提醒几份，不影响导入
-  const a = at(v.root, '想法/flomo/2022/2022-01-02 030405 机密首句甲.md'); fs.copyFileSync(a, a.replace('.md', ' (冲突).md')); fs.copyFileSync(a, at(v.root, '想法/副本.md')); for (const out of [cli('report', all), cli('test-import', all)]) assert.match(out, /提醒：仓库里有 1 条导入的笔记不止一份.*\n {2}2022-01-02 03:04:05 {2}[0-9a-f]{8}：3 份\n/); assert.match(cli('report', zipOf([A])), /自动断开：0 处\n/);
+  const a = at(v.root, '想法/flomo/2022/2022-01-02 030405 机密首句甲.md'); fs.copyFileSync(a, a.replace('.md', ' (冲突).md')); fs.copyFileSync(a, at(v.root, '想法/副本.md')); for (const out of [cli('report', all), cli('test-import', all)]) assert.match(out, /提醒：仓库里有 1 条导入的笔记不止一份.*\n {2}2022-01-02 03:04:05 {2}[0-9a-f]{8}：3 份\n/); assert.match(cli('report', zipOf([A])), /自动断开（写得太乱分不清、当文字留下的也算）：0 处\n/);
   console.log('✓ 条数说明：每一条都有归类，加起来等于导出的条数；重复副本给出份数；自动断开的段落指到第几条、什么时间');
 }
 { // 6. 名单写法与越界

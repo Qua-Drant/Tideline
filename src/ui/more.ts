@@ -10,8 +10,9 @@ import {inkEl} from '../draw/ink.ts';
 import type {Point} from '../draw/ink.ts';
 import {h, svg, within, insertNodes, setNodes} from '../draw/dom.ts';
 const SKIP = '#journal,textarea,input,select,[hidden] *';
-const ITEM = ':is(li,.cargo-row,.cargo-group,.plan-task,.day-event,.task-row,.log-year,.log-page-head,.investment,.other-task-items>div,#trail>div)';
-const COUNT = ':is(li,.cargo-row,.plan-task,.day-event,.task-row,.log-year,.investment,.other-task-items>div,#trail>div)';
+// 想法正文里的列表不算条目
+const ITEM = ':is(li:not(.idea-feed li),.cargo-row,.cargo-group,.plan-task,.day-event,.task-row,.log-year,.log-page-head,.investment,.other-task-items>div,#trail>div)';
+const COUNT = ':is(li:not(.idea-feed li),.cargo-row,.plan-task,.day-event,.task-row,.log-year,.investment,.other-task-items>div,#trail>div)';
 // 浮层里的滚动区（不在 #sheet > section.page 里，或是叠在页面上的纸条）
 const OVERLAY = '.settings-view .set-column, .onboarding .ob-page, #search-results, .global-search, .ai-list-panel, .hand-popup, .task-option-items';
 const MODAL = '.settings-view, .onboarding';
@@ -40,7 +41,7 @@ export function createMore(root: HTMLElement){
     const page = [...root.querySelectorAll<HTMLElement>('#sheet > section.page')].find(x => !x.hidden);
     for (const e of page ? page.querySelectorAll<HTMLElement>(':is(div,section,ul,ol,aside,article,main,nav,form)') : []) {
       if (e.classList.contains('cargo-row-wrap') || e.classList.contains('cargo-row') || e.classList.contains('cargo-group-wrap')) continue;
-      if (e.closest('[hidden], .hand-popup') || e.matches(SKIP) || e.clientHeight < 80 || plain.includes(e)) continue;
+      if (e.closest('[hidden], .hand-popup') || e.matches(SKIP) || e.clientHeight < (e.id === 'idea-tag-list' ? 60 : 80) || plain.includes(e)) continue;
       if (e.scrollHeight - e.clientHeight <= 6 && !e.dataset.r33More && !(e.scrollTop > 0)) continue;
       if (scrolls(e)) list.push(e);
     }

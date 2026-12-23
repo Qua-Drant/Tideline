@@ -78,7 +78,7 @@ export function createMapSearch({view, plugin}: {view: CompassView; plugin: Comp
     if (r.kind === 'today') { view.go('today'); view.ui.detail = r.id; view.render(true); return; }
     if (r.kind === 'idea' || r.kind === 'prompt') {
       view.lower ??= view.createLower(); const d = view.lower.model();
-      if (r.kind === 'idea') Object.assign(d.ui, {lamp: false, idea: r.id, ideaExpanded: true, ideaDate: null, ideaTag: null}); // ideaDate 在这里清成 null（类型上是 string）
+      if (r.kind === 'idea') Object.assign(d.ui, {lamp: false, ideaReveal: r.id});
       else { d.ui.prompt = r.id; d.ui.aiView = 'prompt'; }
       view.go(r.page); return;
     }

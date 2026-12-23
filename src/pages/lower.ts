@@ -167,6 +167,7 @@ export function createLower(view: CompassView){
       ai ??= createAI({core, r12Art: art.r12, view}); // 规范收尾批：原来另传的 aiEnabled 没人读（createAI 不收它），删去
       m.ui.page = page;
       view.root.toggleAttribute('data-goal-paper', page === 'thought' && m.goals.some(g => g.id === m.ui.goal)); // 0.8：只有在规划里开着目标纸时，“还有 N 项”才让开
+      view.root.toggleAttribute('data-sky-low', page === 'thought' && !m.ui.lamp && !!m.ui.skyLow); // 收起的天空只影响想法流，别的页照常
       for (const id of PAGES) { const el = view.root.querySelector<HTMLElement>('#' + id); if (el) el.hidden = id !== page; }
       view.root.querySelector<HTMLElement>('#sky')!.hidden = page !== 'thought';
       const R = view.root, dataLayout = [plugin.index.version, m.clock.date, m.clock.time, R.dataset.theme, R.dataset.fontScale];
@@ -229,6 +230,6 @@ export function createLower(view: CompassView){
       if (hold.size) { hold.clear(); dirty = true; } // 关掉视图时，还在撤销期的删除照常进回收站
       try { if (writing) await writing; if (dirty) await flush(); } catch { /* 写回失败已在 flush 里提示过（feedback）；关闭视图时不再重试 */ }
     },
-    hide(){ view.root.removeAttribute('data-goal-paper'); for (const id of PAGES) { const el = view.root.querySelector<HTMLElement>('#' + id); if (el) el.hidden = true; } const sky = view.root.querySelector<HTMLElement>('#sky'); if (sky) sky.hidden = true; },
+    hide(){ for (const a of ['data-goal-paper', 'data-sky-low']) view.root.removeAttribute(a); for (const id of PAGES) { const el = view.root.querySelector<HTMLElement>('#' + id); if (el) el.hidden = true; } const sky = view.root.querySelector<HTMLElement>('#sky'); if (sky) sky.hidden = true; },
   };
 }

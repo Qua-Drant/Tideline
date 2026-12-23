@@ -11,7 +11,7 @@ main.ts ── Index(data/index.ts) ← obsidianSource(data/source-obsidian.ts) 
         ├─ frame.ts        固定的框：侧栏、顶部条、#sheet、#scenery、#help、#feedback
         ├─ pages/today.ts  今日页（直接读 data/day.ts 的 dayView）
         ├─ pages/lower.ts  其余七页：model.ts 建模型 d → 原型模块画 → persist.ts 写回
-        │     ├─ pages/thought.ts、pages/ai.ts（指引，接 ai/controller.ts）
+        │     ├─ pages/thought.ts（周规划、星空）→ ui/ideas.ts（想法流）→ idea-editor / idea-side / idea-media / idea-text；pages/ai.ts（指引，接 ai/controller.ts）
         │     └─ draw/proto/phase2.ts → paper-tasks / paper-projects / paper-review / paper-library-r25 / paper-brain-r31
         ├─ ui/*            插件补的交互（task-plus、people、goals、more、map-search……）
         └─ host.ts HOST    原型模块眼里的 document/window
@@ -57,7 +57,7 @@ Obsidian 文件 → metadataCache(frontmatter) + vault.cachedRead(正文)
 今日页动作 → data/write.ts todayActions → writer.frontmatter / body
 其他页：模块直接改 d → lower.touch()（dirty=true）→ 空闲时 flush → persist.commit(d)：与上次快照逐项比较，只写变了的属性/小节；
   新条目建笔记；删除只认 d.trash 里登记的 id（data/trash.ts）
-改想法正文：lower.editIdea → persist.edit → data/idea-edit.ts：写之前先和打开时的正文比对（ADR 18）
+改想法正文：ui/idea-editor.ts（每次输入存草稿）→ lower.editIdea → data/idea-edit.ts：写之前先和打开时的正文比对 → persist.adopt 换模型和快照；撤销走 lower.undoEdit（ADR 18）
 writer（source-obsidian.ts obsidianWriter）→ processFrontMatter / vault.process / renameFile / trashFile
   → Obsidian metadataCache 'changed' → Index.update(path) → emit → view.schedule() → 重画（model() 按新索引重建 d）
 ```
@@ -207,7 +207,8 @@ writer（source-obsidian.ts obsidianWriter）→ processFrontMatter / vault.proc
     位置：`eslint.config.mjs` 文件头与第一块 `rules`；`tsconfig.json` `types`；`src/ai/acp.ts` 文件头的 Node 类型。
 
 18. **改想法正文不走逐项比较，单独写、写前比对**
-    是什么：`lower.editIdea` 排在写回队伍里，经 `writer.edit`（`vault.process`）在同一次读写里比对“打开编辑时的正文”和“现在的正文”，不一样就抛错放弃，返回 `changed`；写成后才用 `processFrontMatter` 改 `tags`，标签没写成就把正文退回去。写完由 `persist.edit` 把模型和快照一起换成新的。笔记不在时返回 `missing`，不新建。
+    是什么：`lower.editIdea` 排在写回队伍里，经 `writer.edit`（`vault.process`）在同一次读写里比对“打开编辑时的正文”和“现在的正文”，不一样就抛错放弃，返回 `changed`；写成后才用 `processFrontMatter` 改 `tags`，标签没写成就把正文退回去。写完由 `persist.adopt` 把模型和快照一起换成新的，`lower` 把索引里那一份也换掉。撤销（`undoEdit`）放回整篇原文，只在这篇后来没再改过时写。笔记不在时返回 `missing`，不新建。
+    界面：`ui/idea-editor.ts` 每次重画前看一眼笔记（`check`）：没动笔就跟着换成新正文，动过笔就停下来让使用者选；没存的字一直在草稿里（`data/idea-drafts.ts`，本机存储）。
     为什么：正文可能要改好几分钟，期间同步或 Obsidian 里都可能改过同一篇；`commit` 只和内存里的快照比，会整篇盖掉。
-    删了会怎样：别处的修改被悄悄覆盖；已删的笔记又被建出来；快照不跟着换的话，下一次 `commit` 会把正文再写一遍。
-    位置：`src/data/idea-edit.ts` `editIdea`；`src/data/persist.ts` `edit`；`src/pages/lower.ts` `editIdea`；检查 `test/check-idea-edit.mjs`。
+    删了会怎样：别处的修改被悄悄覆盖；已删的笔记又被建出来；快照不跟着换的话，下一次 `commit` 会把正文再写一遍；索引不跟着换的话，改动通知到之前的一次重建会带回旧正文。
+    位置：`src/data/idea-edit.ts` `editIdea`、`undoEdit`；`src/data/persist.ts` `adopt`；`src/pages/lower.ts` `writeIdea`；`src/ui/idea-editor.ts`；检查 `test/check-idea-edit.mjs`、`test/check-idea-page.mjs`。

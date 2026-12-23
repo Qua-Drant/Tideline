@@ -117,7 +117,9 @@ try {
   if (d.ui.ideaDate && !d.ideas.some(i => i.created.slice(0, 10) === d.ui.ideaDate)) {
     d.ui.ideaDate = d.ideas[0].created.slice(0, 10);
   }
+  // 想法流不再自动展开第一条：先点开它，才有下面要测的菜单
   wrappedRender();
+  click(root.querySelector('.idea-card-star'));
 
   // 核心回归 1：连续点击「关联来源」(data-action="idea-link") 绝不能重复追加多个 .temporary-menu
   check('连续点击「关联来源」(idea-link) 为声明式单实例切换（1 → 0 → 1），绝不重复追加 .temporary-menu', () => {

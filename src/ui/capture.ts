@@ -12,8 +12,10 @@ import {h, setNodes} from '../draw/dom.ts';
 import {FOLDERS} from '../data/index.ts';
 import {keepEol} from '../data/frontmatter.ts';
 import {stampOf} from '../data/dates.ts';
+import {tagPath, underTag} from '../data/idea-list.ts';
 import {parseTask} from './task-parse.ts';
 import {dayText} from './day-text.ts';
+import type {IdeasUI} from './ideas.ts';
 import type {CompassView} from '../view.ts';
 import type CompassPlugin from '../main.ts';
 
@@ -91,11 +93,11 @@ export function createCapture({view, plugin}: {view: CompassView; plugin: Compas
       const first = words.split('\n')[0].slice(0, 48), tags = tokens.filter(t => t.startsWith('#')).map(t => t.slice(1)), path = unique(FOLDERS.ideas, first);
       await plugin.writer.create(path, '---\n---\n' + text.replace(TOKENS, m => m.startsWith('#') ? '' : m).trim() + '\n');
       await plugin.writer.frontmatter(path, fm => { fm.stage = 'seed'; fm.created = stampOf(plugin.clock()); fm.untitled = true; if (tags.length) fm.tags = tags; });
-      const lui = view.lower?.data?.ui as (Record<string, unknown> & {ideaDate?: string | null; ideaTag?: string | null; idea?: string | null; ideaExpanded?: boolean; ideaFlash?: string | null}) | undefined;
+      const lui = view.lower?.data?.ui as IdeasUI | undefined;
       if (lui) {
         if (lui.ideaDate && lui.ideaDate !== date) lui.ideaDate = null;
-        if (lui.ideaTag && !tags.includes(lui.ideaTag)) lui.ideaTag = null;
-        lui.idea = path; lui.ideaExpanded = true; lui.ideaFlash = path;
+        if (lui.ideaTag && !tags.some(t => underTag(tagPath(t), lui.ideaTag!))) lui.ideaTag = null;
+        lui.ideaQuery = ''; lui.ideaFlash = path;
       }
       undo = () => plugin.writer.trash(path); label = `想法：${first}`;
     } else if (type === 'note') { undo = await appendDay('随手记', `- ${time} ${text.replace(/\n+/g, ' ')}`); label = `随手记：${text}`; view.ui.journalFollow = true; }

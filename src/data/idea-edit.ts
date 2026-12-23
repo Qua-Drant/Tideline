@@ -41,16 +41,18 @@ export function syncTags(tags: readonly string[], before: string, after: string)
 }
 
 // —— 写回 ——
+/** 撤销一次保存要用的：写之前和写完之后的整篇原文；body、tags 是撤销后的正文和标签（标签没动过时是 null） */
+export interface EditUndo { text: string; now: string; body: string; tags: string[] | null }
 /** saved 已保存；changed 打开以后别处改过，没有写（theirs 是现在的正文）；missing 笔记不在了；failed 写入出错，笔记还是原样 */
-export type EditResult = {state: 'saved'; body: string; /** 标签有变化时才有 */ tags: string[] | null} | {state: 'changed'; theirs: string} | {state: 'missing'} | {state: 'failed'; error: unknown};
-class Same extends Error {} // 从 frontmatter 的回调里抛出：标签没变，就不重写属性块
+export type EditResult = {state: 'saved'; body: string; /** 标签有变化时才有 */ tags: string[] | null; undo: EditUndo} | {state: 'changed'; theirs: string} | {state: 'missing'} | {state: 'failed'; error: unknown};
+class Same extends Error {} // 从读写的回调里抛出：不用写，文件原样
 class Changed extends Error { declare theirs: string; constructor(theirs: string){ super('正文在别处改过'); this.theirs = theirs; } }
 const listOf = (v: unknown): string[] => (Array.isArray(v) ? v as unknown[] : v === undefined || v === null || v === '' ? [] : [v]).map(String);
 const lf = (s: string) => s.replace(/\r\n/g, '\n');
 
 /** before：打开编辑时的正文（索引里的样子：去掉首尾空白、换行是 LF）；after：改好的全文 */
 export async function editIdea(writer: Writer, path: string, before: string, after: string): Promise<EditResult>{
-  const want = lf(after).trim(); let original = '', written = '', tags: string[] | null = null;
+  const want = lf(after).trim(); let original = '', written = '', tags: string[] | null = null, old: string[] | null = null;
   try {
     if (!writer.edit) throw new Error('这里不能改正文');
     const found = await writer.edit(path, text => {
@@ -60,14 +62,24 @@ export async function editIdea(writer: Writer, path: string, before: string, aft
     });
     if (!found) return {state: 'missing'};
     try {
-      if (writtenForms(before).size || bodyTags(want).length) await writer.frontmatter(path, fm => { const next = syncTags(listOf(fm.tags), before, want); if (!next) throw new Same(); tags = next; if (next.length) fm.tags = next; else delete fm.tags; });
+      if (writtenForms(before).size || bodyTags(want).length) await writer.frontmatter(path, fm => { const have = listOf(fm.tags), next = syncTags(have, before, want); if (!next) throw new Same(); tags = next; old = have; if (next.length) fm.tags = next; else delete fm.tags; });
     } catch (error) { if (!(error instanceof Same)) {
       // 标签没写成：正文退回去，两边要么都改、要么都没改
       await writer.edit(path, text => text === written ? original : text).catch(() => false); throw error;
     } }
-    return {state: 'saved', body: want, tags};
+    // 标签由 Obsidian 重写了属性块：再读一遍，撤销时才认得出“还是刚才写的样子”
+    let now = written; if (tags) await writer.edit(path, text => { now = text; throw new Same(); }).catch(() => false);
+    return {state: 'saved', body: want, tags, undo: {text: original, now, body: before, tags: old}};
   } catch (error) {
     if (error instanceof Changed) return {state: 'changed', theirs: error.theirs};
     return writer.exists?.(path) === false ? {state: 'missing'} : {state: 'failed', error};
   }
+}
+/** 撤销刚才那次保存：文件还是写完时的样子才整篇还原，又改过就不动 */
+export async function undoEdit(writer: Writer, path: string, undo: EditUndo): Promise<EditResult>{
+  try {
+    if (!writer.edit) throw new Error('这里不能改正文');
+    const found = await writer.edit(path, text => { if (text !== undo.now) throw new Changed(lf(splitFm(text).body).trim()); return undo.text; });
+    return found ? {state: 'saved', body: undo.body, tags: undo.tags, undo: {text: undo.now, now: undo.text, body: '', tags: null}} : {state: 'missing'};
+  } catch (error) { return error instanceof Changed ? {state: 'changed', theirs: error.theirs} : {state: 'failed', error}; }
 }

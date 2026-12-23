@@ -1,10 +1,15 @@
 // 想法页的计算（src/data/idea-list.ts）：标签树、搜索、筛选、排序、星空、热力图。纯 Node，数据全部虚构。
 import assert from 'node:assert/strict';
-import {tagPath, tagsOf, tagMarks, tagTree, tagLines, plainText, queryTerms, findHits, createSearchText, filterIdeas, orderIdeas, litIdeas, placeStars, STAR_SPOTS, LIT_MAX, heatCounts, yearMonths, heatStart} from '../src/data/idea-list.ts';
+import {tagPath, tagsOf, tagMarks, tagTree, tagLines, plainText, queryTerms, findHits, createSearchText, withoutTagLines, filterIdeas, orderIdeas, litIdeas, placeStars, STAR_SPOTS, LIT_MAX, heatCounts, yearMonths, heatStart} from '../src/data/idea-list.ts';
 
 let n = 0, serial = 0; const ok = msg => { n++; console.log('✓', msg); };
 const idea = (created, tags = [], body = '', x = {}) => ({id: `想法/${++serial}.md`, title: '标题' + serial, body, stage: 'seed', tags, created, ...x});
 const ids = l => l.map(i => i.id), flat = (nodes, d = 0) => nodes.flatMap(x => ['  '.repeat(d) + x.name + ' ' + x.count, ...flat(x.kids, d + 1)]);
+
+// —— 只有标签的行 ——
+assert.equal(withoutTagLines('开头\n\n#方法/实验 #生活\n\n结尾', ['方法/实验', '生活']), '开头\n\n结尾'); assert.equal(withoutTagLines('#方法 写在句子里', ['方法']), '#方法 写在句子里');
+assert.equal(withoutTagLines('开头\n#没有登记', ['方法']), '开头\n#没有登记', '不在 tags 里的照样显示'); assert.equal(withoutTagLines('```\n#方法\n```', ['方法']), '```\n#方法\n```', '代码块不动');
+ok('标签已经列在卡片上时，只写着标签的行不再显示');
 
 // —— 标签 ——
 assert.equal(tagPath(' ##读书 / 小说/ '), '读书/小说'); assert.equal(tagPath('/a//b/'), 'a/b'); assert.equal(tagPath(null), '');

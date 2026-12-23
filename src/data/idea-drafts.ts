@@ -8,6 +8,7 @@ interface Store { load(key: string): unknown; save(key: string, value: unknown):
 const isDraft = (v: unknown): v is IdeaDraft => { const x = v as Partial<IdeaDraft> | null; return !!x && typeof x === 'object' && typeof x.before === 'string' && typeof x.text === 'string' && typeof x.tail === 'string' && typeof x.at === 'number'; };
 
 export function createDrafts(store: Store){
+  const movers = new Set<(from: string, to: string) => void>();
   // 每次都从存储里读：开着两个潮线页时，两边看到的是同一份
   const read = (): Map<string, IdeaDraft> => { let raw: unknown = null; try { raw = store.load(DRAFTS_KEY); } catch { /* 读不出来当作没有 */ }
     return new Map(raw && typeof raw === 'object' && !Array.isArray(raw) ? Object.entries(raw).filter((e): e is [string, IdeaDraft] => isDraft(e[1])) : []); };
@@ -21,7 +22,9 @@ export function createDrafts(store: Store){
     /** 笔记或它所在的文件夹改了名 */
     move(from: string, to: string): boolean{ const all = read(); let moved = false;
       for (const [p, x] of [...all]) if (p === from || p.startsWith(from + '/')) { all.delete(p); all.set(to + p.slice(from.length), x); moved = true; }
-      return !moved || write(all); },
+      const ok = !moved || write(all); for (const f of movers) f(from, to); return ok; },
+    /** 改名时也告诉开着的编辑框。返回取消登记的函数 */
+    onMove(f: (from: string, to: string) => void): () => void{ movers.add(f); return () => { movers.delete(f); }; },
   };
 }
 export type IdeaDrafts = ReturnType<typeof createDrafts>;

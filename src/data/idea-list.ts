@@ -28,6 +28,18 @@ export function tagMarks(text: string, start = true): TagMark[]{
   return out;
 }
 
+/** 去掉只写着标签的行：这些标签已经列在卡片第一行，不用再显示一遍。代码块里的不动 */
+export function withoutTagLines(body: string, tags: readonly string[]): string{
+  if (!tags.length || !body.includes('#')) return body;
+  const own = new Set(tags.map(tagPath)), lines = body.split('\n'); let fence = '';
+  const kept = lines.filter(l => {
+    const f = /^\s*(`{3,}|~{3,})/.exec(l)?.[1]; if (f && (!fence || f.startsWith(fence))) { fence = fence ? '' : f; return true; } if (fence) return true;
+    const marks = tagMarks(l); if (!marks.length || !marks.every(m => own.has(m.path))) return true;
+    let at = 0, rest = ''; for (const m of marks) { rest += l.slice(at, m.at); at = m.end; } return !!(rest + l.slice(at)).trim();
+  });
+  return kept.length === lines.length ? body : kept.join('\n').replace(/\n{3,}/g, '\n\n').trim();
+}
+
 export interface TagNode { path: string; /** 最后一层的名字 */ name: string; /** 有几条想法带它或它下面的标签（一条只算一次） */ count: number; kids: TagNode[] }
 /** 标签树：父标签没人直接用也会出现；extra 是配置里有、还没有想法用的标签。条数多的在前，一样多按名字 */
 export function tagTree(ideas: readonly Pick<IdeaRow, 'tags'>[], extra: readonly string[] = []): TagNode[]{
@@ -84,11 +96,11 @@ export function findHits(text: string, terms: readonly string[]): [number, numbe
   for (const [a, b] of all) { const last = out[out.length - 1]; if (last && a <= last[1]) last[1] = Math.max(last[1], b); else out.push([a, b]); }
   return out;
 }
-/** 搜的是标题（有标题的才算，没有标题的 title 只是文件名）和正文。按 id 记住去掉记号后的文字，正文没变就不重算 */
+/** 搜的是标题（有标题的才算，没有标题的 title 只是文件名）和正文里显示出来的字。按 id 记住去掉记号后的文字，正文没变就不重算 */
 export function createSearchText(): (i: IdeaRow) => string{
-  const memo = new Map<string, {title: string; body: string; text: string}>();
-  return i => { const title = i.untitled ? '' : i.title, hit = memo.get(i.id); if (hit && hit.body === i.body && hit.title === title) return hit.text;
-    const text = (title ? title + '\n' : '') + plainText(i.body); memo.set(i.id, {title, body: i.body, text}); return text; };
+  const memo = new Map<string, {title: string; body: string; tags: string; text: string}>();
+  return i => { const title = i.untitled ? '' : i.title, tags = i.tags.join('\n'), hit = memo.get(i.id); if (hit && hit.body === i.body && hit.title === title && hit.tags === tags) return hit.text;
+    const text = (title ? title + '\n' : '') + plainText(withoutTagLines(i.body, tagsOf(i))); memo.set(i.id, {title, body: i.body, tags, text}); return text; };
 }
 
 // —— 筛选与排序 ——

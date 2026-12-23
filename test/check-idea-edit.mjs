@@ -14,7 +14,7 @@ import {Index} from '../src/data/index.ts';
 import {buildModel} from '../src/data/model.ts';
 import {createPersist} from '../src/data/persist.ts';
 import {bodyOf} from '../src/data/frontmatter.ts';
-import {bodyTags, editIdea, joinTail, splitTail, syncTags} from '../src/data/idea-edit.ts';
+import {bodyTags, editIdea, joinTail, splitTail, syncTags, undoEdit} from '../src/data/idea-edit.ts';
 import {createDrafts, DRAFTS_KEY} from '../src/data/idea-drafts.ts';
 import {stampOf} from '../src/data/dates.ts';
 import {syncList} from '../src/ui/keyed.ts';
@@ -61,7 +61,10 @@ const FM = 'stage: growing\ntags: [属性里的, 旧]\ncreated: "2026-01-02 03:0
   v = open('#旧 字\n'); v.failNext(P); const {edit} = v.writer; let calls = 0; v.writer.edit = (...a) => { if (++calls === 2) throw new Error('磁盘满了'); return edit(...a); }; r = await editIdea(v.writer, P, '#旧 字', '#新 字'); assert.equal(r.state, 'failed');
   r = await editIdea(v.writer, P, '#旧 字', '#新 字'); assert.equal(r.state, 'saved'); assert.deepEqual(v.source.frontmatter(P).tags, ['属性里的', '新']); assert(v.files.get(P).endsWith('---\n#新 字\n'));
   v = open('字\n'); was = v.files.get(P); v.writer.edit = async () => { throw new Error('磁盘满了'); }; r = await editIdea(v.writer, P, '字', '改'); assert.equal(r.state, 'failed'); assert.equal(v.files.get(P), was);
-  console.log('✓ 别处改过、笔记不在了、写入出错：说得清是哪一种，不覆盖，不留半截，能再存一次');
+  // 撤销：整篇逐字节还原，包括被 Obsidian 重写过的属性块；又改过就不动
+  for (const [body, to, fm] of [['#旧 字\r\n\r\n', '#新 字', FM.replace('tags: [', 'tags:   [')], ['#旧\n', '字', 'tags: 旧\n后面的: 1\n'], ['字', '改', FM]]) { v = open(body, fm); was = v.files.get(P); r = await editIdea(v.writer, P, bodyOf(was).trim(), to); assert.notEqual(v.files.get(P), was); const u = await undoEdit(v.writer, P, r.undo); assert.equal(u.state, 'saved'); assert.equal(v.files.get(P), was); assert.equal(u.body, bodyOf(was).trim()); }
+  v = open('字\n'); r = await editIdea(v.writer, P, '字', '改'); v.files.set(P, v.files.get(P) + '又加一句\n'); was = v.files.get(P); assert.equal((await undoEdit(v.writer, P, r.undo)).state, 'changed'); assert.equal(v.files.get(P), was); v.files.delete(P); assert.equal((await undoEdit(v.writer, P, r.undo)).state, 'missing');
+  console.log('✓ 别处改过、笔记不在了、写入出错：说得清是哪一种，不覆盖，不留半截，能再存一次；撤销时整篇还原');
 }
 
 const load = async files => { const v = memVault(files), index = new Index(v.source); await index.build(); const persist = createPersist(v.writer), d = buildModel(index, {date: TODAY, time: NOW}, null); persist.reset(d); return {...v, index, persist, d}; };
@@ -74,9 +77,10 @@ const load = async files => { const v = memVault(files), index = new Index(v.sou
   for (const [k, t] of all) if (k !== P) assert.equal(v.files.get(k), t, k);
   for (const s of ['false', '"true"', '1', '']) assert(!('pinned' in (await load([[P, `---\npinned: ${s}\n---\n字`]])).d.ideas[0]), s);
   // 改正文以后模型和快照一致：下一次写回什么也不做，也不会把标签写回去
-  const r = await v.persist.edit(v.d, P, '#旧 字', '#新 字'); assert.equal(r.state, 'saved'); assert.deepEqual([i.body, i.tags, i.tag], ['#新 字', ['属性里的', '新'], '属性里的']); assert.equal(v.persist.pending(v.d), false); const now = v.files.get(P); assert.equal(await v.persist.commit(v.d), 0); assert.equal(v.files.get(P), now);
+  const edit = async (a, b) => { const r = await editIdea(v.writer, P, a, b); assert.equal(r.state, 'saved'); v.persist.adopt(v.d, P, r); };
+  await edit('#旧 字', '#新 字'); assert.deepEqual([i.body, i.tags, i.tag], ['#新 字', ['属性里的', '新'], '属性里的']); assert.equal(v.persist.pending(v.d), false); const now = v.files.get(P); assert.equal(await v.persist.commit(v.d), 0); assert.equal(v.files.get(P), now);
   // 别的改动正等着写：各写各的
-  i.stage = 'ready'; await v.persist.edit(v.d, P, '#新 字', '再改'); assert.equal(v.persist.pending(v.d), true); await v.persist.commit(v.d); assert.equal(v.source.frontmatter(P).stage, 'ready'); assert.deepEqual(v.source.frontmatter(P).tags, ['属性里的']); assert(v.files.get(P).endsWith('---\n再改\n')); assert(v.files.has(P));
+  i.stage = 'ready'; await edit('#新 字', '再改'); assert.equal(v.persist.pending(v.d), true); await v.persist.commit(v.d); assert.equal(v.source.frontmatter(P).stage, 'ready'); assert.deepEqual(v.source.frontmatter(P).tags, ['属性里的']); assert(v.files.get(P).endsWith('---\n再改\n')); assert(v.files.has(P));
   console.log('✓ 置顶：写 pinned: true，取消时删键；改完正文，模型、快照和笔记一致，别的笔记一个字节不动');
 
   assert.equal(stampOf({date: '2026-01-02', time: '03:04', seconds: '05'}), '2026-01-02 03:04:05'); assert.equal(stampOf({date: '2026-01-02', time: '03:04'}), '2026-01-02 03:04');
@@ -125,6 +129,9 @@ const load = async files => { const v = memVault(files), index = new Index(v.sou
   v.files.set(P, v.files.get(P).replace('甲写的', '同步来的')); await tell(P); const was = v.files.get(P); assert.equal((await lower.editIdea(P, '甲写的', '我的')).state, 'changed'); await lower.settle(); assert.equal(v.files.get(P), was); assert.equal(idea(P).body, '同步来的');
   // 前面排着的写回失败：照常提示，改正文不受影响，下次补上失败的那处
   idea('想法/b.md').stage = 'parked'; lower.touch(); v.failNext('想法/b.md'); assert.equal((await lower.editIdea(P, '同步来的', '我的')).state, 'saved'); assert.match(said.at(-1), /写回失败/); await lower.settle(); assert.equal(fm('想法/b.md').stage, 'parked'); assert.equal(idea(P).body, '我的');
+  // 保存以后撤销，模型跟着回来；索引还没收到通知时，别的笔记引起的重建也不会带回旧正文
+  const r = await lower.editIdea(P, '我的', '#新的 我的'); assert.deepEqual(idea(P).tags, ['属性里的', '新的']); assert.equal((await lower.undoEdit(P, r.undo)).state, 'saved'); assert.deepEqual([idea(P).body, idea(P).tags], ['我的', ['属性里的']]); await lower.settle(); assert.deepEqual(fm(P).tags, ['属性里的']);
+  { const real = subs.splice(0); await lower.editIdea(P, '我的', '慢通知'); subs.push(...real); await tell('想法/b.md'); lower.model(); assert.equal(idea(P).body, '慢通知'); await tell(P); await lower.editIdea(P, '慢通知', '我的'); }
   assert.equal(v.files.has('想法/我的.md'), false); console.log('✓ 写回队伍：和别的改动、索引的回声、写回失败碰到一起，两边都不丢');
 
   // 没有标题的想法，在别处也用第一句话称呼；记一笔写的属性

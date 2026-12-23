@@ -5,7 +5,6 @@
 import {FOLDERS, linkName} from './index.ts';
 import {splitFm, keepEol} from './frontmatter.ts';
 import {cleanTag} from './ideas.ts';
-import {editIdea} from './idea-edit.ts';
 import type {EditResult} from './idea-edit.ts';
 import type {
   EntityKind, Frontmatter, LibraryMeta, Model, ModelGoal, ModelIdea, ModelLibraryItem, ModelPerson, ModelProject, ModelStation, ModelTask, SavedViewFilter, Writer,
@@ -158,12 +157,11 @@ export function createPersist(writer: Writer){
       }
       return false;
     },
-    // 只改一条想法的正文（和正文里的标签），写之前比对（idea-edit.ts）。写成后模型和快照一起换成新的，下一次 commit 不会再写一遍
-    async edit(d: Model, id: string, before: string, after: string): Promise<EditResult>{
-      const r = await editIdea(writer, id, before, after), idea = d.ideas.find(i => i.id === id); if (r.state !== 'saved' || !idea) return r;
+    // 一条想法的正文（和正文里的标签）已经由 idea-edit.ts 写进笔记：模型和快照一起换成新的，下一次 commit 不会再写一遍
+    adopt(d: Model, id: string, r: EditResult & {state: 'saved'}){
+      const idea = d.ideas.find(i => i.id === id); if (!idea) return;
       idea.body = r.body; if (r.tags) { idea.tags = r.tags; idea.tag = r.tags[0] || null; }
       const was = last?.ideas.get(id); if (was) { const s = specs(d).ideas, now = s.body(idea), fm = r.tags ? {...was.fmObj, tags: s.fm(idea).tags} : was.fmObj; last!.ideas.set(id, {...was, body: snap(now), bodyObj: now, fm: snap(fm), fmObj: fm}); }
-      return r;
     },
     // 每次操作之后调用：把变化写回笔记。返回写了几处
     // 删除只认 d.trash 里登记过的 id（P2-10，trash.ts）

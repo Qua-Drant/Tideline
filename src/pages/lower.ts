@@ -18,7 +18,8 @@ import {dropTasks} from '../data/trash.ts';
 import {HOST} from '../host.ts';
 import type {CompassView} from '../view.ts';
 import type {Model} from '../data/types.ts';
-import type {EditResult} from '../data/idea-edit.ts';
+import {editIdea, undoEdit} from '../data/idea-edit.ts';
+import type {EditResult, EditUndo} from '../data/idea-edit.ts';
 // 原型模块（paper-tasks.js 撤销“加任务”）经它拿掉任务并登记删除（P2-10，复制原型时的改写）
 HOST.dropTasks = dropTasks;
 
@@ -101,12 +102,13 @@ export function createLower(view: CompassView){
     return writing;
   }
   // 改一条想法的正文：排在写回的队伍里，前面没写完的先写；写的时候别的写回等它
-  async function editIdea(id: string, before: string, after: string): Promise<EditResult>{
+  async function writeIdea(id: string, run: () => Promise<EditResult>): Promise<EditResult>{
     const busy = () => writing, settled = async () => { while (busy()) await busy()!.catch(() => 0); };
     await settled(); if (dirty) await flush().catch(() => 0); // 失败已提示过，不影响改这一条
     while (busy()) await settled();
     if (!d || closed) return {state: 'failed', error: new Error('页面已关闭')};
-    const job = persist.edit(d, id, before, after);
+    // 索引里那一份也先换成新的：Obsidian 的改动通知要过一会儿才到，其间别的笔记引起的重建不能把旧正文带回来
+    const job = run().then(r => { if (r.state === 'saved') { persist.adopt(d!, id, r); const x = plugin.index.ideas.get(id); if (x) Object.assign(x, {body: r.body}, r.tags ? {tags: r.tags} : null); } return r; });
     writing = job.then(r => r.state === 'saved' ? 1 : 0).finally(() => { writing = null; if (closed) return; if (dirty) scheduleWrite(); else if (version !== plugin.index.version) view.render(true); });
     await writing; return job;
   }
@@ -153,7 +155,8 @@ export function createLower(view: CompassView){
     // 改完模型马上写回、等写完（今日页完成任务用：它的画面读索引，要等笔记写好）
     async settle(){ if (closed) return; dirty = true; revision++; window.clearTimeout(timer);
       for (let i = 0; i < 3 && (writing || dirty); i++) { try { await (writing || flush()); } catch { return; } } },
-    editIdea,
+    editIdea: (id: string, before: string, after: string) => writeIdea(id, () => editIdea(plugin.writer, id, before, after)),
+    undoEdit: (id: string, undo: EditUndo) => writeIdea(id, () => undoEdit(plugin.writer, id, undo)),
     // nav：只有版式与模型仍有效时，才直接露出已经画好的页面。
     render(page: string, nav: boolean, width: number, height: number){
       const m = model(); p2 ??= createPhase2(core);

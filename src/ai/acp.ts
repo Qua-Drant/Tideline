@@ -425,7 +425,7 @@ export function createAcpSession({provider, cwd, model, effort, mode, lists, cur
       let spot: Spot | null = loc;
       if (loc) try { if (!disk) throw new Error('仓库根解析不了'); spot = disk.follow(loc); } catch { if (write) return refuse('说不准这个文件实际在哪里，不改'); unsure = true; spot = {...loc, unsure}; p = {...p, decision: 'ask', reason: p.reason || '说不准实际在哪里，先问', paths: p.paths ?? [t.path]}; }
       spots.push(spot); if (!spot || !loc || spot.at === loc.at) continue;
-      moved = true; const path = spot.rel ?? spot.at; p = stricter(p, policy(tool === 'Read' || write ? tool : t.scope ? 'LS' : 'Read', t.scope ? {path} : {file_path: path}));
+      moved = true; const path = spot.rel ?? spot.at; p = stricter(p, policy(tool === 'Read' || write ? tool : t.scope ? 'LS' : 'Read', t.scope ? {path} : {file_path: path || spot.at}));
     }
     if (moved) { p = {...p, paths: spots.map((s, k) => s ? s.rel ?? s.at : p.paths?.[k] ?? '')}; let k = 0; for (const key of ['file_path', 'notebook_path'] as const) if (input[key]) { const s = spots[k++]; if (s) input = {...input, [key]: s.at}; } }
     return {p, input, spots, unsure, moved};
@@ -492,7 +492,7 @@ export function createAcpSession({provider, cwd, model, effort, mode, lists, cur
       const answer = await ask({tool: tc.tool, input: j ? j.input : tc.other && bare ? all.raw ?? {} : tc.input, policy: p.kind === 'other' || tc.other ? {...p, kind: 'other'} : p, reason: unnamed ? '代理没有说明是哪个文件' : p.reason || title || '', diff, title, ...(many ? {files} : {})});
       if (token.cancelled) return {outcome: {outcome: 'cancelled'}};
       // 判断过的位置有一个换了就不算数；读取时说不准在哪里的没有可核对的
-      const kept = !j || (p.kind !== 'write' && files.length < 2) || j.spots.every(s => s ? s.unsure || settled(s) : p.kind !== 'write');
+      const kept = !j || j.spots.every(s => s ? s.unsure || settled(s) : p.kind !== 'write');
       if (answer === 'deny' || !kept) return reject();
       if (answer === 'session') grant(p);
       return allow(false);

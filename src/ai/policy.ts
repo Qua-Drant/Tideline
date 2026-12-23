@@ -67,7 +67,7 @@ export function locate(p: string | null | undefined, root: string): {at: string;
   const back = absPath(rel, root);
   return back !== null && relPath(back, root) === rel ? {at: back, rel} : null;
 }
-// 一个名单项（文件夹以 / 结尾，或单个文件）是否覆盖 p；scope=true 时，p 是“要搜索的范围”，范围包含了名单项也算
+// 一个名单项（文件夹以 / 结尾，或单个文件）是否覆盖 p；scope=true 时，p 是一个范围（要搜索的，或要删除、移动的文件夹），范围包含了名单项也算
 function hits(p: string, item: string, scope: boolean): boolean{
   const a = plain(p), b = plain(folder(item));
   if (b.endsWith('/')) return a === b.slice(0, -1) || a.startsWith(b) || (scope && (a === '' || b.startsWith(a.replace(/\/?$/, '/'))));
@@ -128,7 +128,9 @@ export function decide({tool, input = {}, root, lists = DEFAULT_LISTS, mode = 'c
     if (mode === 'read') return res('deny', '这一段对话是只读的', {kind: 'write'});
     const ts = targets(tool, input, root).map(t => relPath(t.path, root));
     if (ts.some(r => r === null)) return res('deny', '不能改仓库之外的文件', {kind: 'write'});
-    const blocked = ts.flatMap(r => anyHit(r as string, L.noWrite, false));
+    if (ts.includes('')) return res('deny', '不能动整个仓库', {kind: 'write'});
+    // 目标是文件夹时（删除、移动），里面含有名单项也算
+    const blocked = ts.flatMap(r => anyHit(r as string, L.noWrite, true));
     if (blocked.length) return res('deny', `“${folder(blocked[0])}”在不能改的名单里`, {kind: 'write', paths: ts});
     if (mode === 'auto' && ts.length && ts.every(r => anyHit(r as string, L.autoWrite, false).length)) return res('allow', '允许直接改的文件夹', {kind: 'write', paths: ts});
     return res('ask', '改文件前先确认', {kind: 'write', paths: ts});

@@ -117,6 +117,33 @@ await ok('同一个文件的几种写法、正文里像路径或补丁的字：�
       assert.equal((await s.use({request})).got, 'allow', `${id} ${JSON.stringify(request)}`); s.session.close(); }
 });
 
+// —— 目标是文件夹 ——
+const DIRS = {...LISTS, noWrite: ['.obsidian/', '潮线/配置.md', '项目/合同.md', '归档/甲/封存/'], autoWrite: ['收件箱/', '项目/', '归档/']};
+await ok('删除、移动文件夹：里面有不能改的就拒绝，整个仓库也是；写的位置和实际位置都这样判', async () => {
+  const wrong = [], del = p => ({kind: 'delete', rawInput: {path: abs(p)}, locations: at([p])}), move = (a, b) => ({kind: 'move', rawInput: {source_path: abs(a), destination_path: abs(b)}});
+  links.set('X:/Vault/别名', 'X:/Vault/项目'); links.set('X:/Vault/根', 'X:/Vault');
+  try { for (const id of IDS) for (const mode of ['confirm', 'auto']) { const s = await open(id, mode, DIRS);
+    for (const [what, request, want] of [['删文件夹', del('项目'), 'deny'], ['带末尾斜杠', del('项目/'), 'deny'], ['大小写与 .. 写法', {kind: 'delete', rawInput: {path: 'x:/VAULT/收件箱/../项目'}}, 'deny'], ['往上隔一层', del('归档'), 'deny'], ['名单项是文件夹', del('归档/甲'), 'deny'], ['移动的源', move('项目', '收件箱/项目'), 'deny'], ['移动的目标', move('收件箱/项目', '项目'), 'deny'],
+      ['整个仓库', {kind: 'delete', rawInput: {path: CWD}}, 'deny'], ['整个仓库（写成 .）', {kind: 'delete', rawInput: {path: '.'}}, 'deny'], ['实际是那个文件夹的链接', del('别名'), 'deny'], ['实际是仓库根的链接', del('根'), 'deny'], ['几个里的最后一个', {kind: 'delete', locations: at(['收件箱/甲.md', '项目'])}, 'deny'],
+      ['里面没有不能改的', del('收件箱/旧'), mode === 'auto' ? 'allow' : 'ask'], ['名字开头相同的别的文件夹', del('项目二'), 'ask'], ['名单项旁边的普通文件', del('项目/别的.md'), mode === 'auto' ? 'allow' : 'ask'], ['改名单项旁边的普通文件', {kind: 'edit', locations: at(['项目/别的.md'])}, mode === 'auto' ? 'allow' : 'ask'],
+    ]) { const r = await s.use({request}); if (r.got !== want) wrong.push(`${id}·${mode}·${what}：应 ${want}，得 ${r.got}`); }
+    s.session.close();
+    const t = await open(id, mode, {askRead: [], noWrite: [], autoWrite: ['收件箱/']}), r = await t.use({request: del('.')}); if (r.got !== 'deny') wrong.push(`${id}·${mode}·名单为空时删整个仓库：${r.got}`); t.session.close(); }
+  } finally { links.clear(); }
+  assert.deepEqual(wrong.slice(0, 16), [], `共 ${wrong.length} 项`);
+});
+await ok('数组里每一项的普通字段、记录里的普通字段：不当成文件名；以路径为键的照认', async () => {
+  const wrong = [], range = {start: 1, end: 2};
+  for (const id of IDS) { const s = await open(id, 'auto');
+    for (const more of [{edits: [{range, new_text: 'b'}]}, {edits: [{range, options: {}}]}, {edits: [{range, options: {force: true}, newText: 'b'}]}, {changes: [{range, text: 'b'}]}, {files: [{path: G, stats: {added: 1}}]}, {fileChanges: [{path: G, meta: {}}]}, {edits: {range, new_text: 'b'}}, {changes: {range, text: 'b'}}, {files: {path: G, stats: {}}}])
+      { const r = await s.use({request: {kind: 'edit', rawInput: {file_path: G, ...more}, content: [diff(G)]}}); if (r.got !== 'allow') wrong.push(`${id} ${JSON.stringify(more)}：${r.got} ${JSON.stringify(r.shown)}`); }
+    for (const more of [{changes: {[B]: {type: 'update'}}}, {files: {[B]: 'x'}}, {changes: {[B]: {}, version: 1}}, {files: [{file_path: B, stats: {}}]}, {files: [{edits: [{path: B, range}]}]}])
+      { const r = await s.use({request: {kind: 'edit', rawInput: {file_path: G, ...more}}}); if (r.got !== 'deny') wrong.push(`${id} ${JSON.stringify(more)}：${r.got}`); }
+    const u = await open(id, 'auto', {...LISTS, noWrite: ['LICENSE']}), r = await u.use({request: {kind: 'edit', rawInput: {file_path: G, changes: {LICENSE: {type: 'update'}}}}}); if (r.got !== 'deny') wrong.push(`${id} 没有扩展名的文件：${r.got}`);
+    u.session.close(); s.session.close(); }
+  assert.deepEqual(wrong, []);
+});
+
 // —— 请求只有编号或只有参数 ——
 await ok('请求只有编号：按同一个编号的通知认，六家都一样；命令在只读档拒绝，其余出卡片并写明', async () => {
   const wrong = []; for (const id of IDS) for (const mode of MODES) { const s = await open(id, mode);
@@ -162,6 +189,12 @@ await ok('等回答时其中任何一个文件换了位置：拒绝，读也一�
   const wrong = [], set = ['想法/a.md', '项目/b.md', '日记/c.md'];
   for (const id of IDS) for (const [how, shapes] of [['改', WRITE], ['读', READ]]) for (const moved of [null, ...set]) { const s = await open(id); s.during = () => { if (moved) links.set('X:/Vault/' + moved.split('/')[0], 'X:/Vault/别处'); };
     const r = await s.use(shapes[id](set), 'once'); links.clear(); if (r.got !== 'ask' || r.passed !== !moved) wrong.push(`${id}·${how}·换了 ${moved}：${r.got} ${r.passed}`); s.session.close(); }
+  assert.deepEqual(wrong, []);
+});
+await ok('读、搜索单个位置，等回答时换了：拒绝；没换的照常', async () => {
+  const wrong = []; for (const id of IDS) for (const [what, shape] of [['读', READ[id](['日记/c.md'])], ['搜索', {request: {...(id === 'claude' ? {_meta: {claudeCode: {toolName: 'Grep'}}} : {}), kind: 'search', title: '搜', rawInput: {pattern: 'x', path: '日记'}}}]]) for (const moved of [false, true]) {
+    const s = await open(id); s.during = () => { if (moved) links.set('X:/Vault/日记', 'X:/Vault/别处'); }; const r = await s.use(shape, 'session'); links.clear();
+    if (r.got !== 'ask' || r.passed === moved || (moved && s.session.allowed.size)) wrong.push(`${id}·${what}·${moved ? '换了' : '没换'}：${r.got} ${r.passed} ${[...s.session.allowed]}`); s.session.close(); }
   assert.deepEqual(wrong, []);
 });
 await ok('写法经过链接：按实际位置判断，其中一个指向不能改的地方就拒绝', async () => {

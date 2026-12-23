@@ -13,7 +13,7 @@ const PATHS = new Set(['path', 'paths', 'filepath', 'filepaths', 'filename', 'fi
 // 也可能装着一段正文的参数名：只有一行字的才当路径
 const MAYBE = new Set(['file', 'files', 'source', 'target', 'from', 'to']);
 const PATCHES = new Set(['input', 'patch', 'patchtext', 'diff', 'unifieddiff']);
-// 以路径为键的对象：{changes: {'想法/a.md': {…}}}
+// 以路径为键的对象：{changes: {'想法/a.md': {…}}}。只看参数本身就是对象的；数组里的每一项是一条记录，它的键是字段名
 const KEYED = new Set(['changes', 'filechanges', 'files', 'edits']);
 // from、to 一类也可能是人或网址：单凭它们和一段正文，不算要改文件（发消息的工具也有 to 和 content）
 const VAGUE = new Set(['source', 'target', 'from', 'to']);
@@ -43,12 +43,14 @@ export function patchPaths(text: string): string[]{
 function rawPaths(raw: unknown): {paths: string[]; writes: boolean}{
   const paths: string[] = []; let writes = false, clear = false;
   const add = (p: string, k = '') => { paths.push(p); if (!VAGUE.has(k)) clear = true; };
-  const take = (k: string, v: unknown): void => {
+  const take = (k: string, v: unknown, listed = false): void => {
     if (WRITES.has(k) && v !== undefined && v !== null) writes = true;
     if (typeof v === 'string') { if (PATCHES.has(k)) { const inside = patchPaths(v); if (inside.length) writes = true; for (const p of inside) add(p); } if (v && !web(v) && (PATHS.has(k) || (MAYBE.has(k) && !/[\r\n]/.test(v)))) add(v, k); }
-    else if (Array.isArray(v)) for (const x of v) take(k, x);
+    else if (Array.isArray(v)) for (const x of v) take(k, x, true);
     else if (v && typeof v === 'object') {
-      for (const [q, x] of Object.entries(v)) { const name = plain(q); if (KEYED.has(k) && !PATHS.has(name) && !MAYBE.has(name) && !WRITES.has(name) && (/[\\/.]/.test(q) || (x && typeof x === 'object'))) add(q); take(name, x); }
+      // 键里没有 / 或 . 的（LICENSE），要整个对象都像以路径为键才算：没有认得的字段名，值都是对象
+      const field = (q: string) => [PATHS, MAYBE, WRITES].some(x => x.has(plain(q))), pure = Object.entries(v).every(([q, x]) => !field(q) && x && typeof x === 'object' && !Array.isArray(x));
+      for (const [q, x] of Object.entries(v)) { if (KEYED.has(k) && !listed && !field(q) && (pure || /[\\/.]/.test(q))) add(q); take(plain(q), x); }
       // 只给新名字的改名：新名字在原来的文件夹里
       const o = v as Record<string, unknown>, to = o.new_name ?? o.newName, from = o.path ?? o.file_path ?? o.filePath; if (typeof to === 'string' && to && typeof from === 'string') { writes = true; add(/[\\/]/.test(to) ? to : from.replace(/[^\\/]*$/, '') + to); }
     }

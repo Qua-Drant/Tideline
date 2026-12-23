@@ -85,7 +85,14 @@ for (const listed of [false, true]) {
   const mine = p.d.ideas.find(i => i.id === own); mine.tags = ['自己的标签', '仅导入']; p.page.render(); await p.persist.commit(p.d);
   const last = p.vault.source.frontmatter(FOLDERS.config).ideaTags || []; assert(last.includes('仅导入')); assert(!last.includes('阅读/小说')); p.close();
 }
-console.log('✓ 打开思索页、再改别的配置之后，只在导入的想法里出现的标签都不进配置；自己另外用到的照常写');
+{ // 配置里原有的标签，写法没有统一过的：一个不少，写法和次序不变
+  const base = sandboxFiles(), mine0 = [...new Set([...(await load(Object.entries(base))).index.ideas.values()].flatMap(i => i.tags))], odd = ['Ⅳ类', '#井号', 'IV类', ' 前后空格 ', ...mine0, 'ＡＢ', '两  个空格'], [, fmText, rest] = /^---\n([\s\S]*?)\n---\n([\s\S]*)$/.exec(base[FOLDERS.config]);
+  base[FOLDERS.config] = `---\n${YAML.stringify({...YAML.parse(fmText), ideaTags: odd})}---\n${rest}`; const p = await open([...Object.entries(base), ...imported]), before = p.vault.files.get(FOLDERS.config), tags = () => p.vault.source.frontmatter(FOLDERS.config).ideaTags;
+  assert.equal(p.persist.pending(p.d), false, '打开思索页就算有改动'); await p.persist.commit(p.d); assert.equal(p.vault.files.get(FOLDERS.config), before, '打开思索页后配置变了');
+  p.d.lists.push({id: '新清单', title: '新清单', archived: false}); p.page.render(); await p.persist.commit(p.d); assert.deepEqual(tags(), odd);
+  p.d.ideas.find(i => !i.imported).tags.push('新的标签'); p.page.render(); await p.persist.commit(p.d); assert.deepEqual(tags(), [...odd, '新的标签']); p.close();
+}
+console.log('✓ 打开思索页、再改别的配置之后，只在导入的想法里出现的标签都不进配置；自己另外用到的照常写，配置里原有的写法不变');
 
 {
   const p = await open([...Object.entries(sandboxFiles()), ...imported]), card = id => p.root.querySelectorAll('.idea-card').find(x => x.dataset.ideaCard === id);

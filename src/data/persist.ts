@@ -122,12 +122,12 @@ function linkMerges(d: Model, kind: EntityKind, path: string, spelled: Map<strin
 /** 写一次可能要做的几件事（按顺序做，失败的记下路径） */
 interface Job { path: string; run(): Promise<unknown> }
 
-// 写进配置的想法标签：只在导入的想法里出现、配置里原来也没有的不写（思索页会把所有想法的标签并进 d.ideaTags）
+// 写进配置的想法标签：只在导入的想法里出现、配置里原来也没有的不写。思索页会把所有想法的标签并进 d.ideaTags，而且统一成 cleanTag 的写法，所以按那种写法比；配置里原有的照原来的写法和次序留着
 function ownIdeaTags(d: Model): string[]{
-  const all = [...(d.ideaTags || [])]; if (!d.configIdeaTags) return all;
-  const names = (of: ModelIdea[]) => new Set(of.flatMap(i => [i.tag, ...(i.tags || [])]).flatMap(t => t ? [t, cleanTag(t)] : []));
-  const mine = names(d.ideas.filter(i => !i.imported)), theirs = names(d.ideas.filter(i => i.imported)), had = new Set(d.configIdeaTags);
-  return all.filter(t => had.has(t) || mine.has(t) || !theirs.has(t));
+  const all = [...(d.ideaTags || [])], old = d.configIdeaTags; if (!old) return all;
+  const names = (of: ModelIdea[]) => new Set(of.flatMap(i => [i.tag, ...(i.tags || [])]).map(cleanTag));
+  const mine = names(d.ideas.filter(i => !i.imported)), theirs = names(d.ideas.filter(i => i.imported)), had = new Set(old.map(cleanTag)), now = new Set(all.map(cleanTag));
+  return [...old.filter(t => !cleanTag(t) || now.has(cleanTag(t))), ...[...now].filter(t => t && !had.has(t) && (mine.has(t) || !theirs.has(t)))];
 }
 
 export function createPersist(writer: Writer){

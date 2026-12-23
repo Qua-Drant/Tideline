@@ -148,7 +148,7 @@ export function createPersist(writer: Writer){
       else if (left === undefined || !await writer.edit?.(path, cur => { if (cur !== left) throw new Error(CLASH); return text; })) throw new Error(CLASH);
       unmade.delete(path); made();
     } catch (e) {
-      const raw = e instanceof Error ? e.message : String(e), why = /already exists/i.test(raw) ? CLASH : raw || '写入出错';
+      const raw = e instanceof Error ? e.message : String(e), why = (e as {code?: unknown} | null)?.code === 'EEXIST' || /already exists|\bEEXIST\b|已存在/i.test(raw) ? CLASH : raw || '写入出错';
       // 只有这时候认得出半份是自己留的：动笔前那里没有笔记（或者是自己上次留的），不是同名，断掉后马上就在。过后才出现的一律不算
       const now = why !== CLASH && writer.exists?.(path) ? await peek(path) : undefined;
       unmade.set(path, {why, ...(now !== undefined && (now === left || text.startsWith(now)) ? {left: now} : null)}); throw e;

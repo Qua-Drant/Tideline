@@ -230,7 +230,7 @@ console.log('✓ 重载模型保留未知清单名，其他修改不会清空关
   const start = async () => { const v = memVault(Object.entries(sandboxFiles())), ix = new Index(v.source); await ix.build(); const m = buildModel(ix, {date: TODAY, time: NOW}, null), per = createPersist(v.writer); per.reset(m); return {v, m, per, mine: () => [...v.files.keys()].filter(k => k.startsWith('想法/买菜')).sort()}; };
   const idea = (body, x = {}) => ({id: 'new-' + body.length, title: '买菜', body, stage: 'seed', review: false, tag: '', tags: [], created: `${TODAY} ${NOW}:07`, untitled: true, projectIds: [], ...x}), P = '想法/买菜.md', P2 = '想法/买菜 2.md';
   /** 下一次新建写到一半断掉：磁盘上留下 half(全文)；返回 null 就什么也不留 */
-  const cut = (v, half, message = '断了') => { const f = v.writer.create; v.writer.create = async (p, text) => { v.writer.create = f; const h = half(text); if (h !== null) v.files.set(p, h); throw new Error(message); }; };
+  const cut = (v, half, message = '断了') => { const f = v.writer.create; v.writer.create = async (p, text) => { v.writer.create = f; const h = half(text); if (h !== null) v.files.set(p, h); throw message instanceof Error ? message : new Error(message); }; };
   console.error = () => {};
   try {
     { const {v, m, per} = await start(); m.ideas.unshift(idea('买菜\n鸡蛋', {tag: 'yes', tags: ['yes', '生活/厨房', '2026', 'a: b'], source: '某个项目'})); await per.commit(m); assert.deepEqual(v.source.frontmatter(P), {stage: 'seed', tags: ['yes', '生活/厨房', '2026', 'a: b'], source: '[[某个项目]]', created: `${TODAY} ${NOW}:07`, untitled: true}); assert.match(v.files.get(P), /^---\nstage: seed\ntags:\n  - "yes"\n  - 生活\/厨房\n[\s\S]*\ncreated: \d{4}-\d\d-\d\d \d\d:\d\d:07\nuntitled: true\n---\n买菜\n鸡蛋\n$/); assert.equal(per.unmade(P), null); }
@@ -247,6 +247,8 @@ console.log('✓ 重载模型保留未知清单名，其他修改不会清空关
     }
     // 报同名的那次，即使马上就看得到那篇笔记，也不是自己建的
     for (const again of [false, true]) { const {v, m, per, mine} = await start(); m.ideas.unshift(idea('买菜\n鸡蛋')); cut(v, () => '', 'File already exists.'); await assert.rejects(per.commit(m)); assert.match(per.unmade(P).why, /同名/); if (!again) m.ideas.shift(); m.tasks[0].title += '。'; await per.commit(m); assert.equal(v.files.get(P), ''); assert.deepEqual(mine(), again ? [P2, P] : [P]); }
+    // 同名还有别的说法：系统的错误码、中文提示
+    for (const error of [Object.assign(new Error('写不进去'), {code: 'EEXIST'}), 'EEXIST: 写不进去', '目标文件已存在']) for (const again of [false, true]) { const {v, m, per, mine} = await start(); m.ideas.unshift(idea('买菜\n鸡蛋')); cut(v, () => '', error); await assert.rejects(per.commit(m)); assert.match(per.unmade(P).why, /同名/, String(error)); if (!again) m.ideas.shift(); await per.commit(m); assert.equal(v.files.get(P), '', '别人的空笔记不动'); assert.deepEqual(mine(), again ? [P2, P] : [P]); }
     // 自己留下的半份，后来被人改过或接着写了：不收走，也不覆盖
     for (const again of [false, true]) { const {v, m, per, mine} = await start(); m.ideas.unshift(idea('买菜\n鸡蛋')); cut(v, t => t.slice(0, 30)); await assert.rejects(per.commit(m)); v.files.set(P, v.files.get(P).slice(0, 20)); const now = v.files.get(P); if (!again) { m.ideas.shift(); await per.commit(m); assert.deepEqual(mine(), [P]); } else { await assert.rejects(per.commit(m)); assert.match(per.unmade(P).why, /同名/); await per.commit(m); assert.deepEqual(mine(), [P2, P]); } assert.equal(v.files.get(P), now); }
     // 断掉后马上看得到、但内容不是要写的那一截：也不算自己的

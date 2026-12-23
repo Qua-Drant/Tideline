@@ -292,4 +292,28 @@ await check('T10 complete_task, convert_idea and literature links leave the othe
   });
 });
 
+// ---- 3. Composed and decomposed characters ---------------------------------------------------------------------------
+await check('T11 list entries and paths compare the same in composed and decomposed form', async () => {
+  const [NFC, NFD] = ['Café', 'Café'.normalize('NFD')];
+  for (const [entry, disk] of [[NFC, NFD], [NFD, NFC]]) {
+    const env = createRichTempVault('tl-nfc-');
+    try {
+      writeVaultFile(env.vaultDir, `任务/${disk}/暗号条目.md`, note(['status: open'], '暗号正文'));
+      writeVaultFile(env.vaultDir, `项目/${disk}只读.md`, note(['status: active']));
+      writeVaultFile(env.vaultDir, '任务/普通.md', note(['status: open', 'parent: "[[暗号条目]]"']));
+      setPolicy(env, {askRead: [`任务/${entry}/`], noWrite: [...DEFAULT_NO_WRITE, `项目/${entry}只读.md`]});
+      const svc = makeService(env);
+      const list = await svc.listTasks({view: 'all'});
+      assert.ok(!hasSecret(list), JSON.stringify(list.tasks.map(t => [t.title, t.parent])));
+      assert.equal(list.tasks.find(t => t.title === '普通').parent_redacted_count, 1);
+      for (const form of [entry, disk]) await expectCode(svc.getTask({id: `任务/${form}/暗号条目.md`}), 'POLICY_ASK_READ_DENIED', form);
+      await expectCode(svc.updateProject({id: `项目/${disk}只读.md`, due: '2026-12-01'}), 'POLICY_NO_WRITE_DENIED', 'noWrite');
+      const allowed = await makeService(env, ['--allow-ask-read-paths', `任务/${disk}/`]).listTasks({view: 'all'});
+      assert.ok(allowed.tasks.some(t => t.title === '暗号条目'));
+    } finally {
+      env.cleanup();
+    }
+  }
+});
+
 done();

@@ -12,6 +12,8 @@ const SHELL_TOOLS = new Set(['Bash', 'PowerShell']);
 
 const slash = (s: unknown): string => looseString(s || '').replace(/\\/g, '/');
 const folder = (s: unknown): string => { const x = slash(s).replace(/^\.?\//, ''); return x; };
+// 比较名字时：不分大小写，字符写法统一（带音标等的字有组合、分解两种写法，macOS 与 Windows 给出的可能不同）
+const plain = (s: string): string => s.normalize('NFC').toLowerCase();
 
 // 配置目录用仓库的 app.vault.configDir（来源的 configDir），不写死：使用者可以改它的名字。
 // 不知道配置目录时（来源没给）就不列它——Obsidian 里来源总会给（source-obsidian.ts）；DEFAULT_LISTS 只是没有配置笔记时的兜底，同样不列
@@ -66,7 +68,7 @@ export function locate(p: string | null | undefined, root: string): {at: string;
 }
 // 一个名单项（文件夹以 / 结尾，或单个文件）是否覆盖 p；scope=true 时，p 是“要搜索的范围”，范围包含了名单项也算
 function hits(p: string, item: string, scope: boolean): boolean{
-  const it = folder(item), a = p.toLowerCase(), b = it.toLowerCase();
+  const a = plain(p), b = plain(folder(item));
   if (b.endsWith('/')) return a === b.slice(0, -1) || a.startsWith(b) || (scope && (a === '' || b.startsWith(a.replace(/\/?$/, '/'))));
   return a === b || (scope && (a === '' || b.startsWith(a.replace(/\/?$/, '/'))));
 }
@@ -132,8 +134,8 @@ export function decide({tool, input = {}, root, lists = DEFAULT_LISTS, mode = 'c
   }
   if (SHELL_TOOLS.has(tool)) {
     if (mode === 'read') return res('deny', '这一段对话是只读的，不运行命令', {kind: 'shell'});
-    const cmd = slash(input.command || ''), lower = cmd.toLowerCase();
-    const named = [...L.askRead, ...L.noWrite].map(folder).filter(f => lower.includes(f.replace(/\/$/, '').toLowerCase()));
+    const cmd = plain(slash(input.command || ''));
+    const named = [...L.askRead, ...L.noWrite].map(folder).filter(f => cmd.includes(plain(f.replace(/\/$/, ''))));
     return res('ask', named.length ? `命令里提到了受保护的位置：${named.join('、')}` : '运行命令前先确认', {kind: 'shell', folders: named});
   }
   return res('default', '', {kind: 'other'});

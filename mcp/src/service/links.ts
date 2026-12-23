@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {FOLDERS, linkName} from '../../../src/data/index.ts';
 import type {IndexLike, IndexTable, Model} from '../../../src/data/types.ts';
-import {isExplicitlyAllowedAskRead, matchesPolicyEntry, normalizePolicyEntry, resolveSafeVaultPath} from '../security.ts';
+import {isExplicitlyAllowedAskRead, isSystemPath, matchesPolicyEntry, normalizePolicyEntry} from '../security.ts';
 import type {LivePolicy} from '../security.ts';
 import type {ServiceBase} from './shared.ts';
 
@@ -33,15 +33,15 @@ function listProtected(ctx: ServiceBase): ProtectedFiles {
   if (known) return known;
   const {vaultRealpath, configDir} = ctx.vault.options;
   const out: string[] = [];
-  const walk = (abs: string, rel: string): void => {
-    let entries: fs.Dirent[];
+  const list = (abs: string): fs.Dirent[] => {
     try {
-      entries = fs.readdirSync(abs, {withFileTypes: true});
+      return fs.readdirSync(abs, {withFileTypes: true}).filter(e => !e.isSymbolicLink());
     } catch {
-      return; // Missing or unreadable folder: nothing to list
+      return []; // Missing or unreadable folder: nothing to list
     }
-    for (const e of entries) {
-      if (e.isSymbolicLink()) continue;
+  };
+  const walk = (abs: string, rel: string): void => {
+    for (const e of list(abs)) {
       const childRel = `${rel}/${e.name}`;
       if (e.isDirectory()) walk(path.join(abs, e.name), childRel);
       else if (needsAsk(ctx, childRel)) out.push(key(childRel));
@@ -54,13 +54,16 @@ function listProtected(ctx: ServiceBase): ProtectedFiles {
       if (needsAsk(ctx, rel)) out.push(key(rel));
       continue;
     }
-    if (NEVER_LISTED.includes(key(rel.split('/')[0]))) continue;
-    try {
-      const safe = resolveSafeVaultPath(rel.replace(/\/+$/, ''), vaultRealpath, configDir);
-      walk(safe.abs, safe.rel);
-    } catch {
-      // System folder or a path outside the vault: never listed
+    const segments = rel.split('/').filter(x => x && x !== '.');
+    if (!segments.length || NEVER_LISTED.includes(key(segments[0])) || isSystemPath(rel, configDir)) continue;
+    // The folder on disk may be written with other case or decomposed characters than the entry, so it is looked up by name
+    let folders = [{abs: vaultRealpath, rel: ''}];
+    for (const seg of segments) {
+      folders = folders.flatMap(d => list(d.abs)
+        .filter(e => e.isDirectory() && key(e.name) === key(seg))
+        .map(e => ({abs: path.join(d.abs, e.name), rel: d.rel ? `${d.rel}/${e.name}` : e.name})));
     }
+    for (const d of folders) walk(d.abs, d.rel);
   }
   const found = {paths: out, stems: new Set(out.map(stem))};
   protectedFiles.set(ctx.vault.policy, found);

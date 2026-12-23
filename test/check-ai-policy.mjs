@@ -90,4 +90,10 @@ const inner = decide({tool: 'Glob', input: {pattern: '任务/**', path: '任务'
 console.log(inner.decision === 'ask' ? '✓' : '✗', '填了 path 时按整个 path 算', inner.decision);
 const shell = decide({tool: 'Bash', input: {command: 'cat 日记/2026-10-29.md'}, root, mode: 'confirm'});
 console.log(shell.folders?.includes('日记/') ? '✓' : '✗', '命令里提到日记，卡片上写明', shell.reason); if (!shell.folders?.includes('日记/')) bad++;
+// 名单项和路径的字符写法不同（组合 / 分解），算同一个名字：两个方向、三张名单、搜索范围、命令
+for (const [A, B, dir] of [['Café'.normalize('NFC'), 'Café'.normalize('NFD'), '名单组合、路径分解'], ['がくしゅう'.normalize('NFD'), 'がくしゅう'.normalize('NFC'), '名单分解、路径组合']]) {
+  const L = {askRead: [`${A}/`], noWrite: [`只读/${A}.md`], autoWrite: [`直接改/${A}/`]}, d = (tool, input, allowed) => decide({tool, input, root, lists: L, mode: 'auto', allowed: new Set(allowed)}).decision;
+  const got = [d('Read', {file_path: B + '/a.md'}), d('Grep', {path: B}), d('Glob', {pattern: B + '/*.md'}), d('Write', {file_path: `只读/${B}.md`}), d('Write', {file_path: `直接改/${B}/a.md`}), decide({tool: 'Bash', input: {command: 'cat ' + B}, root, lists: L}).folders.length, d('Read', {file_path: B + '/a.md'}, [`${A}/`]), d('Read', {file_path: '别的/a.md'})].join();
+  const want = 'ask,ask,ask,deny,allow,1,default,default', ok = got === want; if (!ok) bad++; console.log(ok ? '✓' : '✗', dir, got, ok ? '' : `（期望 ${want}）`);
+}
 console.log(bad ? `失败 ${bad} 项` : '全部通过'); process.exitCode = bad ? 1 : 0;

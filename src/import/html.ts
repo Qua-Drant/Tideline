@@ -67,13 +67,31 @@ export function findTag(src: string, from: number, name: string): Tag | null{
 }
 const LINE = new Set(['p', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6']); // 里面只能有行内的内容
 const CONTENT = new Set([...LINE, 'ul', 'ol', 'li', 'blockquote', 'pre', 'hr', 'br', 'div', 'section', 'article', 'figure', 'span', 'a', 'b', 'strong', 'i', 'em', 'u', 'ins', 's', 'del', 'strike', 'mark', 'highlight', 'font', 'code', 'sub', 'sup', 'small', 'label', 'input', 'img', 'audio', 'video', 'source']);
-/** 笔记正文 → 树。literal：当成文字留下的标签（只报标签名） */
-export function parseContent(src: string, literal: (tag: string) => void): HtmlElement{
-  const root: HtmlElement = {tag: '', attrs: new Map(), kids: []}, stack: {el: HtmlElement; raw: string}[] = [{el: root, raw: ''}], top = () => stack[stack.length - 1].el, open = new RegExp(OPEN, 'y');
+/** 开着的 <p> 有没有关：往后数，先遇到 </p> 就是有 */
+const pCloses = (src: string, from: number): boolean => { const re = /<(\/?)p(?:\s[^<>]*)?>/gi; re.lastIndex = from; return re.exec(src)?.[1] === '/'; };
+const itemNext = (src: string, from: number): boolean => /^\s*<li[\s>]/i.test(src.slice(from, from + 200));
+/** 从 <ul>、<ol> 后面（from）数到它自己的结束标签，返回那里的位置；里面的列表项、段落配不上，或没有结束标签时是 0 */
+function listEnd(src: string, from: number, list: string): number{
+  const open = [list], re = /<(\/?)(ul|ol|li|p)(?:\s[^<>]*)?>/gi; re.lastIndex = from;
+  for (let m = re.exec(src); m; m = re.exec(src)) {
+    const tag = m[2].toLowerCase(), last = open[open.length - 1];
+    if (m[1]) { if (tag === 'li' && last === 'p' && open[open.length - 2] === 'li' && !pCloses(src, re.lastIndex)) open.length -= 2; else if (tag === last) open.pop(); if (!open.length) return re.lastIndex; continue; }
+    if (tag === 'li' ? last === 'ul' || last === 'ol' : last !== 'p') open.push(tag); else if (tag !== 'li' && tag !== 'p' && itemNext(src, re.lastIndex)) open[open.length - 1] = tag;
+  }
+  return 0;
+}
+/** 笔记正文 → 树。literal：当成文字留下的标签（只报标签名）。split：段落没有关、又来了一个 <p>，在这里断开（这个 <p> 也可能是正文里写着的字） */
+export function parseContent(src: string, literal: (tag: string) => void, split: () => void = () => {}): HtmlElement{
+  // owed：里面有几个 <p> 是自动结束的，它们的 </p> 后来出现时不算文字
+  const root: HtmlElement = {tag: '', attrs: new Map(), kids: []}, stack: {el: HtmlElement; raw: string; owed: number}[] = [{el: root, raw: '', owed: 0}], top = () => stack[stack.length - 1].el, open = new RegExp(OPEN, 'y');
   const text = (raw: string) => { const t = htmlText(raw); if (t) top().kids.push(t); }, asText = (tag: string, raw: string) => { literal(tag); text(raw); };
   // 最上面那个标签一直没等到结束：它是文字，里面的内容归到外一层
   const giveUp = () => { const {el, raw} = stack.pop()!, kids = top().kids; literal(el.tag); kids.splice(kids.lastIndexOf(el), 1, htmlText(raw), ...el.kids); };
-  let i = 0, spare = 0; // spare：段落里多出来的 <p>，它对应的 </p> 也是文字
+  const blockAt = (k: number) => { while (k > 0 && !BLOCK.has(stack[k].el.tag)) k--; return k; };
+  // 结束第 k 个（一个 <p>）；里面没关的行内标签是文字
+  const endP = (k: number) => { while (stack.length - 1 > k) giveUp(); stack.pop(); return stack[blockAt(k - 1)]; };
+  // 段落里的 <ul>、<ol> 是不是真的列表：紧接着是 <li>，而且配得上结束标签。数过的列表（到 sure 为止）里面不用再数；连着很多次配不上就不再数，都当文字，免得故意写坏的内容拖很久
+  let i = 0, sure = 0, tries = 100; const isList = (tag: string) => { if (!itemNext(src, i)) return false; if (i < sure) return true; const end = tries > 0 ? listEnd(src, i, tag) : 0; if (end) sure = end; else tries--; return end > 0; };
   while (i < src.length) {
     const at = src.indexOf('<', i); if (at < 0) { text(src.slice(i)); break; } text(src.slice(i, at));
     const close = /^<\/([a-zA-Z][a-zA-Z0-9:-]*)\s*>/.exec(src.slice(at, at + 64));
@@ -81,16 +99,20 @@ export function parseContent(src: string, literal: (tag: string) => void): HtmlE
       const tag = close[1].toLowerCase(), rest = src.slice(at + close[0].length); i = at + close[0].length;
       // 只越过没关的行内标签去找；中间隔着没关的段落、列表项等，就不是它的结束标签
       let k = stack.length - 1; while (k > 0 && stack[k].el.tag !== tag && !BLOCK.has(stack[k].el.tag)) k--;
-      if (k === 0 || stack[k].el.tag !== tag) { asText(tag, close[0]); continue; }
-      if (tag === 'p' && !/^\s*(?:$|<(?!\/p\s*>))/.test(rest.slice(0, 200)) && (spare > 0 || /^[^<]*<\/p\s*>/.test(rest))) { if (spare) spare--; asText(tag, close[0]); continue; }
+      if (tag === 'li' && stack[k].el.tag === 'p' && stack[blockAt(k - 1)].el.tag === 'li' && !pCloses(src, i)) { endP(k); k = blockAt(k - 1); }
+      if (k === 0 || stack[k].el.tag !== tag) { if (tag === 'p' && stack[k].owed) stack[k].owed--; else asText(tag, close[0]); continue; }
+      if (tag === 'p' && !stack[blockAt(k - 1)].owed && !/^\s*(?:$|<(?!\/p\s*>))/.test(rest.slice(0, 200)) && /^[^<]*<\/p\s*>/.test(rest)) { asText(tag, close[0]); continue; }
       while (stack.length - 1 > k) giveUp(); stack.pop(); continue;
     }
     open.lastIndex = at; const m = open.exec(src); if (!m) { text('<'); i = at + 1; continue; }
     const tag = m[1].toLowerCase(), block = BLOCK.has(tag); i = open.lastIndex;
-    let k = stack.length - 1; while (k > 0 && !BLOCK.has(stack[k].el.tag)) k--; const around = stack[k].el.tag;
-    // 段落、标题里不会再有块；列表项只出现在列表里
-    if (!CONTENT.has(tag) || (block && LINE.has(around)) || (tag === 'li' && around !== 'ul' && around !== 'ol')) { if (tag === 'p') spare++; asText(tag, m[0]); continue; }
-    const el: HtmlElement = {tag, attrs: readAttrs(m[2]), kids: []}; top().kids.push(el); if (!VOID.has(tag)) stack.push({el, raw: m[0]});
+    const k = blockAt(stack.length - 1), around = stack[k].el.tag;
+    // 段落没有关就来了列表或新的段落：段落到这里为止
+    if (around === 'p' && (tag === 'p' || ((tag === 'ul' || tag === 'ol') && isList(tag)))) { endP(k).owed++; if (tag === 'p') split(); }
+    // 此外，段落、标题里不会再有块；列表项只出现在列表里
+    else if (!CONTENT.has(tag) || (block && LINE.has(around)) || (tag === 'li' && around !== 'ul' && around !== 'ol')) { asText(tag, m[0]); continue; }
+    else if (tag === 'p') stack[k].owed = 0;
+    const el: HtmlElement = {tag, attrs: readAttrs(m[2]), kids: []}; top().kids.push(el); if (!VOID.has(tag)) stack.push({el, raw: m[0], owed: 0});
   }
   while (stack.length > 1) giveUp(); return root;
 }

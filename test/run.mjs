@@ -24,9 +24,9 @@ const CHECKS = [
   'check-thought-menu.mjs', // 思索页想法流声明式单实例菜单（防重复追加 .temporary-menu）、默认全部筛选与转化流转（#18-2）
   'check-untitled-ideas.mjs', // 没有标题的想法：到秒的时间、显示名、写回，导入的标签不进配置，卡片与转换
   'check-flomo-parse.mjs',  // flomo 导出的解析：条数、时间、标签、指纹、恶意内容、随机拼凑、路径穿越、压缩包
-  'check-flomo-structure.mjs', // flomo 导出文件的结构：正文里没转义的标签文字、data-tags、列表与行内格式、条数核对
+  'check-flomo-structure.mjs', // flomo 导出文件的结构：正文里没转义的标签文字、data-tags、列表与行内格式、没有关的段落、条数核对
   'check-flomo-import.mjs', // flomo 迁移脚本：报告不写仓库、三道门、原有文件逐字节不变、再导入零新增、名单写法与越界
-  'check-flomo-undo.mjs',   // flomo 迁移脚本：每一步中断后重跑、撤销后逐字节复原
+  'check-flomo-undo.mjs',   // flomo 迁移脚本：导入和撤销在每一步中断后重跑、撤销后逐字节复原、不穿过联接点、名单什么时候去掉
   'check-idea-list.mjs', // 想法页的计算：标签树、全文搜索、筛选、置顶与排序、星空、热力图
   'check-idea-text.mjs', // 想法正文画成节点：不可信内容（脚本、远程图片、越界路径）、搜索标亮
   'check-idea-edit.mjs', // 改想法正文：附件收起与接回、标签同步、冲突不覆盖；置顶、新想法的属性、草稿、列表局部更新

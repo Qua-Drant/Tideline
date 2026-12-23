@@ -37,11 +37,11 @@ export function planAskRead(text, configDir){
   if (!isDeepStrictEqual(after, {...before, ai: {...before.ai, askRead: [...had, FLOMO_DIR]}})) stop(`往“${CONFIG}”里加名单时核对不上，没有动它。${BY_HAND}`);
   return {at: start + at, insert, next};
 }
-/** 撤销时去掉加进去的那一项。没动过当初加的那一段就恢复原样，动过就只去掉这一项；改完重新解析核对，认不准时返回 null */
+/** 撤销时去掉加进去的那一项（写法完全相同的才算，你原有的“想法/flomo”不动）。没动过当初加的那一段就恢复原样，动过就只去掉这一项；改完重新解析核对，认不准时返回 null */
 export function removeAskRead(text, {at, insert}){
   const {fm, start} = yamlOf(text); if (!fm) return null;
   const end = fm.search(/---[ \t]*(?:\r?\n)?$/), src = fm.slice(start, end), doc = YAML.parseDocument(src); if (doc.errors.length || (doc.contents && !YAML.isMap(doc.contents))) return null;
-  const now = doc.toJS() ?? {}, mine = x => typeof x === 'string' && x.replace(/\/*$/, '/') === FLOMO_DIR, had = now.ai?.askRead; if (had === undefined) return text; if (!Array.isArray(had)) return null;
+  const now = doc.toJS() ?? {}, mine = x => x === FLOMO_DIR, had = now.ai?.askRead; if (had === undefined) return text; if (!Array.isArray(had)) return null;
   if (!had.some(mine)) return text; // 使用者已经自己去掉了
   const only = {...now, ai: {...now.ai, askRead: had.filter(x => !mine(x))}}, build = (from, to, by = '') => src.slice(0, from) + by + src.slice(to), means = (next, want) => { const d = YAML.parseDocument(next); return !d.errors.length && isDeepStrictEqual(d.toJS() ?? {}, want); }, done = next => text.slice(0, start) + next + text.slice(end);
   // 当初加的那几个字还在，后面也没有接着写东西：整段去掉

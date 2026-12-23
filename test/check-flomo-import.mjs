@@ -3,7 +3,8 @@
 //   2. 测试库标记、确认码、快照缺一不可，不满足时仓库一个字节都不变；
 //   3. 原有文件逐字节不变（配置只多名单那一项），名单生效之后才写第一个文件，对账一致；
 //   4. 重复导入、增量、挪走、删掉、同一秒多条、疑似在 flomo 改过；
-//   5. 名单的各种写法；符号链接与联接点、放在仓库里的状态 / 明细 / 快照 / 导出包都拒绝。
+//   5. 条数怎么来的、仓库里有重复副本时的提醒、自动断开的段落在哪几条；
+//   6. 名单的各种写法；符号链接与联接点、放在仓库里的状态 / 明细 / 快照 / 导出包都拒绝。
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
 import fs from 'node:fs';
@@ -12,6 +13,7 @@ import {fileURLToPath} from 'node:url';
 import YAML from 'yaml';
 import {sandboxFiles} from '../tools/sandbox-spec.mjs';
 import {askReadEffective, CONFIG, planAskRead, removeAskRead} from '../tools/flomo/ask-read.mjs';
+import {TMP} from '../tools/flomo/files.mjs';
 import {makeSnapshot, openVault, plan, readExport, report, run, saveReport, undo} from '../tools/flomo/migrate.mjs';
 import {A, at, B, C, counts, D, E, fresh, good, html, makeVault, MEDIA, memo, notesIn, put, refuses, SECRET, testRun, tree, using, zipOf} from './flomo-vault.mjs';
 
@@ -56,7 +58,16 @@ import {A, at, B, C, counts, D, E, fresh, good, html, makeVault, MEDIA, memo, no
   { const w2 = makeVault({test: true}), twins = [memo('2024-03-01 08:00:00', '<p>一样的话</p>'), memo('2024-03-02 08:00:00', '<p>一样的话</p>')]; assert.equal(good(await testRun(w2, zipOf(twins))).wrote, 2); assert.deepEqual(counts(good(await testRun(w2, zipOf(twins)))), {present: 2}); assert.equal(notesIn(w2).length, 2); } // 正文相同、时间不同
   console.log('✓ 再导入：同一份零新增，增量只加新的；挪走算导入过，删掉的不补回，疑似改过和缺附件的单列');
 }
-{ // 5. 名单写法与越界
+{ // 5. 条数的说明与提醒
+  const v = makeVault({test: true}), F = memo('2024-01-01 00:00:00', '<p>新的</p>'), P = memo('2024-01-02 00:00:00', '<p>机密首句丙<p>机密正文<p>机密正文</p>'), cli = (command, input) => { const r = spawnSync(process.execPath, [fileURLToPath(new URL('../tools/flomo-import.mjs', import.meta.url)), command, '--export', input, '--vault', v.root, '--state', v.stateDir], {encoding: 'utf8'}); assert.equal(r.status, 0, r.stdout + r.stderr); for (const s of SECRET) assert(!r.stdout.includes(s), s); return r.stdout; };
+  good(await testRun(v, zipOf([A, B, C]))); fs.rmSync(at(v.root, '想法/flomo/2022/2022-02-03 040506 机密首句乙 原有想法.md')); const all = zipOf([A, B, C, F, F, P]), text = cli('report', all);
+  for (const part of ['其中完全相同的重复 1 条，只导入一次，所以不同的笔记是 5 条', '导出 6 条 = 已经导入过 2 + 导入后被你删掉 1 + 新导入 2 + 导出里完全相同的重复 1', '自动断开：2 处', '  第 6 条（2024-01-02 00:00:00）：2 处\n']) assert(text.includes(part), `${part}\n${text}`); assert(!text.includes('不止一份'));
+  assert.match(cli('test-import', all), /写了 2 条笔记\n导出 6 条 = 已经导入过 2 \+ 导入后被你删掉 1 \+ 新导入 2 \+ 导出里完全相同的重复 1\n/);
+  // 同步留下的冲突副本：提醒几份，不影响导入
+  const a = at(v.root, '想法/flomo/2022/2022-01-02 030405 机密首句甲.md'); fs.copyFileSync(a, a.replace('.md', ' (冲突).md')); fs.copyFileSync(a, at(v.root, '想法/副本.md')); for (const out of [cli('report', all), cli('test-import', all)]) assert.match(out, /提醒：仓库里有 1 条导入的笔记不止一份.*\n {2}2022-01-02 03:04:05 {2}[0-9a-f]{8}：3 份\n/); assert.match(cli('report', zipOf([A])), /自动断开：0 处\n/);
+  console.log('✓ 条数说明：每一条都有归类，加起来等于导出的条数；重复副本给出份数；自动断开的段落指到第几条、什么时间');
+}
+{ // 6. 名单写法与越界
   const base = sandboxFiles()[CONFIG], end = base.indexOf('\n---', 4) + 1, forms = {没有ai: base, 块列表: base.slice(0, end) + 'ai:\n  askRead:\n    - 日记/ # 注释\n    - "人物/"\n  noWrite:\n    - 归档/\n' + base.slice(end), 行内列表: base.slice(0, end) + 'ai:\n  askRead: [日记/, "人物/"] # 注释\n' + base.slice(end), 空的行内列表: base.slice(0, end) + 'ai: \n  askRead: []\n' + base.slice(end), 末尾逗号: base.slice(0, end) + 'ai:\n  askRead: [\n    日记/,\n  ]\n' + base.slice(end), 没有askRead: base.slice(0, end) + 'ai:\n    noWrite: [归档/]\n' + base.slice(end), 缩进与键平齐: base.slice(0, end) + 'ai:\n  askRead:\n  - 日记/\n' + base.slice(end)};
   for (const [name, text0] of Object.entries(forms)) for (const text of [text0, text0.replace(/\n/g, '\r\n')]) { const v = makeVault({test: true, edit: () => text}), {next, ...edit} = planAskRead(text, '.obsidian'); assert.equal(next.length, text.length + edit.insert.length); assert.equal(removeAskRead(next, edit), text, name); const before = tree(v.root); good(await testRun(v, zipOf([A]))); assert.equal(fs.readFileSync(at(v.root, CONFIG), 'utf8'), next, name); await undo(v); assert.deepEqual(tree(v.root), before, name); }
   { const v = makeVault({test: true, edit: () => forms.块列表.replace('    - "人物/"', '    - 想法/')}), before = fs.readFileSync(at(v.root, CONFIG)); good(await testRun(v, zipOf([A]))); assert.deepEqual(fs.readFileSync(at(v.root, CONFIG)), before, '上级已经在名单里时不该再加'); const r = await undo(v); assert.equal(r.list, '不是脚本加的，没有动'); assert.deepEqual(fs.readFileSync(at(v.root, CONFIG)), before); }
@@ -65,7 +76,7 @@ import {A, at, B, C, counts, D, E, fresh, good, html, makeVault, MEDIA, memo, no
   { const v = makeVault({test: true}); fs.rmSync(at(v.root, CONFIG)); await refuses(v, () => testRun(v, zipOf([A])), /没有“潮线\/配置\.md”/); }
 
   const link = (target, p) => fs.symlinkSync(target, p, 'junction');
-  for (const rel of ['想法/flomo', '想法/flomo/附件', '想法/flomo/2022']) { const v = makeVault({test: true}), out = fresh('外面'); fs.mkdirSync(out); fs.mkdirSync(path.dirname(at(v.root, rel)), {recursive: true}); link(out, at(v.root, rel)); await assert.rejects(testRun(v, zipOf([A])), /符号链接或联接点/, rel); assert.deepEqual(fs.readdirSync(out), [], '写到联接点外面去了'); }
+  for (const rel of ['想法/flomo', '想法/flomo/附件', '想法/flomo/2022', TMP]) { const v = makeVault({test: true}), out = fresh('外面'); fs.mkdirSync(out); fs.mkdirSync(path.dirname(at(v.root, rel)), {recursive: true}); link(out, at(v.root, rel)); await assert.rejects(testRun(v, zipOf([A])), /符号链接或联接点/, rel); assert.deepEqual(fs.readdirSync(out), [], '写到联接点外面去了'); }
   { const v = makeVault({test: true}), out = fresh('外面'); fs.renameSync(at(v.root, '潮线'), out); link(out, at(v.root, '潮线')); const before = tree(out); await assert.rejects(testRun(v, zipOf([A])), /符号链接或联接点/); assert.deepEqual(tree(out), before, '写到联接点外面的配置去了'); }
   { const v = makeVault({test: true}), out = fresh('外面'), dir = at(v.root, '想法/flomo/附件'); good(await testRun(v, zipOf([A]))); fs.renameSync(dir, out); link(out, dir); const before = tree(out); assert.equal((await undo(v)).attachments.length, 0); assert.deepEqual(tree(out), before, '撤销移走了联接点外面的文件'); }
   { const v = makeVault({test: true}), dir = fresh('文件夹'), out = fresh('外面'); put(out, 'a.png', 'x'); put(dir, 'x.html', html([A])); link(out, path.join(dir, 'file')); await refuses(v, () => testRun(v, dir), /符号链接/); const l = fresh('联接'); link(dir, l); await refuses(v, () => testRun(v, l), /符号链接/); }
@@ -74,7 +85,10 @@ import {A, at, B, C, counts, D, E, fresh, good, html, makeVault, MEDIA, memo, no
   { const v = makeVault({test: true}); put(v.root, '想法/flomo/2022/2022-01-02 030405 机密首句甲.MD', '自己的'); good(await testRun(v, zipOf([A]))); assert.equal(fs.readFileSync(at(v.root, '想法/flomo/2022/2022-01-02 030405 机密首句甲.MD'), 'utf8'), '自己的'); assert(fs.existsSync(at(v.root, '想法/flomo/2022/2022-01-02 030405 机密首句甲 2.md'))); }
   for (const [name, bad] of Object.entries({藏在注释里: [A, {html: '<!-- <div class="memo"></div> -->'}], 没有笔记: []})) { const v = makeVault({test: true}); await refuses(v, () => testRun(v, zipOf(bad)), /没有导入|没有找到/, name); }
   // 同一个仓库同时只跑一个：锁的主人还在就拒绝，已经不在的锁不挡路
-  { const v = makeVault({test: true}), lock = path.join(v.stateDir, 'lock'); fs.mkdirSync(v.stateDir); fs.writeFileSync(lock, String(process.ppid)); await refuses(v, () => testRun(v, zipOf([A])), /另一个迁移命令正在处理/); assert(fs.existsSync(lock)); fs.writeFileSync(lock, String(spawnSync(process.execPath, ['-e', '']).pid)); good(await testRun(v, zipOf([A]))); assert(!fs.existsSync(lock)); }
+  { const v = makeVault({test: true}), lock = path.join(v.stateDir, 'lock'); fs.mkdirSync(v.stateDir); fs.writeFileSync(lock, String(process.ppid)); await refuses(v, () => testRun(v, zipOf([A])), /另一个迁移命令正在处理/); assert(fs.existsSync(lock)); fs.writeFileSync(lock, String(spawnSync(process.execPath, ['-e', '']).pid)); good(await testRun(v, zipOf([A]))); assert(!fs.existsSync(lock));
+    // 空的、写坏了的锁算失效；真有命令在跑时，另一个进程仍然进不来
+    for (const bad of ['', ' \n', '0', '-5', 'abc', '12abc', '1e3', '\0\0\0\0', '99999999999999']) { fs.writeFileSync(lock, bad); assert.equal(good(await testRun(v, zipOf([A]))).wrote, 0, JSON.stringify(bad)); assert(!fs.existsSync(lock)); }
+    let tried = 0; good(await testRun(v, zipOf([A, B, C]), {hooks: {step() { if (tried++) return; assert.equal(fs.readFileSync(lock, 'utf8'), String(process.pid)); const before = tree(v.root), r = spawnSync(process.execPath, [fileURLToPath(new URL('../tools/flomo-import.mjs', import.meta.url)), 'undo', '--yes', '--vault', v.root, '--state', v.stateDir], {encoding: 'utf8'}); assert.equal(r.status, 1); assert.match(r.stderr, /另一个迁移命令正在处理/); assert.deepEqual(tree(v.root), before); }}})); assert(tried); assert.deepEqual(fs.readdirSync(v.stateDir).filter(f => f.startsWith('lock')), []); }
   // 没料到的错误：只说类型和代码位置，不带路径
   { const v = makeVault(), state = fresh('机密首句'), before = tree(v.root); fs.writeFileSync(state, ''); const r = spawnSync(process.execPath, [fileURLToPath(new URL('../tools/flomo-import.mjs', import.meta.url)), 'report', '--export', zipOf([A]), '--vault', v.root, '--state', state], {encoding: 'utf8'}); assert.equal(r.status, 1); assert.match(r.stderr, /^出错了，没有做完：E[A-Z]+（[\w-]+\.mjs:\d+）/); for (const x of [...SECRET, path.dirname(state)]) assert(!(r.stdout + r.stderr).includes(x)); assert.deepEqual(tree(v.root), before); }
   const code = ['tools/flomo-import.mjs', ...fs.readdirSync(new URL('../tools/flomo/', import.meta.url)).map(f => 'tools/flomo/' + f), ...fs.readdirSync(new URL('../src/import/', import.meta.url)).map(f => 'src/import/' + f)].map(f => fs.readFileSync(new URL('../' + f, import.meta.url), 'utf8')).join('\n'); assert(!/\bfetch\(|node:(https?|net|tls|dgram|dns|http2)|XMLHttpRequest|WebSocket/.test(code), '迁移代码里有联网的写法'); assert(!/from 'node:/.test(fs.readdirSync(new URL('../src/import/', import.meta.url)).map(f => fs.readFileSync(new URL('../src/import/' + f, import.meta.url), 'utf8')).join('\n')), '解析模块用了 Node 模块');

@@ -123,6 +123,11 @@ const outline = md => { const out = new Set(); const go = ts => { for (const t o
   assert.throws(() => open(makeZip(ok), {entries: 3, total: 1e9}), /条目太多/); assert.throws(() => open(makeZip(ok), {entries: 9, total: 100}), /解压后太大/);
   assert.throws(() => open(makeZip([{name: 'a', data: 'x'.repeat(1000), claim: 10}]))); // 目录里写小、实际解出来更大：解压时按上限截住
   const full = makeZip(ok); assert.throws(() => open(full.subarray(0, full.length - 30)), /找不到目录/); assert.throws(() => open(makeZip([{name: 'a', data: 'x'}, {name: 'b', data: 'x', overlap: true}])), /重叠/); assert.equal(deflateRawSync('x').length > 0, true);
-  console.log('✓ 压缩包：中文名、限额、路径穿越、符号链接、加密、重名、重叠、谎报大小');
+  // 本地头谎报扩展字段的长度，让两个文件共用一段数据；Windows 的链接标记
+  assert.throws(() => open(makeZip([{name: 'a', data: '同一段', store: true, skew: 9 + 31}, {name: 'b', data: '同一段', store: true}])), /重叠/);
+  for (const by of [0, 10, 14]) { assert.throws(() => open(makeZip([{name: 'l', data: 'x', by, attrs: 0x420}])), /符号链接/, String(by)); assert.deepEqual(open(makeZip([{name: 'a', data: 'x', by, attrs: 0x2020}, {name: 'd/', data: '', by, attrs: 0x10}])), [['a', 'x']]); }
+  // 正常的压缩包：两边的扩展字段不一样长、原样和压缩混着放
+  assert.deepEqual(open(makeZip([{name: 'a', data: '甲', pad: 28}, {name: 'b', data: '乙', store: true, pad: 9}, {name: 'c', data: '', store: true}, {name: 'd', data: '同一段', pad: 0}, {name: 'e', data: '同一段', pad: 36}])).map(x => x[1]), ['甲', '乙', '', '同一段', '同一段']);
+  console.log('✓ 压缩包：中文名、限额、路径穿越、符号链接、加密、重名、重叠、谎报大小；正常的包照常能读');
 }
 assert.equal(firstSentence(one('<p>#标签 他说：“你好。”然后</p>').body), '他说：“你好');

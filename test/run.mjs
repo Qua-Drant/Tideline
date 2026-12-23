@@ -24,9 +24,9 @@ const CHECKS = [
   'check-thought-menu.mjs', // 思索页想法流声明式单实例菜单（防重复追加 .temporary-menu）、默认全部筛选与转化流转（#18-2）
   'check-untitled-ideas.mjs', // 没有标题的想法：到秒的时间、显示名、写回，导入的标签不进配置，卡片与转换
   'check-flomo-parse.mjs',  // flomo 导出的解析：条数、时间、标签、指纹、恶意内容、随机拼凑、路径穿越、压缩包
-  'check-flomo-structure.mjs', // flomo 导出文件的结构：正文里没转义的标签文字、data-tags、列表与行内格式、条数核对
+  'check-flomo-structure.mjs', // flomo 导出文件的结构：正文里没转义的标签文字、data-tags、列表与行内格式、没有关的段落、条数核对
   'check-flomo-import.mjs', // flomo 迁移脚本：报告不写仓库、三道门、原有文件逐字节不变、再导入零新增、名单写法与越界
-  'check-flomo-undo.mjs',   // flomo 迁移脚本：每一步中断后重跑、撤销后逐字节复原
+  'check-flomo-undo.mjs',   // flomo 迁移脚本：导入和撤销在每一步中断后重跑、撤销后逐字节复原、不穿过联接点、名单什么时候去掉
   'check-write-effort.mjs', // 今日投入写回：异常 effort 守卫、0–24h 与名称清洗、CRLF 零损、同路径串行队列与跨午夜撤销（#18-4）
   'check-adr1-race.mjs', // 下方页 ADR 1 回声竞态：里程碑增改删与重建撤销、文献双向关联、想法单向关联（#18）
   'check-rework-data-safety.mjs', // 关联差量写回保留未解析链接与纯文本（Z1）、唯一投入归零撤销（G1）、里程碑手写额外字段保留（G2）

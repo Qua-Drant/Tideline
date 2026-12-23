@@ -33,6 +33,9 @@ export function ensureDir(root, rel, dry = false){
   return made;
 }
 
+/** 从 root 到 rel（含它自己）有没有哪一级是符号链接或联接点；还不存在的不算 */
+export function throughLink(root, rel){ let at = root; return rel.split('/').filter(Boolean).some(seg => { at = path.join(at, seg); return !!lstat(at)?.isSymbolicLink(); }); }
+
 export const TMP = '.tideline-flomo-tmp';
 /** 写一个新文件：先在仓库里的临时文件夹写完整，再放到位。已有同名文件时抛错，不覆盖；中途断电也不会留下半个文件 */
 export function writeNew(root, rel, data){
@@ -43,12 +46,14 @@ export function writeNew(root, rel, data){
     if (e.code === 'EEXIST' || lstat(to)) { fs.rmSync(tmp, {force: true}); stop('要写的位置已经有别的文件，没有覆盖'); } fs.renameSync(tmp, to); }
 }
 /** 整个换掉一个已有文件的内容（先写临时文件再改名） */
-export function replaceFile(root, rel, data){ const to = path.join(root, ...rel.split('/')), tmp = path.join(root, TMP, 'replace'); ensureDir(root, TMP); const fd = fs.openSync(tmp, 'w'); try { fs.writeFileSync(fd, data); fs.fsyncSync(fd); } finally { fs.closeSync(fd); } fs.renameSync(tmp, to); }
-export const clearTmp = root => fs.rmSync(path.join(root, TMP), {recursive: true, force: true});
-/** 移动，不覆盖；跨盘时先复制、核对，再删原件 */
-export function moveFile(from, to){
-  if (lstat(to)) stop('隔离目录里已经有同名文件，没有覆盖'); fs.mkdirSync(path.dirname(to), {recursive: true});
-  try { fs.renameSync(from, to); } catch (e) { if (e.code !== 'EXDEV') throw e; fs.copyFileSync(from, to, fs.constants.COPYFILE_EXCL); if (sha(fs.readFileSync(from)) !== sha(fs.readFileSync(to))) { fs.rmSync(to); stop('移动时复制出的内容不一致，原件没有动'); } fs.unlinkSync(from); }
+export function replaceFile(root, rel, data){ const to = path.join(root, ...rel.split('/')), tmp = path.join(root, TMP, 'replace'); if (throughLink(root, rel)) stop(`“${rel}”在符号链接或联接点里，不往里写`); ensureDir(root, TMP); fs.rmSync(tmp, {force: true}); const fd = fs.openSync(tmp, 'wx'); try { fs.writeFileSync(fd, data); fs.fsyncSync(fd); } finally { fs.closeSync(fd); } fs.renameSync(tmp, to); }
+/** 删掉临时文件夹：只删里面的文件，不进里面的文件夹；它要是换成了符号链接或联接点，就不碰 */
+export function clearTmp(root){ const dir = path.join(root, TMP); if (!lstat(dir)?.isDirectory()) return; for (const e of fs.readdirSync(dir, {withFileTypes: true})) if (e.isFile()) fs.unlinkSync(path.join(dir, e.name)); if (!fs.readdirSync(dir).length) fs.rmdirSync(dir); }
+/** 把 root 下的 rel 移到 box 下的同一位置，不覆盖；两边的每一级都要是真的文件夹。跨盘时先复制完整、核对，再删原件；上次停在删原件之前的，这次接着删 */
+export function moveFile(root, box, rel){
+  const from = path.join(root, ...rel.split('/')), to = path.join(box, ...rel.split('/')), copied = () => sha(fs.readFileSync(from)) === sha(fs.readFileSync(to)); if (throughLink(root, rel)) stop('要移走的文件在符号链接或联接点里，没有动');
+  fs.mkdirSync(box, {recursive: true}); ensureDir(box, rel.slice(0, rel.lastIndexOf('/'))); if (lstat(to)) { if (!lstat(to).isFile() || !copied()) stop('隔离目录里已经有同名文件，没有覆盖'); fs.unlinkSync(from); return; }
+  try { fs.renameSync(from, to); } catch (e) { if (e.code !== 'EXDEV') throw e; const part = to + '.part'; fs.rmSync(part, {force: true}); fs.copyFileSync(from, part, fs.constants.COPYFILE_EXCL); fs.renameSync(part, to); if (!copied()) { fs.rmSync(to); stop('移动时复制出的内容不一致，原件没有动'); } fs.unlinkSync(from); }
 }
 
 // —— 导出包 ——

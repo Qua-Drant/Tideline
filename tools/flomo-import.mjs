@@ -2,7 +2,7 @@
 import path from 'node:path';
 import {parseArgs} from 'node:util';
 import {FlomoError} from './flomo/files.mjs';
-import {makeSnapshot, NOTICE, openVault, plan, planUndo, readExport, report, run, saveReport, TEST_MARKER, undo, writeDetails} from './flomo/migrate.mjs';
+import {balance, makeSnapshot, NOTICE, openVault, plan, planUndo, readExport, report, run, saveReport, TEST_MARKER, undo, writeDetails} from './flomo/migrate.mjs';
 
 const USAGE = `用法：npm run flomo -- <命令> [选项]
 
@@ -45,8 +45,8 @@ async function main(argv){
       say('', NOTICE); if (p) { saveReport(vault, p); say(`确认码：${p.code}（只对这份导出包、现在的仓库和这次的选项有效）`); } return;
     }
     if (command === 'import') say(NOTICE);
-    const r = await run(vault, data, {mode: command === 'import' ? 'formal' : 'test', allowMissing, confirm: o.confirm, snapshot: o.snapshot}), count = k => r.items.filter(x => x.kind === k).length;
-    say(r.batch ? `批次 ${r.batch}：写了 ${r.wrote} 条笔记` : '没有要新增的笔记', `已经导入过 ${count('present')}，导入后被删掉 ${count('deleted')}，疑似改过 ${count('edited')}，附件缺失 ${count('missing')}，完全重复 ${count('duplicate')}`, '对账（导出 / 仓库）：', ...r.check.map(c => `  ${c.ok ? '✓' : '✗'} ${c.name}：${c.want} / ${c.got}`));
+    const r = await run(vault, data, {mode: command === 'import' ? 'formal' : 'test', allowMissing, confirm: o.confirm, snapshot: o.snapshot});
+    say(r.batch ? `批次 ${r.batch}：写了 ${r.wrote} 条笔记` : '没有要新增的笔记', balance(r.items), ...r.notice, '对账（导出 / 仓库）：', ...r.check.map(c => `  ${c.ok ? '✓' : '✗'} ${c.name}：${c.want} / ${c.got}`));
     if (r.check.every(c => c.ok)) say('导入成功，对账全部一致'); else { say('对账不一致，这次导入不算成功。可以重新运行，或用 undo 撤销'); process.exitCode = 1; }
   } finally { data.source.close(); }
 }

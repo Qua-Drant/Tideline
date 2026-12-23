@@ -79,10 +79,11 @@ export function targets(tool: string, input: ToolInput): {path: string; scope: b
   if (input.notebook_path) out.push({path: input.notebook_path, scope: false});
   if (tool === 'Glob' || tool === 'Grep' || tool === 'LS') {
     const base = input.path ?? '';
-    // Glob 的模式本身带了目录（如 日记/**/*.md）：范围就是那个目录
-    const pat = slash(input.pattern || ''), lead = tool === 'Glob' ? pat.split('/').filter(s => s && !/[*?[{]/.test(s)) : [];
-    const head = tool === 'Glob' && lead.length && !/[*?[{]/.test(pat.split('/')[0]) ? lead.slice(0, pat.split('/').findIndex(s => /[*?[{]/.test(s)) < 0 ? lead.length : pat.split('/').findIndex(s => /[*?[{]/.test(s))).join('/') : '';
-    out.push({path: head ? slash(base).replace(/\/?$/, base ? '/' : '') + head : base, scope: true});
+    // Glob 的模式本身带了目录（如 日记/**/*.md）：范围是第一个通配符之前的那个目录；模式是绝对路径（/ 开头）时与 path 无关
+    const segs = tool === 'Glob' ? slash(input.pattern || '').split('/') : [], wild = segs.findIndex(s => /[*?[{]/.test(s));
+    const head = (wild < 0 ? segs : segs.slice(0, wild)).filter(Boolean).join('/');
+    if (segs.length > 1 && !segs[0]) out.push({path: '/' + head, scope: true});
+    else out.push({path: head ? slash(base).replace(/\/?$/, base ? '/' : '') + head : base, scope: true});
   }
   return out;
 }

@@ -42,6 +42,27 @@ for (const [name, tool, input, mode, want, allowed = []] of cases) {
   const ok = r.decision === want; if (!ok) bad++;
   console.log(ok ? '✓' : '✗', name.padEnd(18), r.decision, r.reason ? '｜' + r.reason : '', ok ? '' : `（期望 ${want}）`);
 }
+// Glob 的模式可以是绝对路径：范围是第一个通配符之前的那个目录，和 path 无关
+const globs = [
+  // [说明, 仓库根, 模式, path, 期望]
+  ['绝对模式指向日记', '/home/u/Vault', '/home/u/Vault/日记/*.md', undefined, 'ask'],
+  ['绝对模式指向日记，path 是别处', '/home/u/Vault', '/home/u/Vault/日记/*.md', '想法', 'ask'],
+  ['绝对模式：通配符在仓库下一级', '/home/u/Vault', '/home/u/Vault/*/a.md', undefined, 'ask'],
+  ['绝对模式：整库', '/home/u/Vault', '/home/u/Vault/**/*.md', undefined, 'ask'],
+  ['绝对模式指向想法', '/home/u/Vault', '/home/u/Vault/想法/*.md', undefined, 'default'],
+  ['绝对模式在仓库外', '/home/u/Vault', '/home/u/别处/*.md', undefined, 'ask'],
+  ['绝对模式：从根开始', '/home/u/Vault', '/*/*.md', undefined, 'ask'],
+  ['相对模式指向日记', '/home/u/Vault', '日记/*.md', undefined, 'ask'],
+  ['相对模式指向想法', '/home/u/Vault', '想法/*/a.md', undefined, 'default'],
+  ['Windows：带盘符的模式指向日记', root, 'X:/Vault/日记/*.md', undefined, 'ask'],
+  ['Windows：带盘符的模式指向想法', root, 'X:/Vault/想法/*.md', undefined, 'default'],
+  ['Windows：从盘根写起的模式', root, '/Vault/日记/*.md', undefined, 'ask'],
+  ['Windows：网络路径模式', root, '//server/share/*.md', undefined, 'ask'],
+];
+for (const [name, at, pattern, path, want] of globs) {
+  const r = decide({tool: 'Glob', input: {pattern, path}, root: at, mode: 'confirm'}), ok = r.decision === want; if (!ok) bad++;
+  console.log(ok ? '✓' : '✗', name.padEnd(18), r.decision, r.reason ? '｜' + r.reason : '', ok ? '' : `（期望 ${want}）`);
+}
 const shell = decide({tool: 'Bash', input: {command: 'cat 日记/2026-10-29.md'}, root, mode: 'confirm'});
 console.log(shell.folders?.includes('日记/') ? '✓' : '✗', '命令里提到日记，卡片上写明', shell.reason); if (!shell.folders?.includes('日记/')) bad++;
 console.log(bad ? `失败 ${bad} 项` : '全部通过'); process.exitCode = bad ? 1 : 0;

@@ -258,7 +258,7 @@ export function report(data, p = null){
   L.push(`标签：${tags.size} 个，带标签的 ${ds.filter(d => d.tags.length).length} 条，用了 ${sum(d => d.tags.length)} 次；其中换了写法的 ${sum(d => d.counts.tagsConverted)} 次；正文里像标签、没有当成标签的 ${sum(d => d.counts.tagsSuspect)} 处`);
   const formats = [...tally([...atts.values()].filter(a => a.kind === 'image').map(a => a.to.slice(a.to.lastIndexOf('.') + 1)))].map(([k, n]) => `${k} ${n}`).join('，');
   L.push(`附件：图片 ${kind('image')}${formats ? `（${formats}）` : ''}，音频 ${kind('audio')}，其他 ${kind('other')}；缺失 ${sum(d => d.missing.length)}，地址不安全 ${sum(d => d.unsafe.length)}，远程（只留链接，不下载）${sum(d => d.remote.length)}；导出包里没有笔记用到的文件 ${data.files.filter(f => !data.used.has(f)).length}`);
-  const splits = ds.filter(d => d.counts.splits).sort((a, b) => a.index - b.index); L.push(`段落没有关、在下一个 <p> 处自动断开：${sum(d => d.counts.splits)} 处${splits.length ? '。原文里如果真写着 <p> 这几个字符，断开后就没有了，请核对这几条' : ''}`, ...splits.map(d => `  第 ${d.index} 条（${d.time}）：${d.counts.splits} 处`));
+  const splits = ds.filter(d => d.counts.splits).sort((a, b) => a.index - b.index); L.push(`段落没有关、自动断开（写得太乱分不清、当文字留下的也算）：${sum(d => d.counts.splits)} 处${splits.length ? '。原文里如果真写着 <p> 这几个字符，断开后可能就没有了，请核对这几条' : ''}`, ...splits.map(d => `  第 ${d.index} 条（${d.time}）：${d.counts.splits} 处`));
   L.push(`指向别的 flomo 笔记的链接：${sum(d => d.counts.refs)} 处（照原样留着）`, `只留了文字的特殊链接：${sum(d => d.counts.droppedLinks)} 处`);
   const unknown = new Map(); for (const d of ds) for (const [k, n] of d.unknown) unknown.set(k, (unknown.get(k) || 0) + n); const list = m => [...m].sort((a, b) => b[1] - a[1]).map(([k, n]) => `${k} × ${n}`).join('，') || '没有';
   L.push(`笔记里不认识的结构（文字都留下了）：${list(unknown)}`, `笔记之外的结构：${list(data.outside)}`); if (data.empty) L.push(`没有笔记的网页文件：${data.empty} 个`);

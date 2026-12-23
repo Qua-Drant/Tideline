@@ -16,7 +16,7 @@ export interface Memo {
   /** 在导出里的次序，从 1 起 */
   index: number; time: string; /** data-tags 里的标签；没有这个属性时是 null */ tags: string[] | null; content: HtmlNode[]; files: HtmlNode[];
   /** 三段之外的内容 */
-  extra: HtmlNode[]; unknown: Map<string, number>; /** 段落没有关、因为新的 <p> 自动断开了几次 */ splits: number;
+  extra: HtmlNode[]; unknown: Map<string, number>; /** 没有关的 <p> 自动断开了几处；写得太乱、分不清就当了文字的也算 */ splits: number;
 }
 export interface ExportDoc {
   memos: Memo[];

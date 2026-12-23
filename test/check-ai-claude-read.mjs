@@ -120,6 +120,12 @@ await ok('Claude：选了“这次对话都允许”以后，同一文件夹不�
   same(first, {asked: true, option: 'once'}); assert.deepEqual(first.card.policy.folders, ['日记/']);
   same(await s.use('Read', {file_path: '日记/b.md'}), PASS); same(await s.use('Read', {file_path: '人物/a.md'}), ASKED);
 });
+await ok('Claude：“这次对话都允许”的文件夹移出名单再加回来，重新问；还在名单里的不受影响', async () => {
+  let now = DEFAULT; const s = await open('claude', {lists: now, currentLists: () => now});
+  await s.use('Read', {file_path: '日记/a.md'}, {reply: 'session'}); await s.use('Read', {file_path: '人物/a.md'}, {reply: 'session'});
+  now = {...DEFAULT, askRead: ['人物/']}; same(await s.use('Read', {file_path: '日记/a.md'}), PASS);
+  now = DEFAULT; same(await s.use('Read', {file_path: '日记/a.md'}), ASKED); same(await s.use('Read', {file_path: '人物/a.md'}), PASS);
+});
 await ok('Claude：@ 提到的单篇笔记放行，同一文件夹的别的笔记照问', async () => {
   const s = await open('claude'); s.session.allowed.add('日记/a.md'); same(await s.use('Read', {file_path: 'X:\\Vault\\日记\\a.md'}), PASS); same(await s.use('Read', {file_path: 'X:\\Vault\\日记\\b.md'}), ASKED);
 });

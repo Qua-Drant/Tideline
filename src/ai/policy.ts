@@ -11,7 +11,8 @@ const WRITE_TOOLS = new Set(['Write', 'Edit', 'MultiEdit', 'NotebookEdit']);
 const SHELL_TOOLS = new Set(['Bash', 'PowerShell']);
 
 const slash = (s: unknown): string => looseString(s || '').replace(/\\/g, '/');
-const folder = (s: unknown): string => { const x = slash(s).replace(/^\.?\//, ''); return x; };
+/** 名单项的写法统一成仓库里的相对路径（/ 分隔，不带开头的 ./ 或 /）；卡片上的文件夹名、“这次对话都允许”记下的都是它 */
+export const folder = (s: unknown): string => { const x = slash(s).replace(/^\.?\//, ''); return x; };
 // 比较名字时：不分大小写，字符写法统一（带音标等的字有组合、分解两种写法，macOS 与 Windows 给出的可能不同）
 const plain = (s: string): string => s.normalize('NFC').toLowerCase();
 

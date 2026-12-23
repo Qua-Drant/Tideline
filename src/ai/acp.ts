@@ -10,7 +10,7 @@
 //   Claude Code 自己读写文件：给它传 Claude Code 的权限规则，仓库里的读取、搜索和所有命令都先来问插件（ask），不能改的位置直接拒绝（deny）；
 //   读取和搜索由插件按当时的名单判断，不碰“读取前先问”的位置就直接放行，不出卡片。
 // 只在电脑上用（插件本身 isDesktopOnly）。测试工具里换成 harness/fake-claude.js。
-import {decide, locate, readSpots, targets} from './policy.ts';
+import {decide, folder, locate, readSpots, targets} from './policy.ts';
 import type {PolicyLists} from '../data/types.ts';
 import type {
   AcpConfigOption, AcpContentItem, AcpInitResult, AcpLegacyModels, AcpPermissionOption, AcpSession, AcpSessionOptions, AcpSessionResult, AcpSessionUpdate,
@@ -386,7 +386,13 @@ function stricter(a: PolicyResult, b: PolicyResult): PolicyResult{
 export function createAcpSession({provider, cwd, model, effort, mode, lists, currentLists, apiKey, resume, onEvent, ask, files}: AcpSessionOptions): AcpSession{
   const allowed = new Set<string>(), P = provider; let perm = mode, sessionId: string | null = null, closed = false, ready: Promise<void>, conn: Connection | null = null;
   let configs: AcpConfigOption[] = [], commands: {name: string; description: string; argumentHint: string}[] = [], msgId: string | null = null, msgText = '', pendingPerm = new Set<{cancelled?: boolean}>(), t0 = 0;
-  const listsNow = (): Partial<PolicyLists> => P.claudeRules && currentLists ? {...lists, askRead: currentLists().askRead} : lists;
+  // “这次对话都允许”放行的文件夹。移出名单就不再算数，之后加回来要重新问（看的是每次判断时的名单）
+  const granted = new Set<string>(), grant = (p: PolicyResult) => { for (const f of p.folders || []) { allowed.add(f); granted.add(f); } };
+  const listsNow = (): Partial<PolicyLists> => {
+    const now = P.claudeRules && currentLists ? {...lists, askRead: currentLists().askRead} : lists, asked = new Set((now.askRead || []).map(folder));
+    for (const f of granted) if (!asked.has(f)) { granted.delete(f); allowed.delete(f); }
+    return now;
+  };
   const policy = (tool: string, input: ToolInput) => decide({tool, input, root: cwd, lists: listsNow(), mode: perm, allowed});
   const toolNames = new Map<string, string>(); // Claude 的工具名：旧版 claude-agent-acp 的权限请求里没有，从之前的 tool_call 记下来
   // 读写文件的工具都在这里判断：代理写的位置、它在磁盘上的实际位置各判一次，取更严的——一处要问就问，一处不许改就拒绝，两处都允许直接改才直接写。
@@ -443,7 +449,7 @@ export function createAcpSession({provider, cwd, model, effort, mode, lists, cur
       const answer = await ask({tool: tc.tool, input: j.input, policy: p.kind === 'other' || tc.other ? {...p, kind: 'other'} : p, reason: p.reason || toolCall.title || '', diff, title: toolCall.title});
       if (token.cancelled) return {outcome: {outcome: 'cancelled'}};
       if (answer === 'deny' || (p.kind === 'write' && !j.spots.every(s => s && settled(s)))) return reject();
-      if (answer === 'session') for (const f of p.folders || []) allowed.add(f);
+      if (answer === 'session') grant(p);
       return allow(false);
     } finally { pendingPerm.delete(token); }
   }
@@ -454,7 +460,7 @@ export function createAcpSession({provider, cwd, model, effort, mode, lists, cur
     const {p, spots: [loc], unsure} = judge('Read', {file_path: locate(path, cwd)?.at ?? path});
     if (!loc) throw new Error('定不下这个路径指向哪里，不读：' + path);
     if (p.decision === 'deny') throw new Error(p.reason);
-    if (p.decision === 'ask') { const a = await ask({tool: 'Read', input: {file_path: loc.at}, policy: p, reason: p.reason}); if (a === 'deny') throw new Error('用户没有同意读取'); if (!unsure && !settled(loc)) throw new Error('等确认时这个路径换了位置，不读：' + path); if (a === 'session') for (const f of p.folders || []) allowed.add(f); }
+    if (p.decision === 'ask') { const a = await ask({tool: 'Read', input: {file_path: loc.at}, policy: p, reason: p.reason}); if (a === 'deny') throw new Error('用户没有同意读取'); if (!unsure && !settled(loc)) throw new Error('等确认时这个路径换了位置，不读：' + path); if (a === 'session') grant(p); }
     let text = loc.rel !== null ? await files.read(loc.rel) : null;
     if (text === null) { try { text = fs().readFileSync(loc.at, 'utf8'); } catch { throw Object.assign(new Error('找不到文件：' + path), {code: 'ENOENT'}); } }
     if (line || limit) { const rows = text.split('\n'), s = Math.max(0, (line || 1) - 1); text = rows.slice(s, limit ? s + limit : undefined).join('\n'); }

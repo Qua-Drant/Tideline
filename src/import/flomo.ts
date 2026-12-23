@@ -16,7 +16,7 @@ export interface Memo {
   /** 在导出里的次序，从 1 起 */
   index: number; time: string; /** data-tags 里的标签；没有这个属性时是 null */ tags: string[] | null; content: HtmlNode[]; files: HtmlNode[];
   /** 三段之外的内容 */
-  extra: HtmlNode[]; unknown: Map<string, number>;
+  extra: HtmlNode[]; unknown: Map<string, number>; /** 段落没有关、因为新的 <p> 自动断开了几次 */ splits: number;
 }
 export interface ExportDoc {
   memos: Memo[];
@@ -34,7 +34,7 @@ export interface Draft {
   index: number; time: string; fingerprint: string; tags: string[]; body: string; stem: string; attachments: Attachment[];
   /** 找不到的附件、不安全的地址（原因）、远程地址 */
   missing: string[]; unsafe: string[]; remote: string[];
-  counts: {tagsConverted: number; tagsSuspect: number; refs: number; droppedLinks: number; empty: number}; unknown: Map<string, number>;
+  counts: {tagsConverted: number; tagsSuspect: number; refs: number; droppedLinks: number; empty: number; /** 见 Memo.splits */ splits: number}; unknown: Map<string, number>;
   /** 正文有几个字（不算空白 / 算上空白，都不算换行），有没有列表、加粗、高亮、网址 */
   stats: {chars: number; spaced: number; list: boolean; bold: boolean; highlight: boolean; url: boolean};
 }
@@ -91,8 +91,8 @@ function readMemo(at: Tag, src: string, index: number): {memo: Memo; length: num
   const [{at: contentEnd, files}] = ends, same = new RegExp(`<(/?)${at.tag}\\b[^>]*>`, 'gi'); let depth = files.tag === at.tag ? 2 : 1, filesEnd = files.tag === at.tag ? null : closeOf(files.tag, files.end), end = -1; same.lastIndex = files.end;
   for (let m = same.exec(src); m && end < 0; m = same.exec(src)) { depth += m[1] ? -1 : 1; if (depth === 1 && !filesEnd) filesEnd = {at: m.index, end: same.lastIndex}; if (!depth) end = m.index; }
   if (!filesEnd || end < filesEnd.end) return no('没有正常结束，边界认不准');
-  const memo: Memo = {index, time, tags: null, content: [], files: parseHtml(src.slice(files.end, filesEnd.at)).kids, extra: [], unknown: new Map()};
-  memo.content = parseContent(src.slice(content.end, contentEnd), tag => bump(memo.unknown, `<${HTML_TAGS.has(tag) ? tag : '其他'}>（当成文字）`)).kids;
+  const memo: Memo = {index, time, tags: null, content: [], files: parseHtml(src.slice(files.end, filesEnd.at)).kids, extra: [], unknown: new Map(), splits: 0};
+  memo.content = parseContent(src.slice(content.end, contentEnd), tag => bump(memo.unknown, `<${HTML_TAGS.has(tag) ? tag : '其他'}>（当成文字）`), () => { memo.splits++; }).kids;
   for (const [a, b] of [[0, t.at], [timeEnd.end, content.at], [filesEnd.end, end]]) for (const n of parseHtml(src.slice(a, b)).kids) { if (typeof n === 'string') { if (!n.trim()) continue; bump(memo.unknown, '（笔记里没有标签的文字）'); } else bump(memo.unknown, nameOf(n)); memo.extra.push(n); }
   const list = at.attrs.get('data-tags'); if (list !== undefined) { let v: unknown; try { v = JSON.parse(list); } catch { v = null; } if (!Array.isArray(v) || !v.every(x => typeof x === 'string')) return no('标签（data-tags）解析不了'); memo.tags = v; }
   return {memo, length: src.indexOf('>', end) + 1};
@@ -153,7 +153,7 @@ export const noteDir = (time: string): string => `${FLOMO_DIR}${time.slice(0, 4)
 
 // —— 一条笔记 ——
 export function draftMemo(memo: Memo, lookup: Lookup): Draft{
-  const d: Draft = {index: memo.index, time: memo.time, fingerprint: '', tags: [], body: '', stem: '', attachments: [], missing: [], unsafe: [], remote: [], counts: {tagsConverted: 0, tagsSuspect: 0, refs: 0, droppedLinks: 0, empty: 0}, unknown: new Map(memo.unknown), stats: {chars: 0, spaced: 0, list: false, bold: false, highlight: false, url: false}};
+  const d: Draft = {index: memo.index, time: memo.time, fingerprint: '', tags: [], body: '', stem: '', attachments: [], missing: [], unsafe: [], remote: [], counts: {tagsConverted: 0, tagsSuspect: 0, refs: 0, droppedLinks: 0, empty: 0, splits: memo.splits}, unknown: new Map(memo.unknown), stats: {chars: 0, spaced: 0, list: false, bold: false, highlight: false, url: false}};
   // 附件（和放不进来的附件的说明）统一放在正文末尾，各占一段；同一个附件只放一次
   const marks: string[] = [], tail: string[] = [], put = (md: string) => { if (!tail.includes(md)) tail.push(md); };
   const attach = (src: string, label: string) => { const ref = resolveRef(src);

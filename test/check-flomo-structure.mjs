@@ -2,10 +2,12 @@
 //   1. 正文里没有转义的标签文字：条数不少，字符原样留下；边界认不准的拒绝，并指出第几条、什么时间；
 //   2. data-tags 是标签的唯一依据，解析不了就报错；属性的次序、引号随便换都认得；
 //   3. 列表（li 里套 p、有序、任务、嵌套）、加粗与高亮的各种写法；有序、任务、嵌套和行内样式的写法没有核实过；
-//   4. 正文相同、时间不同的都导入；长正文一字不差；统计里没有的项目报 0；自报条数与填写的条数。
+//   4. 正文相同、时间不同的都导入；长正文一字不差；统计里没有的项目报 0；自报条数与填写的条数；
+//   5. 没有关的 <p>：遇到真的列表或新的 <p> 就结束；因为新的 <p> 断开的都数出来；正文里写着的 <ul> 仍是文字。
 import assert from 'node:assert/strict';
 import {Lexer} from '../src/draw/proto/vendor/marked.mjs';
 import {draftMemo, exportError, parseExport} from '../src/import/flomo.ts';
+import {parseContent} from '../src/import/html.ts';
 
 const time = n => `2024-01-02 03:04:${String(n).padStart(2, '0')}`;
 const memo = (n, content, {tags = '[]', files = ''} = {}) => `<div class="memo" data-tags="${tags.replace(/&/g, '&amp;').replace(/"/g, '&quot;')}">\n  <div class="time">${time(n)}</div>\n  <div class="content">${content}</div>\n  <div class="files">${files}</div>\n</div>`;
@@ -16,7 +18,7 @@ const body = (content, more) => { const ds = drafts(page([memo(1, '<p>前一条<
 const shown = md => { const go = ts => (ts || []).map(t => t.type === 'br' ? '\n' : t.type === 'html' ? `【HTML ${t.raw}】` : t.tokens ? go(t.tokens) : t.items ? go(t.items) : t.type === 'space' ? '\n' : t.type === 'escape' || t.type === 'text' || t.type === 'codespan' ? t.text.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, '&') : '').join(''); return go(Lexer.lex(md, {gfm: true, breaks: true})); };
 
 { // 1. 没有转义的标签文字
-  const raw = ['<head>', '</head>', '<body>', '</body>', '<html>', '</html>', '<title>', '<title>x', '<table>', '<table><tr><td>x</td></tr></table>', '<p', '<p x', '<p>', '</p>', '<p>中</p>', '<b', '<b>', '</b>', '<ul>', '<li>', '</li>', '<div>', '</div>', '</div></div>', '</div></div></div>', '<div class="time">', '<div class="content">', '<div class="files">', 'a < b', 'a <b', '1<2', '<', '<!--', '<!-- 注释 -->', '-->', '<!DOCTYPE html>', '<?xml', '<script>', '<script>x</script>', '<style>', '<textarea>', '<iframe src="https://e.com">', '<svg onload=x>', '<input', '<a href="', '<p title="', "<p title='", '<T>', '<my-tag>', '</', '<>'];
+  const raw = ['<head>', '</head>', '<body>', '</body>', '<html>', '</html>', '<title>', '<title>x', '<table>', '<table><tr><td>x</td></tr></table>', '<p', '<p x', '</p>', '<b', '<b>', '</b>', '<ul>', '<li>', '</li>', '<div>', '</div>', '</div></div>', '</div></div></div>', '<div class="time">', '<div class="content">', '<div class="files">', 'a < b', 'a <b', '1<2', '<', '<!--', '<!-- 注释 -->', '-->', '<!DOCTYPE html>', '<?xml', '<script>', '<script>x</script>', '<style>', '<textarea>', '<iframe src="https://e.com">', '<svg onload=x>', '<input', '<a href="', '<p title="', "<p title='", '<T>', '<my-tag>', '</', '<>'];
   for (const s of raw) { for (const [html, want] of [[`<p>前${s}后</p>`, `前${s}后`], [`<p>${s}</p>`, s], [`<p>一</p><p>前 ${s} 后</p><p>二</p>`, `一\n前 ${s} 后\n二`], [`<ul data-list-layout="bullet"><li><p>前${s}后</p></li><li><p>二</p></li></ul>`, null]]) { const md = body(html), text = shown(md); if (want === null) assert(text.includes(`前${s}后`) && /\n- 二$/.test(md), `${html} → ${md}`); else assert.equal(text, want, `${html} → ${md}`); } }
   // 跨几条笔记的“注释”、没关的引号，不会吞掉中间的
   assert.deepEqual(drafts(page([memo(1, '<p>开 <!-- 始</p>'), memo(2, '<p>中间</p>'), memo(3, '<p>结 --> 束</p>'), memo(4, '<p>引号 <a href="</p>'), memo(5, '<p>尾 "></p>')])).map(d => shown(d.body)), ['开 <!-- 始', '中间', '结 --> 束', '引号 <a href="', '尾 ">']);
@@ -24,7 +26,7 @@ const shown = md => { const go = ts => (ts || []).map(t => t.type === 'br' ? '\n
   const refuse = (content, why) => { const e = exportError(parseExport(page([memo(1, '<p>一</p>'), memo(2, content), memo(3, '<p>机密三</p>')]))); assert.match(e, why, content); assert.match(e, /第 2 条（2024-01-02 03:04:02）/, content); assert(!e.includes('机密'), e); };
   for (const s of ['<p>机密<div class="memo">机密</p>', '<p>机密</div><div class="files"></div></div>机密</p>', '<p>机密</div><div class="files">机密</p>', memo(9, '<p>机密</p>'), `<p>机密</div><div class="files"></div></div>${memo(9, '<p>机密</p>')}</p>`.replace('</div><div class="files"></div></div><div', '<div')]) refuse(s, /认不准/);
   // 随便拼：要么拒绝并指到这一条，要么三条都在、前后两条不变、汉字一个不少
-  let seed = 7; const rnd = n => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return (seed >> 8) % n; }, bits = [...raw, '字', '甲乙', ' ', '"', "'", '&', '<br>', '\n', '</strong>', '<strong>', '<div class="files"></div>', '</p><p>'], han = s => s.replace(/\P{Script=Han}+/gu, ''); let refused = 0;
+  let seed = 7; const rnd = n => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return (seed >> 8) % n; }, bits = [...raw, '<p>', '<p>中</p>', '<ul><li>', '<ul><li>项</li></ul>', '</li></ul>', '字', '甲乙', ' ', '"', "'", '&', '<br>', '\n', '</strong>', '<strong>', '<div class="files"></div>', '</p><p>'], han = s => s.replace(/\P{Script=Han}+/gu, ''); let refused = 0;
   for (let i = 0; i < 6000; i++) { let s = ''; for (let k = 1 + rnd(6); k--;) s += bits[rnd(bits.length)]; const doc = parseExport(page([memo(1, '<p>前一条</p>'), memo(2, `<p>始${s}终</p>`), memo(3, '<p>后一条</p>')])), e = exportError(doc);
     if (e) { assert.match(e, /第 2 条（2024-01-02 03:04:02）/, s); refused++; continue; } const ds = doc.memos.map(m => draftMemo(m, () => null)); assert.deepEqual([ds.length, ds[0].body, ds[2].body], [3, '前一条', '后一条'], s); assert.equal(han(shown(ds[1].body)), `始${han(s)}终`, `${s} → ${ds[1].body}`); }
   assert(refused < 1500, String(refused));
@@ -62,4 +64,17 @@ const shown = md => { const go = ts => (ts || []).map(t => t.type === 'br' ? '\n
   assert.deepEqual(drafts(page([memo(1, '<ul><li><p><b>粗</b> <mark>亮</mark> https://e.com</p></li></ul>')]))[0].stats, {chars: 15, spaced: 17, list: true, bold: true, highlight: true, url: true});
   const said = top => parseExport(page([memo(1, '<p>共 9 条</p>'), memo(2, '<p>二</p>')], top)).said; assert.equal(said('<div class="date">于 2026/1/2 导出 1,002 条 MEMO</div>'), 1002); assert.equal(said('<div>虚构用户</div>'), null); assert.equal(said('共 3 条，导出 2 条'), null, '说法不止一个时不猜');
   console.log('✓ 正文相同、时间不同各算一条；长正文一字不差；没有的项目报 0；页面自报的条数只在说法唯一时才认');
+}
+{ // 5. 没有关的段落。每行：正文，Markdown，当成文字的标签，因为新的 <p> 断开几处
+  const L = 'data-list-layout="bullet"';
+  for (const [html, want, literal, splits] of [
+    [`<p> 甲 <ul ${L}><li>一</li><li>二</li></ul> <p>乙</p><p>丙<ul><li>三</li></ul><p>丁</p>`, '甲\n\n- 一\n- 二\n\n乙\n\n丙\n\n- 三\n\n丁', 0, 0], ['<p>甲<ol start="2">\n<li><p>一</p></li>\n</ol><p>乙</p>', '甲\n\n2. 一\n\n乙', 0, 0], ['<p>甲<ul><li>一</li></ul>乙</p><p>丙</p>', '甲\n\n- 一\n\n乙\n\n丙', 0, 0],
+    ['<p>甲<p>乙</p>', '甲\n\n乙', 0, 1], ['<p>甲<p>乙<p>丙', '甲\n\n乙\n\n\\<p>丙', 1, 2], ['<p>甲<p>乙</p>丙</p>', '甲\n\n乙\n\n丙', 0, 1], ['<p>用 <p> 包起来</p>', '用\n\n包起来', 0, 1], ['<p>甲<p class="x">乙</p><p>丙</p>', '甲\n\n乙\n\n丙', 0, 1],
+    ['<ul><li><p>一<ul><li><p>二</p></li></ul></li></ul>', '- 一\n    - 二', 0, 0], ['<ul><li><p>一</li><li><p>二</p></li></ul>', '- 一\n- 二', 0, 0], ['<ul><li><p>一<p>二</p></li><li>三</li></ul>', '- 一\n\n    二\n- 三', 0, 1], ['<p>甲<ul><li><p>一<ol><li><p>二</li></ol></li></ul><p>乙</p>', '甲\n\n- 一\n    1. 二\n\n乙', 0, 0], ['<p>甲<b>粗</b><ul><li><b>一</b></li></ul><p>乙</p>', '甲**粗**\n\n- **一**\n\n乙', 0, 0],
+    // 正文里写着的，不是真的列表
+    ['<p>用 <ul> 做列表</p>', '用 \\<ul> 做列表', 1, 0], ['<p>写成 <ul></ul> 就行</p>', '写成 \\<ul>\\</ul> 就行', 2, 0], ['<p>写 <ul><li> 开头</p>', '写 \\<ul>\\<li> 开头', 2, 0], ['<p>写 <ul><li> 开头，用</p><p></ul> 结尾</p>', '写 \\<ul>\\<li> 开头，用\n\n\\</ul> 结尾', 3, 0], ['<p>写 <ul> <li>一</li></p><ul><li>真的</li></ul>', '写 \\<ul> \\<li>一\\</li>\n\n- 真的', 3, 0], ['<p>先 <ol>，再 <li>一</li></ol></p>', '先 \\<ol>，再 \\<li>一\\</li>\\</ol>', 4, 0],
+    ['<ul><li><p>前</li>后</p></li></ul>', '- 前\\</li>后', 1, 0], ['<p>前</p>后</p>', '前\\</p>后', 1, 0], ['<h2>题<p>后</h2>', '## 题\\<p>后', 1, 0], ['<p>页面里的 <head> 和 <p 怎么写</p>', '页面里的 \\<head> 和 \\<p 怎么写', 1, 0],
+  ]) { const [, d] = drafts(page([memo(1, '<p>前一条</p>'), memo(2, html), memo(3, '<p>后一条</p>')])); assert.equal(d.body, want, html); assert.deepEqual([[...d.unknown.values()].reduce((a, n) => a + n, 0), d.counts.splits], [literal, splits], html); }
+  for (const s of ['<p>x' + '<ul><li>'.repeat(20000), '<p>x<ul><li>'.repeat(5000) + '</li></ul>'.repeat(5000), '<p>x'.repeat(50000)]) { const t = performance.now(); parseContent(s, () => {}); assert(performance.now() - t < 5000, '故意写坏的内容拖了很久'); }
+  console.log('✓ 没有关的段落：遇到真的列表或新的 <p> 就结束，断开几处有数；正文里写着的 <ul>、</li>、<head> 仍是文字');
 }

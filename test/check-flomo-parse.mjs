@@ -1,4 +1,4 @@
-// flomo 导出的解析（src/import/）。样例全是虚构的，结构取自公开说明（出处见 src/import/flomo.ts 开头）。
+// flomo 导出的解析（src/import/）。样例全是虚构的；导出文件的结构另见 check-flomo-structure.mjs。
 //   1. 条数核对、时间、附件、标签、指纹、文件名；认不出的结构留下文字并数出来；
 //   2. 恶意内容：脚本、事件属性、javascript: 链接、iframe，以及会被 Obsidian、Templater、Dataview 当成语法的普通文字；
 //   3. 随机拼凑的内容转成 Markdown 再解析回来：文字不丢，不多出图片、链接、代码块、任务框、HTML；
@@ -12,7 +12,7 @@ import {Lexer} from '../src/draw/proto/vendor/marked.mjs';
 import {htmlText} from '../src/ai/html-text.ts';
 import {attachmentPath, resolveRef, unsafePath} from '../src/import/attachments.ts';
 import {draftMemo, exportError, FINGERPRINT, nameHead, parseExport, readTime, renderNote, toTag} from '../src/import/flomo.ts';
-import {parseHtml} from '../src/import/html.ts';
+import {parseContent} from '../src/import/html.ts';
 import {safeHref, toMarkdown} from '../src/import/markdown.ts';
 import {Sha256, sha256} from '../src/import/sha256.ts';
 import {crc32, dataAt, readZip} from '../src/import/zip.ts';
@@ -31,14 +31,15 @@ const one = (content, att) => { const doc = parseExport(page(memo(T, content, at
 }
 { // 条数核对
   const doc = parseExport(page(memo(T, '<p>一</p>'), memo('2023-02-29 00:00:00', '<p>不存在的日期</p>'), memo('昨天', '<p>x</p>'), '<div class="memo"><div class="content"><p>没有时间</p></div></div>'));
-  assert.deepEqual([doc.declared, doc.memos.length, doc.problems.map(p => p.index)], [4, 1, [2, 3, 4]]); assert.equal(exportError(doc), '');
+  assert.deepEqual([doc.declared, doc.memos.length, doc.problems.map(p => p.index)], [4, 1, [2, 3, 4]]); assert.match(exportError(doc), /^第 2 条（没读到时间）：时间不是.*；第 3 条.*；第 4 条（没读到时间）：没有时间$/);
   assert.match(exportError(parseExport('<html><body><p>别的网页</p></body></html>')), /没有找到任何笔记/);
-  // 没关好的标签让一条笔记钻进另一条里、藏在注释或脚本里的：条数对不上，整包拒绝
-  assert.match(exportError(parseExport(page('<div class="memo"><div class="time">' + T + '</div>' + memo(T, '<p>x</p>')))), /只解析出 1 条/);
-  assert.match(exportError(parseExport(page(memo(T, 'x'), `<!-- ${memo(T, 'y')} -->`))), /源文件里有 2 条笔记，只解析出 1 条/);
-  assert.match(exportError(parseExport(page(memo(T, 'x'), `<script>${memo(T, 'y')}</script>`))), /只解析出 1 条/);
+  // 没关好的标签让一条笔记钻进另一条里、藏在注释或脚本里的：整包拒绝
+  assert.match(exportError(parseExport(page('<div class="memo"><div class="time">' + T + '</div>' + memo(T, '<p>x</p>')))), /第 1 条（2023-04-05 06:07:08）：没有正文/);
+  assert.match(exportError(parseExport(page(memo(T, 'x'), `<!-- ${memo(T, 'y')} -->`))), /第 2 条（没读到时间）：在注释或脚本里/);
+  assert.match(exportError(parseExport(page(memo(T, 'x'), `<script>${memo(T, 'y')}</script>`))), /第 2 条（没读到时间）：在注释或脚本里/);
   assert.equal(readTime('2024-02-29T23:59:59'), '2024-02-29 23:59:59'); for (const bad of ['2023-13-01 00:00:00', '2023-01-01 24:00:00', '2023-01-01 00:00', '2023-1-1 00:00:00', '2023-01-01 00:00:60']) assert.equal(readTime(bad), null, bad);
-  console.log('✓ 条数对不上、没有笔记都拒绝；时间不对的单列，不猜');
+  assert.equal(exportError({...parseExport(page(memo(T, 'x'))), declared: 2}), '源文件里有 2 条笔记，只解析出 1 条');
+  console.log('✓ 条数对不上、没有笔记、时间不对、边界不清都拒绝，不猜');
 }
 { // 格式、附件、标签、文件名
   const d = one('<p>#阅读/小说 #2023 #C++/v1.0 #阅读/小说 今天<strong>很好，</strong>去了<em>海边</em><u>线</u><mark>亮</mark><s>删</s>。第二句</p><ul><li>一</li><li><p>二</p><ol><li>子</li></ol></li></ul><p>行一<br>行二</p><blockquote>引用</blockquote><p>见 <a href="https://example.com/a_(b)?q=1">链接</a></p>', '<img src="file/a.png"><audio src="file/%E5%BD%95%E9%9F%B3.m4a"></audio><img src="file/a.png">');
@@ -77,12 +78,14 @@ const outline = md => { const out = new Set(); const go = ts => { for (const t o
   const T1 = s => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'), plain = ['[[别的笔记]]', '![[别的笔记]]', '![图](https://e.com/x.png)', '<script>alert(1)</script>', '<img src=x onerror=alert(1)>', '<iframe src="https://e.com"></iframe>', '%%注释%%', '<% tp.file.delete() %>', '<%* await app.vault.delete() %>', '`= this.file.name`', '`$= dv.pages()`', '---', '***', '# 标题', '- [ ] 任务', '> 引用', '> [!note] 提示', '[x]: https://e.com', '[^1]: 脚注', '^[行内脚注]', '字 ^block-id', '$$x$$', '|a|b|', '&lt;b&gt;', '    缩进'];
   for (const s of plain) for (const html of [`<p>${T1(s)}</p>`, `<p>前<br>${T1(s)}</p>`, `<ul><li>${T1(s)}</li></ul>`, `<blockquote><p>${T1(s)}</p></blockquote>`]) { const d = one(html); assert.equal(active(d.body), undefined, d.body); assert.deepEqual(outline(d.body), [], d.body); }
   for (const s of ['```dataviewjs\ndv.pages()\n```', '~~~\ncode\n~~~', '---\ntags: x\n---', '标题\n===', '标题\n---', '|a|b|\n|---|---|\n|1|2|', '%%\n多行\n%%', '<%*\nx\n%>']) for (const html of [`<p>${T1(s).replace(/\n/g, '<br>')}</p>`, s.split('\n').map(l => `<p>${T1(l)}</p>`).join(''), `<pre>${T1(s)}</pre>`]) { const d = one(html); assert.equal(active(d.body), undefined, d.body); assert.deepEqual(outline(d.body), [], d.body); }
-  const tags = [['<script>alert(1)</script>', 'alert(1)'], ['<p onclick="x()" onmouseover=y>字</p>', '字'], ['<img src=x onerror="alert(1)">', '（图片缺失）'], ['<style>p{}</style>', 'p{}'], ['<svg onload=alert(1)><text>图中字</text></svg>', '图中字'], ['<object data="https://e.com/x"></object>', '[附件](https://e.com/x)'], ['<iframe src="javascript:alert(1)"></iframe>', '（附件没有导入：javascript: 地址）'], ['<form><input value=1><button>按钮</button></form>', '按钮']];
-  for (const [html, want] of tags) assert.equal(one(html).body, want, html);
+  // 正文里不认得的标签当成文字留下（转义过，不会生效）；附件区里的只留里面的文字
+  const tags = [['<script>alert(1)</script>', '\\<script>alert(1)\\</script>'], ['<p onclick="x()" onmouseover=y>字</p>', '字'], ['<img src=x onerror="alert(1)">', '（图片缺失）'], ['<style>p{}</style>', '\\<style>p{}\\</style>'], ['<svg onload=alert(1)><text>图中字</text></svg>', '\\<svg onload=alert(1)>\\<text>图中字\\</text>\\</svg>'], ['<iframe src="javascript:alert(1)"></iframe>', '\\<iframe src="javascript:alert(1)">\\</iframe>'], ['<form><button>按钮</button></form>', '\\<form>\\<button>按钮\\</button>\\</form>']];
+  for (const [html, want] of tags) { const d = one(html); assert.equal(d.body, want, html); assert.equal(active(d.body), undefined, d.body); assert.deepEqual(outline(d.body), [], d.body); }
+  for (const [html, want] of [['<script>alert(1)</script>', 'alert(1)'], ['<object data="https://e.com/x"></object>', '[附件](https://e.com/x)'], ['<iframe src="javascript:alert(1)"></iframe>', '（附件没有导入：javascript: 地址）'], ['<svg onload=alert(1)><text>图中字</text></svg>', '图中字']]) assert.equal(one('', html).body, want, html);
   for (const href of ['javascript:alert(1)', ' JaVaScRiPt:alert(1)', 'java\tscript:alert(1)', '&#106;avascript:alert(1)', 'data:text/html,<script>', 'vbscript:x', 'file:///C:/x', 'obsidian://open?vault=x', '../x.md', '//e.com/x', 'https:e.com']) { const d = one(`<p><a href="${href}">点我</a></p>`); assert.equal(d.body, '点我', href); assert.equal(d.counts.droppedLinks, 1); }
   assert.equal(safeHref('https://e.com/a b)c](x'), 'https://e.com/ab%29c%5D%28x'); assert.equal(one('<p>!<a href="https://e.com/x.png">图</a>\\!<a href="https://e.com/x.png">图</a></p>').body, '\\![图](https://e.com/x.png)\\\\\\![图](https://e.com/x.png)');
   const remote = one('<p>x</p>', '<img src="https://e.com/x.png">'); assert.equal(remote.body, 'x\n\n[图片](https://e.com/x.png)'); assert.deepEqual(remote.remote, ['https://e.com/x.png']);
-  const odd = one('<p>认识</p><details><summary>折叠</summary>里面的字</details><p>语音</p>', '<div class="audio-text">转写的字</div>'); assert.match(odd.body, /折叠[\s\S]*里面的字[\s\S]*转写的字/); assert.deepEqual([...odd.unknown.keys()], ['details', 'summary', '（附件区里的文字）']);
+  const odd = one('<p>认识</p><details><summary>折叠</summary>里面的字</details><p>语音</p>', '<div class="audio-text">转写的字</div>'); assert.match(odd.body, /折叠[\s\S]*里面的字[\s\S]*转写的字/); assert.deepEqual(new Set(odd.unknown.keys()), new Set(['<details>（当成文字）', '<summary>（当成文字）', '（附件区里的文字）']));
   const v = memVault([['想法/flomo/2023/x.md', renderNote(one(`<p>${T1('---')}</p><p>${T1('a: b')}</p><p>${T1('---')}</p>`))]]), ix = new Index(v.source); await ix.build(); assert.equal([...ix.ideas.values()][0].body, '\\---\n\na: b\n\n\\---');
   console.log('✓ 恶意标签、危险链接、Obsidian / Templater / Dataview 语法都成了普通文字，不认识的结构留字并计数');
 }
@@ -96,7 +99,7 @@ const outline = md => { const out = new Set(); const go = ts => { for (const t o
   const letters = s => s.replace(/[^\p{L}\p{N}]+/gu, ''); let lost = 0; const N = 6000;
   for (let i = 0; i < N; i++) {
     const kind = rnd(4), html = kind === 0 ? `<ul><li>${inl(1)}</li><li><p>${inl(1)}</p><ul><li>${inl(1)}</li></ul></li></ul>` : kind === 1 ? `<blockquote><p>${inl(1)}</p></blockquote><p>${inl(1)}</p>` : `<p>${inl(2)}</p><p>${inl(2)}</p>`;
-    const md = toMarkdown(parseHtml(html).kids, {media() {}, unknown() {}, droppedLink() {}}), kinds = outline(md);
+    const md = toMarkdown(parseContent(html, () => {}).kids, {media() {}, unknown() {}, droppedLink() {}}), kinds = outline(md);
     assert.equal(active(md), undefined, JSON.stringify({html, md})); assert.deepEqual(kinds, [], JSON.stringify({html, md}));
     if (letters(flat(Lexer.lex(md, {gfm: true, breaks: true}))) !== letters(htmlText(html.replace(/<br>/g, '\n').replace(/<[^>]*>/g, '')))) lost++;
   }

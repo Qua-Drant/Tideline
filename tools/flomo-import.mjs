@@ -17,11 +17,12 @@ const USAGE = `用法：npm run flomo -- <命令> [选项]
   --export <路径>     flomo 导出的 ZIP，或解压后的文件夹
   --vault <文件夹>    Obsidian 仓库
   --confirm <确认码>  --snapshot <文件夹>  --to <文件夹>  --batch <批次>  --yes
+  --expect-count <N>  flomo 页面上显示的总条数；和导出文件对不上就不导入
   --allow-missing     附件缺失的笔记也导入，正文末尾写明“附件缺失”
   --details <文件夹>  另写一份带文件名的明细（含笔记首句），必须在仓库外
   --state <文件夹>    批次记录和隔离目录的位置，默认在用户目录的 .tideline-flomo 里，必须在仓库外
   --config-dir <名字> Obsidian 的配置文件夹，默认 .obsidian`;
-const OPTIONS = {export: {type: 'string'}, vault: {type: 'string'}, confirm: {type: 'string'}, snapshot: {type: 'string'}, to: {type: 'string'}, batch: {type: 'string'}, yes: {type: 'boolean'}, 'allow-missing': {type: 'boolean'}, details: {type: 'string'}, state: {type: 'string'}, 'config-dir': {type: 'string'}, help: {type: 'boolean', short: 'h'}};
+const OPTIONS = {export: {type: 'string'}, vault: {type: 'string'}, confirm: {type: 'string'}, snapshot: {type: 'string'}, to: {type: 'string'}, batch: {type: 'string'}, yes: {type: 'boolean'}, 'expect-count': {type: 'string'}, 'allow-missing': {type: 'boolean'}, details: {type: 'string'}, state: {type: 'string'}, 'config-dir': {type: 'string'}, help: {type: 'boolean', short: 'h'}};
 const say = (...lines) => { for (const l of lines) console.log(l); };
 
 async function main(argv){
@@ -35,16 +36,16 @@ async function main(argv){
     if (!o.yes) { list(planUndo(vault, o.batch)); say('以上只是预览，什么都没动。确认后加 --yes'); return; }
     const r = await undo(vault, {id: o.batch}); list(r); say(`移走的文件在 ${r.box}`, `“读取前先问”名单里的那一项：${r.list}`); return;
   }
-  need('export'); const data = readExport(o.export, vault);
+  need('export'); const expect = o['expect-count']; if (expect !== undefined && !/^\d{1,7}$/.test(expect)) throw new FlomoError('--expect-count 要填一个数字'); const data = readExport(o.export, vault, {expect: expect === undefined ? undefined : Number(expect)});
   try {
     if (command === 'report') {
       const p = vault ? plan(vault, data, {allowMissing}) : null; say(...report(data, p)); if (o.details) say('', `明细：${writeDetails(vault, o.details, data, p)}`);
-      if (p?.blocks.length) { say('', '现在还不能导入：', ...p.blocks.map(b => '  ' + b)); process.exitCode = 1; return; }
+      const blocks = p?.blocks ?? data.blocks; if (blocks.length) { say('', '现在还不能导入：', ...blocks.map(b => '  ' + b)); process.exitCode = 1; return; }
       say('', NOTICE); if (p) { saveReport(vault, p); say(`确认码：${p.code}（只对这份导出包、现在的仓库和这次的选项有效）`); } return;
     }
     if (command === 'import') say(NOTICE);
     const r = await run(vault, data, {mode: command === 'import' ? 'formal' : 'test', allowMissing, confirm: o.confirm, snapshot: o.snapshot}), count = k => r.items.filter(x => x.kind === k).length;
-    say(r.batch ? `批次 ${r.batch}：写了 ${r.wrote} 条笔记` : '没有要新增的笔记', `已经导入过 ${count('present')}，导入后被删掉 ${count('deleted')}，疑似改过 ${count('edited')}，附件缺失 ${count('missing')}，完全重复 ${count('duplicate')}，解析不了 ${data.problems.length}`, '对账（导出 / 仓库）：', ...r.check.map(c => `  ${c.ok ? '✓' : '✗'} ${c.name}：${c.want} / ${c.got}`));
+    say(r.batch ? `批次 ${r.batch}：写了 ${r.wrote} 条笔记` : '没有要新增的笔记', `已经导入过 ${count('present')}，导入后被删掉 ${count('deleted')}，疑似改过 ${count('edited')}，附件缺失 ${count('missing')}，完全重复 ${count('duplicate')}`, '对账（导出 / 仓库）：', ...r.check.map(c => `  ${c.ok ? '✓' : '✗'} ${c.name}：${c.want} / ${c.got}`));
     if (r.check.every(c => c.ok)) say('导入成功，对账全部一致'); else { say('对账不一致，这次导入不算成功。可以重新运行，或用 undo 撤销'); process.exitCode = 1; }
   } finally { data.source.close(); }
 }

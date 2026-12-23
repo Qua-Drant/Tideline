@@ -5,7 +5,9 @@ import type {HtmlElement, HtmlNode} from './html.ts';
 
 type Mark = 'u' | 'b' | 'i' | 's' | 'h';
 interface Run { text: string; marks: Set<Mark>; href?: string; code?: boolean }
-type Block = {t: 'p'; runs: Run[]; level?: number} | {t: 'list'; start: number | null; items: Block[][]} | {t: 'quote'; kids: Block[]} | {t: 'hr'};
+type Block = {t: 'p'; runs: Run[]; level?: number} | {t: 'list'; start: number | null; items: Item[]} | {t: 'quote'; kids: Block[]} | {t: 'hr'};
+/** done：任务列表里的一项有没有做完；普通列表没有 */
+interface Item { kids: Block[]; done?: boolean }
 /** 转换时交给调用方的事：图片（附件）写成什么，以及各种要进报告的计数 */
 export interface ConvertHooks {
   /** 图片等媒体：正文里不写，由调用方放到笔记末尾 */
@@ -16,9 +18,19 @@ export interface ConvertHooks {
   droppedLink(href: string): void;
 }
 
-const MARKS: Record<string, Mark> = {b: 'b', strong: 'b', i: 'i', em: 'i', u: 'u', ins: 'u', s: 's', del: 's', strike: 's', mark: 'h'};
-const PLAIN = new Set(['span', 'font', 'div', 'p', 'section', 'article', 'a', 'br']), MEDIA = new Set(['img', 'audio', 'video', 'source', 'iframe', 'object', 'embed']);
+const MARKS: Record<string, Mark> = {b: 'b', strong: 'b', i: 'i', em: 'i', u: 'u', ins: 'u', s: 's', del: 's', strike: 's', mark: 'h', highlight: 'h'};
+const PLAIN = new Set(['span', 'font', 'div', 'p', 'section', 'article', 'a', 'br', 'label', 'input']), MEDIA = new Set(['img', 'audio', 'video', 'source', 'iframe', 'object', 'embed']);
 const ORDER: Mark[] = ['u', 'h', 's', 'b', 'i'], TOKEN: Record<Mark, [string, string]> = {u: ['<u>', '</u>'], h: ['==', '=='], s: ['~~', '~~'], b: ['**', '**'], i: ['*', '*']};
+
+/** 这个标签带来的行内格式：按标签名，或 span、font 上的类名和样式（真实文件里用哪种写法没有核实，常见的都认） */
+export function marksOf(el: HtmlElement): Mark[]{
+  if (MARKS[el.tag]) return [MARKS[el.tag]]; if (el.tag !== 'span' && el.tag !== 'font') return [];
+  const out: Mark[] = [], cls = el.attrs.get('class') || '', style = new Map((el.attrs.get('style') || '').toLowerCase().split(';').map(x => { const i = x.indexOf(':'); return [x.slice(0, i).trim(), x.slice(i + 1).trim()]; }));
+  const back = style.get('background-color') ?? style.get('background'), line = `${style.get('text-decoration') ?? ''} ${style.get('text-decoration-line') ?? ''}`;
+  if (/(^|[\s_-])(highlight|highlighted|mark)(\s|$)/i.test(cls) || (back && !/^(transparent|none|initial|inherit|unset|rgba\(.*,\s*0\s*\))/.test(back))) out.push('h');
+  if (/(^|[\s_-])bold(\s|$)/i.test(cls) || /^(bold|bolder|[6-9]00)\b/.test(style.get('font-weight') ?? '')) out.push('b');
+  if (style.get('font-style') === 'italic') out.push('i'); if (line.includes('underline')) out.push('u'); if (line.includes('line-through')) out.push('s'); return out;
+}
 
 /** 只放行这三种地址；控制字符和空白先去掉再认协议（浏览器也是这样认的） */
 export function safeHref(raw: string): string | null{
@@ -40,12 +52,12 @@ function blocks(nodes: HtmlNode[], hooks: ConvertHooks): Block[]{
     if (tag === 'br') { push('\n', marks, href, code); continue; }
     if (tag === 'hr') { flush(); out.push({t: 'hr'}); continue; }
     if (MEDIA.has(tag)) { hooks.media(n); go(n.kids, marks, href, code); continue; }
-    if (tag === 'ul' || tag === 'ol') { flush(); const start = tag === 'ol' ? Math.max(0, parseInt(n.attrs.get('start') || '1', 10) || 1) : null; const items = listItems(n, hooks); if (items.some(it => it.length)) out.push({t: 'list', start, items}); continue; }
+    if (tag === 'ul' || tag === 'ol') { flush(); const start = tag === 'ol' || /order|number|decimal/i.test((n.attrs.get('data-list-layout') || '').replace(/unordered/i, '')) ? Math.max(0, parseInt(n.attrs.get('start') || '1', 10) || 1) : null; const items = listItems(n, hooks); if (items.some(it => it.kids.length)) out.push({t: 'list', start, items}); continue; }
     if (tag === 'blockquote') { flush(); const kids = blocks(n.kids, hooks); if (kids.length) out.push({t: 'quote', kids}); continue; }
     if (/^h[1-6]$/.test(tag)) { flush(); go(n.kids, marks, href, code); flush(Number(tag[1])); continue; }
     if (tag === 'code') { go(n.kids, new Set(), href, true); continue; }
     // 行内代码里不再套别的格式
-    if (MARKS[tag]) { go(n.kids, code ? marks : new Set([...marks, MARKS[tag]]), href, code); continue; }
+    const more = marksOf(n); if (more.length) { go(n.kids, code ? marks : new Set([...marks, ...more]), href, code); continue; }
     if (tag === 'a' && n.attrs.has('href')) { const raw = n.attrs.get('href')!, ok = safeHref(raw); if (!ok) hooks.droppedLink(raw); go(n.kids, marks, ok ?? href, code); continue; }
     if (!PLAIN.has(tag)) hooks.unknown(n);
     if (isBlock(tag)) { flush(); go(n.kids, marks, href, code); flush(); } else go(n.kids, marks, href, code);
@@ -53,15 +65,17 @@ function blocks(nodes: HtmlNode[], hooks: ConvertHooks): Block[]{
   go(nodes, new Set()); flush(); return out;
 }
 // 直接放在 ul / ol 里、不在 li 里的内容也收进来：文字归到上一项，嵌套的列表也归到上一项
-function listItems(el: HtmlElement, hooks: ConvertHooks): Block[][]{
-  const items: Block[][] = [];
+function listItems(el: HtmlElement, hooks: ConvertHooks): Item[]{
+  const items: Item[] = [], tasks = /task|todo|check/i.test((el.attrs.get('data-list-layout') || '') + (el.attrs.get('data-type') || ''));
   for (const n of el.kids) {
-    if (typeof n === 'string') { if (n.trim()) items.push(blocks([n], hooks)); continue; }
-    if (n.tag === 'li') { items.push(blocks(n.kids, hooks)); continue; }
-    const more = blocks([n], hooks); if (more.length) { if (items.length) items[items.length - 1].push(...more); else items.push(more); }
+    if (typeof n === 'string') { if (n.trim()) items.push({kids: blocks([n], hooks)}); continue; }
+    if (n.tag === 'li') { const box = checkbox(n), done = n.attrs.get('data-checked'); items.push({kids: blocks(n.kids, hooks), ...(tasks || box || done !== undefined ? {done: done !== undefined ? done !== 'false' : !!box?.attrs.has('checked')} : {})}); continue; }
+    const more = blocks([n], hooks); if (more.length) { if (items.length) items[items.length - 1].kids.push(...more); else items.push({kids: more}); }
   }
   return items;
 }
+// 列表项开头的复选框（不算子列表里的）
+function checkbox(el: HtmlElement): HtmlElement | null{ for (const k of el.kids) { if (typeof k === 'string') { if (k.trim()) return null; continue; } if (k.tag === 'input') return k.attrs.get('type')?.toLowerCase() === 'checkbox' ? k : null; if (k.tag === 'ul' || k.tag === 'ol') return null; const c = checkbox(k); if (c || k.kids.length) return c; } return null; }
 // 连着两个换行就是另起一段（格式记号不能跨段）
 function splitBlank(runs: Run[]): Run[][]{
   const joined: Run[][] = [[]];
@@ -195,7 +209,7 @@ function render(list: Block[], inItem = false): string{
     else if (b.t === 'hr') parts.push('***');
     else if (b.t === 'quote') parts.push(render(b.kids).split('\n').map(l => l ? '> ' + l : '>').join('\n'));
     else { let n = b.start ?? 0, other = false; for (let j = k - 1; j >= 0; j--) { const p = list[j]; if (p.t !== 'list' || (p.start === null) !== (b.start === null)) break; other = !other; } // 紧挨着的两个列表换一种记号，否则会并成一个
-      parts.push(b.items.flatMap(it => { const mark = b.start === null ? (other ? '* ' : '- ') : `${n++}${other ? ')' : '.'} `, pad = ' '.repeat(Math.max(4, mark.length)); return it.length ? [mark + indent(render(it, true), pad)] : []; }).join('\n')); }
+      parts.push(b.items.flatMap(it => { const mark = b.start === null ? (other ? '* ' : '- ') : `${n++}${other ? ')' : '.'} `, pad = ' '.repeat(Math.max(4, mark.length)); const box = it.done === undefined ? '' : it.done ? '[x] ' : '[ ] '; return it.kids.length ? [mark + box + indent(render(it.kids, true), pad)] : []; }).join('\n')); }
   });
   // 列表项里：第一段后面直接跟子列表时不空行，读起来还是一项
   return parts.reduce((s, p, k) => k === 0 ? p : s + (inItem && list[k].t === 'list' && k === 1 ? '\n' : '\n\n') + p, '');

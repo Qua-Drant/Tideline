@@ -59,21 +59,23 @@ async function locked(vault, fn){
 }
 
 // —— 读导出包 ——
-export function readExport(input, vault = null, limits = undefined){
-  const source = openExport(input, limits);
+/** expect：使用者在 flomo 页面上看到的总条数 */
+export function readExport(input, vault = null, {expect} = {}){
+  const source = openExport(input);
   try {
     if (vault && (isInside(source.root, vault.root) || isInside(vault.root, source.root))) stop('导出包必须在仓库外面');
     const hashes = new Map(); for (const [rel, f] of [...source.files].sort(([a], [b]) => a < b ? -1 : 1)) hashes.set(rel, sha(f.read()));
     // 附件目录 file/ 里的网页是附件，不是笔记
     const pages = [...source.files.keys()].filter(r => /\.html?$/i.test(r) && !/(^|\/)file\//.test(r)); if (!pages.length) stop('导出包里没有网页文件（.html），不是认得的 flomo 导出');
-    const out = {source, digest: sha([...hashes].map(x => x.join('\0')).join('\n')), drafts: [], problems: [], declared: 0, outside: new Map(), empty: 0, files: [...source.files.keys()].filter(r => !pages.includes(r)), used: new Set()};
+    const out = {source, digest: sha([...hashes].map(x => x.join('\0')).join('\n')), drafts: [], declared: 0, said: null, blocks: [], outside: new Map(), empty: 0, files: [...source.files.keys()].filter(r => !pages.includes(r)), used: new Set()};
     for (const page of pages) {
       let html; try { html = new TextDecoder('utf-8', {fatal: true}).decode(source.files.get(page).read()); } catch (e) { if (e instanceof TypeError) stop('网页文件不是 UTF-8 编码，没有导入'); throw e; }
-      const doc = parseExport(html), base = page.includes('/') ? page.slice(0, page.lastIndexOf('/') + 1) : ''; if (!doc.declared && pages.length > 1) { out.empty++; continue; } const bad = exportError(doc); if (bad) stop(`没有导入：${bad}`);
+      const doc = parseExport(html), base = page.includes('/') ? page.slice(0, page.lastIndexOf('/') + 1) : ''; if (!doc.declared && pages.length > 1) { out.empty++; continue; } const bad = exportError(doc); if (bad) stop(`没有导入：${bad}`); if (doc.said !== null) out.said = (out.said ?? 0) + doc.said;
       const lookup = paths => { for (const p of paths) { const rel = (base + p).normalize('NFC'); if (hashes.has(rel)) { out.used.add(rel); return {path: rel, sha: hashes.get(rel)}; } } return null; };
-      out.declared += doc.declared; out.problems.push(...doc.problems); for (const [k, n] of doc.outside) out.outside.set(k, (out.outside.get(k) || 0) + n); for (const m of doc.memos) out.drafts.push(draftMemo(m, lookup));
+      out.declared += doc.declared; for (const [k, n] of doc.outside) out.outside.set(k, (out.outside.get(k) || 0) + n); for (const m of doc.memos) out.drafts.push(draftMemo(m, lookup));
     }
     if (!out.declared) stop('没有找到任何笔记（div.memo）：这不是认得的 flomo 导出文件');
+    if (out.said !== null && out.said !== out.declared) out.blocks.push(`导出文件自己写着 ${out.said} 条，实际有 ${out.declared} 条`); if (expect !== undefined && expect !== out.declared) out.blocks.push(`你填的条数是 ${expect}，导出文件里有 ${out.declared} 条`);
     out.drafts.sort((a, b) => a.time < b.time ? -1 : a.time > b.time ? 1 : a.index - b.index); return out;
   } catch (e) { source.close(); throw e; }
 }
@@ -99,7 +101,7 @@ const unfinished = batches => batches.find(b => !b.complete);
 
 /** 只读：算出报告和导入计划 */
 export function plan(vault, data, {allowMissing = false} = {}){
-  const now = scan(vault.root), state = readState(vault), half = unfinished(state.batches), known = new Set(state.batches.flatMap(b => b.notes.map(n => n.fp))), blocks = [];
+  const now = scan(vault.root), state = readState(vault), half = unfinished(state.batches), known = new Set(state.batches.flatMap(b => b.notes.map(n => n.fp))), blocks = [...data.blocks];
   // 上次写到一半：已经写好的算导入过，没写完的由 run 接着写
   const written = half ? {...half, written: new Set([...half.written, ...half.notes.filter(n => now.notes.some(v => v.fp === n.fp)).map(n => n.path)])} : null;
   const items = classify(data.drafts, now.notes, half ? state.batches.map(b => b === half ? written : b) : state.batches, allowMissing);
@@ -225,13 +227,17 @@ const short = fp => fp.slice(3, 11);
 export const NOTICE = '注意：Codex、CodeBuddy、Antigravity、DeepSeek 和自定义代理自己读文件时，“读取前先问”不一定拦得住。';
 export function report(data, p = null){
   const L = [], ds = data.drafts, sum = f => ds.reduce((n, d) => n + f(d), 0), months = tally(ds.map(d => d.time.slice(0, 7))), tags = new Set(ds.flatMap(d => d.tags)), atts = new Map(ds.flatMap(d => d.attachments).map(a => [a.to, a])), kind = k => [...atts.values()].filter(a => a.kind === k).length;
-  L.push(`笔记：${data.declared} 条，解析出 ${ds.length} 条，解析不了 ${data.problems.length} 条`, '每月条数：', ...[...months].sort().map(([m, n]) => `  ${m}  ${n}`));
-  L.push(`标签：${tags.size} 个，用了 ${sum(d => d.tags.length)} 次；其中换了写法的 ${sum(d => d.counts.tagsConverted)} 次；# 前没有空格、没有当成标签的 ${sum(d => d.counts.tagsSuspect)} 处`);
-  L.push(`附件：图片 ${kind('image')}，音频 ${kind('audio')}，其他 ${kind('other')}；缺失 ${sum(d => d.missing.length)}，地址不安全 ${sum(d => d.unsafe.length)}，远程（只留链接，不下载）${sum(d => d.remote.length)}；导出包里没有笔记用到的文件 ${data.files.filter(f => !data.used.has(f)).length}`);
-  L.push(`指向别的 flomo 笔记的链接：${sum(d => d.counts.refs)} 处（照原样留着）`, `只留了文字的特殊链接：${sum(d => d.counts.droppedLinks)} 处`, `没有任何内容的笔记：${sum(d => d.counts.empty)} 条`);
+  const years = tally(ds.map(d => d.time.slice(0, 4))), times = tally(ds.map(d => d.time)), texts = tally(ds.filter(d => d.stats.chars).map(d => d.body)), more = m => [...m.values()].filter(n => n > 1).reduce((a, n) => a + n, 0), has = k => ds.filter(d => d.stats[k]).length;
+  const middle = k => { const x = ds.map(d => d.stats[k]).sort((a, b) => a - b), i = x.length >> 1; return x.length % 2 ? x[i] : (x[i - 1] + x[i]) / 2; }, most = k => ds.reduce((n, d) => Math.max(n, d.stats[k]), 0), over = k => ds.filter(d => d.stats[k] > 1000).length;
+  L.push(`导出包（内容散列）：${data.digest.slice(0, 12)}`, `笔记：${data.declared} 条，全部解析出来；导出文件自己写的条数：${data.said ?? '没有读到'}`, `时间：${ds[0].time} 到 ${ds.at(-1).time}；和别的笔记同一秒的 ${more(times)} 条`, '每年条数：', ...[...years].sort().map(([y, n]) => `  ${y}  ${n}`), '每月条数：', ...[...months].sort().map(([m, n]) => `  ${m}  ${n}`));
+  L.push(`正文字数（不算空白 / 算上空白）：中位 ${middle('chars')} / ${middle('spaced')}，最长 ${most('chars')} / ${most('spaced')}，超过 1000 字的 ${over('chars')} / ${over('spaced')} 条；没有文字的 ${ds.filter(d => !d.stats.chars).length} 条，其中附件也没有的 ${sum(d => d.counts.empty)} 条；正文和别的笔记相同的 ${more(texts)} 条`);
+  L.push(`有列表的 ${has('list')} 条，有加粗的 ${has('bold')} 条，有高亮的 ${has('highlight')} 条，有网址的 ${has('url')} 条`);
+  L.push(`标签：${tags.size} 个，带标签的 ${ds.filter(d => d.tags.length).length} 条，用了 ${sum(d => d.tags.length)} 次；其中换了写法的 ${sum(d => d.counts.tagsConverted)} 次；正文里像标签、没有当成标签的 ${sum(d => d.counts.tagsSuspect)} 处`);
+  const formats = [...tally([...atts.values()].filter(a => a.kind === 'image').map(a => a.to.slice(a.to.lastIndexOf('.') + 1)))].map(([k, n]) => `${k} ${n}`).join('，');
+  L.push(`附件：图片 ${kind('image')}${formats ? `（${formats}）` : ''}，音频 ${kind('audio')}，其他 ${kind('other')}；缺失 ${sum(d => d.missing.length)}，地址不安全 ${sum(d => d.unsafe.length)}，远程（只留链接，不下载）${sum(d => d.remote.length)}；导出包里没有笔记用到的文件 ${data.files.filter(f => !data.used.has(f)).length}`);
+  L.push(`指向别的 flomo 笔记的链接：${sum(d => d.counts.refs)} 处（照原样留着）`, `只留了文字的特殊链接：${sum(d => d.counts.droppedLinks)} 处`);
   const unknown = new Map(); for (const d of ds) for (const [k, n] of d.unknown) unknown.set(k, (unknown.get(k) || 0) + n); const list = m => [...m].sort((a, b) => b[1] - a[1]).map(([k, n]) => `${k} × ${n}`).join('，') || '没有';
   L.push(`笔记里不认识的结构（文字都留下了）：${list(unknown)}`, `笔记之外的结构：${list(data.outside)}`); if (data.empty) L.push(`没有笔记的网页文件：${data.empty} 个`);
-  for (const x of data.problems) L.push(`  解析不了：第 ${x.index} 条，${x.why}`);
   if (p) { const by = tally(p.items.map(x => x.kind)); L.push('', '和仓库对照：', ...Object.entries(KINDS).map(([k, name]) => `  ${name}：${by.get(k) || 0}`)); for (const x of p.items) if (['deleted', 'edited', 'missing', 'duplicate'].includes(x.kind)) L.push(`  ${KINDS[x.kind].replace(/（.*/, '')}：${x.d.time}  ${short(x.d.fingerprint)}`);
     if (p.half) L.push(`上一次导入没有完成：还差 ${p.left} 条，重新运行会接着写`); L.push(p.asked ? `“${FLOMO_DIR}”已经在“读取前先问”名单里` : `导入前会先把“${FLOMO_DIR}”加进“读取前先问”名单`); }
   return L;

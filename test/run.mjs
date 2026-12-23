@@ -1,4 +1,4 @@
-// npm test 的入口：25 个纯 Node 检查（不需要浏览器、不需要本地服务），逐个跑，任何一个失败就整体失败。
+// npm test 的入口：26 个纯 Node 检查（不需要浏览器、不需要本地服务），逐个跑，任何一个失败就整体失败。
 // 检查直接 import src/ 的 .ts（Node 的类型剥离，需要 Node 22.18+ / 24）。都以仓库根为工作目录：node test/run.mjs，或单跑 node test/check-xxx.mjs。
 // 浏览器检查与真实 Obsidian 检查不在这里（私有工具，不随公开仓库发布）。
 import {spawnSync} from 'node:child_process';
@@ -24,6 +24,7 @@ const CHECKS = [
   'check-thought-menu.mjs', // 思索页想法流声明式单实例菜单（防重复追加 .temporary-menu）、默认全部筛选与转化流转（#18-2）
   'check-untitled-ideas.mjs', // 没有标题的想法：到秒的时间、显示名、写回，导入的标签不进配置，卡片与转换
   'check-flomo-parse.mjs',  // flomo 导出的解析：条数、时间、标签、指纹、恶意内容、随机拼凑、路径穿越、压缩包
+  'check-flomo-structure.mjs', // flomo 导出文件的结构：正文里没转义的标签文字、data-tags、列表与行内格式、条数核对
   'check-flomo-import.mjs', // flomo 迁移脚本：报告不写仓库、三道门、原有文件逐字节不变、再导入零新增、名单写法与越界
   'check-flomo-undo.mjs',   // flomo 迁移脚本：每一步中断后重跑、撤销后逐字节复原
   'check-write-effort.mjs', // 今日投入写回：异常 effort 守卫、0–24h 与名称清洗、CRLF 零损、同路径串行队列与跨午夜撤销（#18-4）

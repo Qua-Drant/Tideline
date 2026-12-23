@@ -8,6 +8,7 @@ import {iconEl} from '../draw/ink.ts';
 import {h, setNodes} from '../draw/dom.ts';
 import {NAV} from '../frame.ts';
 import {HOST} from '../host.ts';
+import {ideaTitle} from '../data/ideas.ts';
 import type {CompassView} from '../view.ts';
 import type CompassPlugin from '../main.ts';
 
@@ -50,7 +51,7 @@ export function createMapSearch({view, plugin}: {view: CompassView; plugin: Comp
   // —— 搜索 ——
   function candidates(): SearchResult[]{
     const ix = plugin.index, {date} = plugin.clock();
-    return [...[...ix.ideas.values()].map(i => ({page: 'thought', kind: 'idea', icon: 'star', title: i.title, id: i.id})),
+    return [...[...ix.ideas.values()].map(i => ({page: 'thought', kind: 'idea', icon: 'star', title: ideaTitle(i), id: i.id})),
       ...[...ix.prompts.values()].map(p => ({page: 'ai', kind: 'prompt', icon: 'flag', title: p.title, id: p.id})),
       ...[...ix.tasks.values()].map(t => t.date === date ? {page: 'today', kind: 'today', icon: 'sunrise', title: t.title, id: t.id} : {page: 'tasks', kind: 'task', icon: 'box', title: t.title, id: t.id}),
       ...[...ix.projects.values()].map(p => ({page: 'projects', kind: 'project', icon: 'route', title: p.title, id: p.id})),

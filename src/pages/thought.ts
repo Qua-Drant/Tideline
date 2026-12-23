@@ -20,6 +20,8 @@ import {createGoals} from '../ui/goals.ts';
 import type {createR12Art} from '../draw/proto/paper-r12-art.ts';
 import type {maritimeArt} from '../draw/proto/paper-maritime-r14.ts';
 import {cleanTag, ideaTitle} from '../data/ideas.ts';
+import {stampOf} from '../data/dates.ts';
+import {syncList} from '../ui/keyed.ts';
 import type {Model, ModelIdea, UIState} from '../data/types.ts';
 import type {CompassView} from '../view.ts';
 
@@ -141,12 +143,17 @@ export function createThought({core, r12Art, r14Marine, view}: {core: ThoughtCor
       i.untitled ? null : h('button', {class: 'idea-card-title', 'data-idea': i.id, 'aria-expanded': String(expanded)}, i.title),
       expanded ? h('div', {id: 'idea-detail', class: 'idea-detail'}, h('button', {class: 'fold', 'data-action': 'idea-source', 'aria-label': '展开想法的 Markdown'}), ideaBody(i)) : h('p', {class: 'idea-excerpt'}, ideaLinks(i.body.split('\n\n')[0])));
   }
+  // 一张卡片的画面由哪些内容决定：别的卡片变了，它就原样留着
+  function cardSig(i: ModelIdea){
+    const open = i.id === ui.idea && ui.ideaExpanded !== false;
+    return JSON.stringify([i.title, i.body, i.stage, i.review, i.tag, i.tags, i.created, i.untitled, ui.ideaFlash === i.id, open && [i.source, ui.menu, ui.source, d.projects.map(p => [p.id, p.title, p.status, i.projectIds.includes(p.id)]), ui.menu === 'idea-link' && d.goals.map(g => [g.title, g.status])]]);
+  }
   function renderIdeas(){
     renderHeatmap(); renderComposerTags(); $('#idea-form').dataset.empty = String(!(cache.ideaDraft || ''));
     const visible = d.ideas.filter(i => (!ui.ideaDate || i.created.slice(0, 10) === ui.ideaDate) && (!ui.ideaTag || tagsOf(i).includes(ui.ideaTag))).sort((a, b) => Number(b.review) - Number(a.review) || b.created.localeCompare(a.created));
     if (visible.length && !visible.some(i => i.id === ui.idea)) ui.idea = visible[0].id;
     const feed = $('#idea-list'), flashing = !!ui.ideaFlash && visible.some(i => i.id === ui.ideaFlash), scroll = flashing ? 0 : feed.scrollTop;
-    setNodes(feed, () => visible.length ? visible.map(ideaCard) : ideaEmptyScene());
+    if (visible.length) syncList(feed, visible.map(i => ({key: i.id, sig: cardSig(i), node: () => ideaCard(i)}))); else setNodes(feed, () => ideaEmptyScene());
     feed.classList.toggle('is-empty', visible.length === 0);
     feed.scrollTop = scroll;
     if (flashing) window.setTimeout(() => { ui.ideaFlash = null; HOST.querySelector('#thought .idea-card.is-flash')?.classList.remove('is-flash'); }, 1600);
@@ -200,7 +207,7 @@ export function createThought({core, r12Art, r14Marine, view}: {core: ThoughtCor
     setNodes($('#weeks'), () => weekNodes().map(({week}, i) => { const x = 90 + i * (w - 370) / 12, y = 145 - Math.sin(i / 12 * Math.PI) * 49;
       return h('button', {class: 'week-node', 'data-week': week, style: `left:${x}px;top:${y}px;--sky-node-ink:${r12Art.skyInk(x, y, w)}`, 'aria-current': ui.week === week ? 'true' : null, 'aria-label': `第 ${week} 周`}, week); }));
     setNodes($('#stars'), () => d.ideas.map((i, n) => { const [x, y] = starPosition(n, w), color = r12Art.skyInk(x, y, w), size = ({seed: 1.8, growing: 2.8, ready: 3.8, adopted: 3.8, parked: 1.8} as Record<string, number>)[i.stage] || 1.8;
-      return h('button', {class: 'star-button', 'data-star': i.id, style: `left:${x}px;top:${y}px`, 'aria-label': `${i.review ? '回顾' : '展开'}：${i.title}`},
+      return h('button', {class: 'star-button', 'data-star': i.id, style: `left:${x}px;top:${y}px`, 'aria-label': `${i.review ? '回顾' : '展开'}：${ideaTitle(i)}`},
         svg('svg', {viewBox: '0 0 32 32', 'aria-hidden': 'true'}, svg('g', {opacity: i.stage === 'seed' ? .55 : 1}, skyGlint(16, 16, size, color), i.review ? circleEl(16, 16, 7, .65, color) : null))); }));
   }
   function ideaStar(i: ModelIdea){ const size = ({seed: 5, growing: 6.5, ready: 8, adopted: 8, parked: 5} as Record<string, number>)[i.stage] || 5, opacity = ({seed: .5, growing: .75, ready: 1, adopted: 1, parked: .35} as Record<string, number>)[i.stage] || .5;
@@ -266,7 +273,7 @@ export function createThought({core, r12Art, r14Marine, view}: {core: ThoughtCor
     if (ui.ideaDate && ui.ideaDate !== d.clock.date) ui.ideaDate = null;
     if (ui.ideaTag && !cleanedTags.includes(ui.ideaTag)) ui.ideaTag = null;
     ui.ideaExpanded = true; ui.ideaFlash = id; ui.menu = null;
-    d.ideas.unshift({id, title: clean.split('\n')[0].slice(0, 48), body: clean, stage: 'seed', review: false, tag: cleanedTags[0] || '', tags: cleanedTags, created: d.clock.date, projectIds: []} as unknown as ModelIdea);
+    d.ideas.unshift({id, title: clean.split('\n')[0].slice(0, 48), body: clean, stage: 'seed', review: false, tag: cleanedTags[0] || '', tags: cleanedTags, created: stampOf(core.data.clock), untitled: true, projectIds: []} as unknown as ModelIdea);
     ui.idea = id;
     view.lower?.touch?.();
     update(); announce(clean);

@@ -1,7 +1,7 @@
 // 记一笔（设计说明“记录”；画面照原型 paper.js 的 renderCapture / captureValue）：顶部条右边的羽毛笔打开一条纸条，
 // 选类别（任务、想法、随手记、成就、感恩、项目），写一句，回车记下。原型只记在内存里；这里每一类都写进对应的笔记：
 //   任务 → 任务/标题.md：默认进收件箱、不安排日期；与任务页输入框同一套识别（明天下午3点、!高、#清单 / 项目 / 标签、@人、每周三）
-//   想法 → 想法/第一行.md（萌芽；#标签）
+//   想法 → 想法/第一行.md（萌芽；#标签；没有标题，记到秒）
 //   随手记 → 今天日记的“## 随手记”（加此刻的时间）
 //   成就、感恩 → 今天日记的“## 成就”“## 感恩”
 //   项目 → 项目/标题.md（计划中）
@@ -11,6 +11,7 @@ import {iconEl} from '../draw/ink.ts';
 import {h, setNodes} from '../draw/dom.ts';
 import {FOLDERS} from '../data/index.ts';
 import {keepEol} from '../data/frontmatter.ts';
+import {stampOf} from '../data/dates.ts';
 import {parseTask} from './task-parse.ts';
 import {dayText} from './day-text.ts';
 import type {CompassView} from '../view.ts';
@@ -89,7 +90,7 @@ export function createCapture({view, plugin}: {view: CompassView; plugin: Compas
     } else if (type === 'idea') {
       const first = words.split('\n')[0].slice(0, 48), tags = tokens.filter(t => t.startsWith('#')).map(t => t.slice(1)), path = unique(FOLDERS.ideas, first);
       await plugin.writer.create(path, '---\n---\n' + text.replace(TOKENS, m => m.startsWith('#') ? '' : m).trim() + '\n');
-      await plugin.writer.frontmatter(path, fm => { fm.stage = 'seed'; fm.created = date; if (tags.length) fm.tags = tags; });
+      await plugin.writer.frontmatter(path, fm => { fm.stage = 'seed'; fm.created = stampOf(plugin.clock()); fm.untitled = true; if (tags.length) fm.tags = tags; });
       const lui = view.lower?.data?.ui as (Record<string, unknown> & {ideaDate?: string | null; ideaTag?: string | null; idea?: string | null; ideaExpanded?: boolean; ideaFlash?: string | null}) | undefined;
       if (lui) {
         if (lui.ideaDate && lui.ideaDate !== date) lui.ideaDate = null;

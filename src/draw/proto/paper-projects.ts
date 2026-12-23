@@ -1,4 +1,5 @@
 import {HOST} from '../../host.ts';
+import {ideaTitle} from '../../data/ideas.ts';
 import {chartLayoutR22,NOW} from './paper-chart-art-r22.ts';
 import type {ChartLayout} from './paper-chart-art-r22.ts';
 import {chartArtR23} from './paper-chart-art-r23.ts';
@@ -54,7 +55,7 @@ export function projectPage(a: ProjectApi){
  const head=h('div',{class:'pd-head'},h('div',{class:'pd-title'},chart.shipEl(52,true),h('div',{class:'pd-title-text'},h('div',{class:'pd-title-row'},h('h3',null,p.title),h('span',{class:'pd-status'},statusLabel(p.status)),p.resume&&h('time',null,fmt(p.resume))),p.description&&h('p',null,p.description)),
    h('div',{class:'project-detail-top'},B('project-close','',G('left'),'折回海图'),B('project-status-menu','',G(statuses.find(s=>s[0]===p.status)![1]),'更改项目状态'),B('project-source','',G('corner'),'展开项目 Markdown'),menu)),
   h('div',{class:'pd-links'},h('div',{class:'pd-link'},G('goal'),h('span',{class:'pd-label'},'关联目标'),HOST.projectGoalChips!(p,d,B)),
-   h('div',{class:'pd-link'},iconEl('star'),h('span',{class:'pd-label'},'相关想法'),h('span',{class:'mono pd-count'},`${ideas.length}`),HOST.projectIdeaChips?HOST.projectIdeaChips(p,d,B):ideas[0]&&B('open-object',ideas[0].id,'“'+ideas[0].title+'”',ideas[0].title,{'data-kind':'idea',class:'pd-quote'})),
+   h('div',{class:'pd-link'},iconEl('star'),h('span',{class:'pd-label'},'相关想法'),h('span',{class:'mono pd-count'},`${ideas.length}`),HOST.projectIdeaChips?HOST.projectIdeaChips(p,d,B):ideas[0]&&B('open-object',ideas[0].id,'“'+ideaTitle(ideas[0])+'”',ideaTitle(ideas[0]),{'data-kind':'idea',class:'pd-quote'})),
    h('div',{class:'pd-link'},iconEl('book'),h('span',{class:'pd-label'},'相关文献'),h('span',{class:'mono pd-count'},`${lits.length}`),lits[0]&&B('open-object',lits[0].id,lits[0].title,lits[0].title,{'data-kind':'literature',class:'pd-quote'}))));
  const taskCol=h('section',{class:'pd-tasks'},h('header',null,h('span',null,'任务'),h('span',{class:'mono'},`${done}/${tasks.length}`),h('span',{class:'pd-bar','aria-hidden':'true'},svgP([a.inkV([[2,4],[158,4]],1,a.TICK),bar?a.inkV([[2,4],[2+156*bar,4]],2.4,NOW):null],160,8))),
   h('div',{class:'project-task-list'},tasks.length?tasks.map(t=>h('div',null,B('project-task-complete',t.id,stateMarkEl(a,t.status),'完成 '+t.title),B('open-object',t.id,t.title,'打开任务 '+t.title,{'data-kind':'task'}),h('time',{class:`mono ${t.date===d.clock.date?'is-today':''}`},md(t.date)))):h('p',{class:'pd-empty'},'还没有任务')),

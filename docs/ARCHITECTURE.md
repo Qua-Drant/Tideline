@@ -57,6 +57,7 @@ Obsidian 文件 → metadataCache(frontmatter) + vault.cachedRead(正文)
 今日页动作 → data/write.ts todayActions → writer.frontmatter / body
 其他页：模块直接改 d → lower.touch()（dirty=true）→ 空闲时 flush → persist.commit(d)：与上次快照逐项比较，只写变了的属性/小节；
   新条目建笔记；删除只认 d.trash 里登记的 id（data/trash.ts）
+改想法正文：lower.editIdea → persist.edit → data/idea-edit.ts：写之前先和打开时的正文比对（ADR 18）
 writer（source-obsidian.ts obsidianWriter）→ processFrontMatter / vault.process / renameFile / trashFile
   → Obsidian metadataCache 'changed' → Index.update(path) → emit → view.schedule() → 重画（model() 按新索引重建 d）
 ```
@@ -204,3 +205,9 @@ writer（source-obsidian.ts obsidianWriter）→ processFrontMatter / vault.proc
     为什么：2026-12-04 官方预检报 7 个 Error、本地 0 个。预检结果与“eslint-plugin-obsidianmd 0.4.2 + TypeScript 6”逐条一致：0.5 起这条规则不再报清空，预检仍报；TypeScript 6 的 `types` 默认 `[]`，Node 类型成了 any，预检在 acp.ts 报一串 `no-unsafe-*`。
     删了会怎样：本地 `npm run check` 全绿，预检又报 Error（上架被拒或下架）。
     位置：`eslint.config.mjs` 文件头与第一块 `rules`；`tsconfig.json` `types`；`src/ai/acp.ts` 文件头的 Node 类型。
+
+18. **改想法正文不走逐项比较，单独写、写前比对**
+    是什么：`lower.editIdea` 排在写回队伍里，经 `writer.edit`（`vault.process`）在同一次读写里比对“打开编辑时的正文”和“现在的正文”，不一样就抛错放弃，返回 `changed`；写成后才用 `processFrontMatter` 改 `tags`，标签没写成就把正文退回去。写完由 `persist.edit` 把模型和快照一起换成新的。笔记不在时返回 `missing`，不新建。
+    为什么：正文可能要改好几分钟，期间同步或 Obsidian 里都可能改过同一篇；`commit` 只和内存里的快照比，会整篇盖掉。
+    删了会怎样：别处的修改被悄悄覆盖；已删的笔记又被建出来；快照不跟着换的话，下一次 `commit` 会把正文再写一遍。
+    位置：`src/data/idea-edit.ts` `editIdea`；`src/data/persist.ts` `edit`；`src/pages/lower.ts` `editIdea`；检查 `test/check-idea-edit.mjs`。

@@ -5,6 +5,8 @@
 import {FOLDERS, linkName} from './index.ts';
 import {splitFm, keepEol} from './frontmatter.ts';
 import {cleanTag} from './ideas.ts';
+import {editIdea} from './idea-edit.ts';
+import type {EditResult} from './idea-edit.ts';
 import type {
   EntityKind, Frontmatter, LibraryMeta, Model, ModelGoal, ModelIdea, ModelLibraryItem, ModelPerson, ModelProject, ModelStation, ModelTask, SavedViewFilter, Writer,
 } from './types.ts';
@@ -75,7 +77,7 @@ function specs(d: Model): Record<EntityKind, Spec<Entity>>{
     projects: {folder: FOLDERS.projects, fm: (p: ModelProject) => ({status: p.status, due: p.due || null, resume: p.resume || null, completed: p.completed || null, goals: links(d.goals, p.goalIds), people: links(d.people, p.peopleIds, 'name'),
       ideas: links(d.ideas, p.ideaIds), literature: links(d.literature, p.literatureIds), milestones: (p.stations || []).map(milestoneOut)}),
       body: (p: ModelProject) => ({lead: p.description || ''})},
-    ideas: {folder: FOLDERS.ideas, fm: (i: ModelIdea) => ({stage: i.stage, review: i.review || null, tags: i.tags?.length ? [...new Set([i.tag, ...i.tags].filter(Boolean))] : i.tag ? [i.tag] : [], source: i.source ? link(i.source) : null, created: i.created || null}),
+    ideas: {folder: FOLDERS.ideas, fm: (i: ModelIdea) => ({stage: i.stage, review: i.review || null, tags: i.tags?.length ? [...new Set([i.tag, ...i.tags].filter(Boolean))] : i.tag ? [i.tag] : [], source: i.source ? link(i.source) : null, created: i.created || null, untitled: i.untitled || null, pinned: i.pinned || null}),
       body: (i: ModelIdea) => ({all: i.body || ''})},
     literature: {folder: FOLDERS.literature, fm: (x: ModelLibraryItem) => libFm(d, 'literature', x, links), body: (x: ModelLibraryItem) => libBody(d, 'literature', x)},
     books: {folder: FOLDERS.books, fm: (x: ModelLibraryItem) => libFm(d, 'book', x, links), body: (x: ModelLibraryItem) => libBody(d, 'book', x)},
@@ -155,6 +157,13 @@ export function createPersist(writer: Writer){
         for (const id of b.keys()) if (!a.has(id) && !hold?.has(id)) return true;
       }
       return false;
+    },
+    // 只改一条想法的正文（和正文里的标签），写之前比对（idea-edit.ts）。写成后模型和快照一起换成新的，下一次 commit 不会再写一遍
+    async edit(d: Model, id: string, before: string, after: string): Promise<EditResult>{
+      const r = await editIdea(writer, id, before, after), idea = d.ideas.find(i => i.id === id); if (r.state !== 'saved' || !idea) return r;
+      idea.body = r.body; if (r.tags) { idea.tags = r.tags; idea.tag = r.tags[0] || null; }
+      const was = last?.ideas.get(id); if (was) { const s = specs(d).ideas, now = s.body(idea), fm = r.tags ? {...was.fmObj, tags: s.fm(idea).tags} : was.fmObj; last!.ideas.set(id, {...was, body: snap(now), bodyObj: now, fm: snap(fm), fmObj: fm}); }
+      return r;
     },
     // 每次操作之后调用：把变化写回笔记。返回写了几处
     // 删除只认 d.trash 里登记过的 id（P2-10，trash.ts）

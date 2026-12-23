@@ -7,13 +7,14 @@
 // 代理程序和它的登录都由使用者自己安装、自己保存，插件不打包任何一家的开发包，也不经手订阅凭据。
 // 权限：代理要用工具时发 session/request_permission，这里先过 policy.ts（三张保护名单 + 三档权限），需要时交给界面出卡片；
 //   代理若请插件读写文件（fs/read_text_file、fs/write_text_file），同样先过 policy.ts，写入经 Obsidian 的接口。
-//   Claude Code 自己读写文件、读文件默认不问：所以给它传 Claude Code 的权限规则（读取前先问 → ask，不能改 → deny）。
+//   Claude Code 自己读写文件：给它传 Claude Code 的权限规则，仓库里的读取、搜索和所有命令都先来问插件（ask），不能改的位置直接拒绝（deny）；
+//   读取和搜索由插件按当时的名单判断，不碰“读取前先问”的位置就直接放行，不出卡片。
 // 只在电脑上用（插件本身 isDesktopOnly）。测试工具里换成 harness/fake-claude.js。
-import {decide, locate, relPath} from './policy.ts';
+import {decide, locate, readSpots, relPath} from './policy.ts';
 import type {PolicyLists} from '../data/types.ts';
 import type {
   AcpConfigOption, AcpContentItem, AcpInitResult, AcpLegacyModels, AcpPermissionOption, AcpSession, AcpSessionOptions, AcpSessionResult, AcpSessionUpdate,
-  AcpToolCall, ModelOption, NormalizedTool, ProbeResult, ProviderConf, ProviderPreset, ResolvedProvider, RpcMessage, ToolInput,
+  AcpToolCall, ModelOption, NormalizedTool, PolicyResult, ProbeResult, ProviderConf, ProviderPreset, ResolvedProvider, RpcMessage, ToolInput,
 } from './types.ts';
 import type {AISettings} from '../plugin-types.ts';
 
@@ -32,7 +33,7 @@ interface ChildProcessModule {
   spawn(command: string, args: string[], options: {cwd?: string; env?: NodeEnv; shell?: boolean; windowsHide: boolean; stdio: ['pipe', 'pipe', 'pipe'] | 'ignore'}): NodeChildProcess;
   execFileSync(file: string, args: string[], options: {encoding: 'utf8'; timeout: number; windowsHide: boolean}): string;
 }
-interface FsModule { existsSync(path: string): boolean; readFileSync(path: string, encoding: 'utf8'): string }
+interface FsModule { existsSync(path: string): boolean; readFileSync(path: string, encoding: 'utf8'): string; realpathSync: {native(path: string): string} }
 interface PathModule { join(...parts: string[]): string }
 interface OsModule { homedir(): string }
 declare const process: {platform: string; env: NodeEnv};
@@ -304,12 +305,13 @@ export async function probe(provider: ResolvedProvider, {cwd, apiKey, models = f
   finally { c.close(); }
 }
 
-// Claude Code 的权限规则：读取前先问 → ask；不能改 → deny（Claude Code 自己读写文件，不经插件）
+// Claude Code 的权限规则（它自己读写文件，不经插件）。ask：仓库里的读取、所有搜索和命令，不管名单是什么都先来问插件，由 permission 按当时的名单判断；
+// Grep、Glob、命令的规则不带路径（带路径的不起作用，见 https://code.claude.com/docs/en/permissions ）。Read 只管仓库里，仓库外照它自己的规则。deny：不能改的位置
+const CLAUDE_ASK = ['Read(./**)', 'Grep', 'Glob', 'Bash', 'PowerShell'];
 const ruleGlob = (item: string) => { const x = String(item).replace(/\\/g, '/').replace(/^\.?\//, ''); return './' + (x.endsWith('/') ? x + '**' : x); };
 function claudeRules(lists: Partial<PolicyLists>){
-  const ask = (lists.askRead || []).flatMap(f => ['Read', 'Grep', 'Glob'].map(t => `${t}(${ruleGlob(f)})`));
   const deny = (lists.noWrite || []).flatMap(f => ['Edit', 'Write'].map(t => `${t}(${ruleGlob(f)})`));
-  return {permissions: {ask, deny}};
+  return {permissions: {ask: CLAUDE_ASK, deny}};
 }
 // ACP 的工具调用 → policy.ts 认得的工具名与参数
 // session/update 里的 tool_call、tool_call_update 也按工具调用读（它们的 content 是内容块数组）
@@ -346,10 +348,29 @@ export function pickOption(o: AcpConfigOption | undefined, cat: string, want: st
 
 // 一段对话（接口和以前的 claude.js 一样，controller.js 不用知道底下是哪家）
 // onEvent({type: 'init'|'delta'|'text'|'tool'|'tool-done'|'result'|'error', …})；ask({tool, input, policy, reason, diff}) → 'once'|'session'|'deny'
-export function createAcpSession({provider, cwd, model, effort, mode, lists, apiKey, resume, onEvent, ask, files}: AcpSessionOptions): AcpSession{
+export function createAcpSession({provider, cwd, model, effort, mode, lists, currentLists, apiKey, resume, onEvent, ask, files}: AcpSessionOptions): AcpSession{
   const allowed = new Set<string>(), P = provider; let perm = mode, sessionId: string | null = null, closed = false, ready: Promise<void>, conn: Connection | null = null;
   let configs: AcpConfigOption[] = [], commands: {name: string; description: string; argumentHint: string}[] = [], msgId: string | null = null, msgText = '', pendingPerm = new Set<{cancelled?: boolean}>(), t0 = 0;
-  const policy = (tool: string, input: ToolInput) => decide({tool, input, root: cwd, lists, mode: perm, allowed});
+  const listsNow = (): Partial<PolicyLists> => P.claudeRules && currentLists ? {...lists, askRead: currentLists().askRead} : lists;
+  const policy = (tool: string, input: ToolInput) => decide({tool, input, root: cwd, lists: listsNow(), mode: perm, allowed});
+  const toolNames = new Map<string, string>(); // Claude 的工具名：旧版 claude-agent-acp 的权限请求里没有，从之前的 tool_call 记下来
+  // Claude 的读取与搜索：位置写得明白、实际位置（符号链接、目录联接、短文件名都解开）也在仓库里且不碰受保护的位置，才直接放行，其余照问
+  function claudeRead(p: PolicyResult, tool: string, input: ToolInput): PolicyResult{
+    const real = (at: string): string | null => { try { return fs().realpathSync.native(at).replace(/\\/g, '/').replace(/\/+$/, ''); } catch (e) { if ((e as ConnError).code === 'ENOENT') return null; throw e; } };
+    const unclear: PolicyResult = {...p, decision: 'ask', paths: [input.file_path || input.path || input.pattern || '']};
+    const spots = readSpots(tool, input, cwd); if (!spots) return unclear;
+    try {
+      const root = real(cwd); if (root === null) return unclear;
+      for (const s of spots) {
+        const at = real(s.at); if (at === null) continue; // 还没有这个文件：没有内容可读
+        const inside = (at + '/').toLowerCase().startsWith(root.toLowerCase() + '/'), path = inside ? at.slice(root.length + 1) : at;
+        const q = policy(s.scope ? 'LS' : 'Read', s.scope ? {path} : {file_path: path});
+        if (q.decision !== 'default') return q;
+        if (!inside) return unclear;
+      }
+    } catch { return unclear; }
+    return {...p, decision: 'allow'};
+  }
   const flush = () => { if (msgText) onEvent({type: 'text', text: msgText}); msgText = ''; msgId = null; };
   const option = (cat: string) => configs.find(o => o.category === cat || o.id === cat);
   const choose = (cat: string, want: string | undefined) => pickOption(option(cat), cat, want);
@@ -361,7 +382,10 @@ export function createAcpSession({provider, cwd, model, effort, mode, lists, api
     if (hit) try { await conn!.call('session/set_model', {sessionId, modelId: hit.value}); legacy!.currentModelId = hit.value; } catch { /* 代理不认这个模型：保持原样 */ } };
 
   async function permission({toolCall, options}: {toolCall: AcpToolCall; options: AcpPermissionOption[]}){
-    const tc = asTool(toolCall), p = policy(tc.tool, tc.input);
+    const name = P.claudeRules ? toolCall._meta?.claudeCode?.toolName || toolCall.name || toolNames.get(toolCall.toolCallId || '') : undefined;
+    const tc = asTool(name ? {...toolCall, name} : toolCall);
+    let p = policy(tc.tool, tc.input);
+    if (name === tc.tool && p.decision === 'default' && p.kind === 'read') p = claudeRead(p, name, tc.input);
     const pick = (kinds: string[]) => (options.find(o => kinds.includes(o.kind)) || options.find(o => /allow/.test(o.kind) === kinds.some(k => /allow/.test(k))))?.optionId;
     const select = (optionId: string | undefined) => optionId ? {outcome: {outcome: 'selected', optionId}} : {outcome: {outcome: 'cancelled'}};
     const allow = (always: boolean) => select(pick(always ? ['allow_always', 'allow_once'] : ['allow_once']));
@@ -401,7 +425,7 @@ export function createAcpSession({provider, cwd, model, effort, mode, lists, api
   function update(u: AcpSessionUpdate){
     const k = u.sessionUpdate;
     if (k === 'agent_message_chunk' && u.content?.type === 'text') { if (u.messageId && msgId && u.messageId !== msgId) flush(); msgId = u.messageId || msgId || 'm'; msgText += u.content.text; onEvent({type: 'delta', text: u.content.text}); }
-    else if (k === 'tool_call') { flush(); const tc = asTool(u); onEvent({type: 'tool', id: u.toolCallId, name: tc.tool, input: tc.input, title: u.title}); if (u.status === 'completed' || u.status === 'failed') onEvent({type: 'tool-done', id: u.toolCallId, error: u.status === 'failed'}); }
+    else if (k === 'tool_call') { flush(); const tc = asTool(u), name = u._meta?.claudeCode?.toolName || u.name; if (P.claudeRules && u.toolCallId && name) toolNames.set(u.toolCallId, name); onEvent({type: 'tool', id: u.toolCallId, name: tc.tool, input: tc.input, title: u.title}); if (u.status === 'completed' || u.status === 'failed') onEvent({type: 'tool-done', id: u.toolCallId, error: u.status === 'failed'}); }
     else if (k === 'tool_call_update') { if (u.rawInput && Object.keys(u.rawInput).length) { const tc = asTool(u); onEvent({type: 'tool-input', id: u.toolCallId, name: tc.tool, input: tc.input, title: u.title}); } if (u.status === 'completed' || u.status === 'failed') onEvent({type: 'tool-done', id: u.toolCallId, error: u.status === 'failed'}); }
     else if (k === 'available_commands_update') commands = (u.availableCommands || []).map(c => ({name: c.name, description: String(c.description || '').replace(/\s*\((user|project|plugin)\)\s*$/, ''), argumentHint: c.input?.hint || ''}));
     else if (k === 'config_option_update' && u.configOptions) configs = u.configOptions;

@@ -169,6 +169,8 @@ export interface VaultFiles {
 export interface AcpSessionOptions {
   provider: ResolvedProvider; cwd: string; model?: string; effort?: string; mode: PermissionMode;
   lists: Partial<PolicyLists>; apiKey?: string;
+  /** 现在的名单：Claude 的“读取前先问”每次按它判断，对话中途改了也算；不给就一直用 lists */
+  currentLists?: () => Partial<PolicyLists>;
   /** 接着以前的哪个会话 */
   resume?: string | null;
   onEvent: (e: SessionEvent) => void;

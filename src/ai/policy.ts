@@ -88,6 +88,17 @@ export function targets(tool: string, input: ToolInput): {path: string; scope: b
   return out;
 }
 
+// 读取类工具这次要读的确切位置（at，/ 分隔）；不是读取类工具，或有一处的写法定不下位置，返回 null。
+// 定不下来的写法：~ 开头、通配符之后还有 ..、仓库在 macOS / Linux 上时的反斜杠，以及 locate 定不下或在仓库外的
+export function readSpots(tool: string, input: ToolInput, root: string): {at: string; scope: boolean}[] | null{
+  if (!READ_TOOLS.has(tool)) return null;
+  const pattern = tool === 'Glob' ? looseString(input.pattern || '') : '', written = [input.file_path, input.notebook_path, input.path, pattern].map(s => looseString(s || ''));
+  if (/[*?[{].*\.\./.test(pattern) || written.some(s => s.startsWith('~') || (s.includes('\\') && !/^([a-zA-Z]:|\\\\)/.test(root)))) return null;
+  const ts = targets(tool, input), out: {at: string; scope: boolean}[] = [];
+  for (const t of ts) { const loc = locate(t.path, root); if (!loc || loc.rel === null) return null; out.push({at: loc.at, scope: t.scope}); }
+  return out.length ? out : null;
+}
+
 export function decide({tool, input = {}, root, lists = DEFAULT_LISTS, mode = 'confirm', allowed = new Set()}: {
   tool: string; input?: ToolInput; root: string; lists?: Partial<PolicyLists>; mode?: PermissionMode; allowed?: Set<string>;
 }): PolicyResult{

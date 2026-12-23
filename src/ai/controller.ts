@@ -326,7 +326,7 @@ export function createAIController({view, plugin, provider}: {view: CompassView;
       if (!hasPreset(pick.id)) { c.sessionId = null; c.resumeAt = null; return null; }
       if (!hasPreset(prevProviderId) || prevProviderId !== pick.id) { c.sessionId = null; c.resumeAt = null; }
       c.providerId = pick.id;
-      c.session = provider.create({providerId: pick.id, cwd: vaultRoot(), model: pick.model ?? undefined, effort: c.effort, mode: c.mode, lists: lists(), apiKey: plugin.aiApiKey?.(pick.id),
+      c.session = provider.create({providerId: pick.id, cwd: vaultRoot(), model: pick.model ?? undefined, effort: c.effort, mode: c.mode, lists: lists(), currentLists: lists, apiKey: plugin.aiApiKey?.(pick.id),
         resume: c.sessionId || undefined, resumeAt: c.resumeAt || undefined, onEvent: e => onEvent(c, e), ask: q => askUser(c, q)});
       c.resumeAt = null; // 截断只做一次：之后那段会话记录本身就截好了
       for (const p of c.mentions) c.session.allowed.add(p);

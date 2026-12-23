@@ -1,5 +1,5 @@
 // 潮线：Obsidian 插件入口。注册视图、侧边栏按钮和命令；建索引（启动时一次，之后增量）。
-import {MarkdownView, Plugin, TFile} from 'obsidian';
+import {MarkdownView, Platform, Plugin, TFile} from 'obsidian';
 import type {WorkspaceLeaf} from 'obsidian';
 import {CompassView, VIEW_TYPE} from './view.ts';
 import {Index} from './data/index.ts';
@@ -32,6 +32,8 @@ export default class CompassPlugin extends Plugin {
   declare writer: ReturnType<typeof obsidianWriter>;
   /** 找正文里嵌的附件 */
   declare media: ReturnType<typeof obsidianMedia>;
+  /** 在 macOS 上：快捷键写成 Cmd */
+  declare mac: boolean;
   /** 没保存的想法修改（只在这台设备上） */
   declare drafts: IdeaDrafts;
   declare index: Index;
@@ -89,6 +91,7 @@ export default class CompassPlugin extends Plugin {
     this.addSettingTab(new CompassSettingTab(this.app, this));
     this.writer = obsidianWriter(this.app);
     this.media = obsidianMedia(this.app);
+    this.mac = Platform.isMacOS;
     this.drafts = createDrafts(this.localStore);
     this.registerEvent(this.app.vault.on('rename', (f, old) => { this.drafts.move(old, f.path); }));
     this.index = new Index(obsidianSource(this.app, this));

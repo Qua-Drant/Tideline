@@ -27,6 +27,7 @@ export class Setting { setName() { return this; } setDesc() { return this; } add
 export class ItemView {}
 export class MarkdownView {}
 export class TFile {}
+export const Platform = {isMacOS: false};
 export class TFolder {}
 export class Notice {}
 export class SecretComponent {}

@@ -228,7 +228,7 @@ await ok('fsRead 只解析一次：定不下来就不读；授权、确认、两
 await ok('fsWrite、权限请求和 fsRead 用同一个判断；写入只用判断过的位置', () => {
   const acp = readFileSync('src/ai/acp.ts', 'utf8'), write = acp.slice(acp.indexOf('async function fsWrite'), acp.indexOf('function update('));
   assert.equal((acp.match(/\bpolicy\(/g) || []).length, 2, '名单判断只在 judge 里做（写的位置一次、实际位置一次）');
-  assert.deepEqual(acp.match(/\bjudge\((?!tool: string)[^,]+/g), ['judge(tc.tool', "judge('Read'", "judge('Write'"]);
+  assert.deepEqual(acp.match(/\bjudge\((?!tool: string)[^,]+/g), ['judge(tc.tool', 'judge(tool', 'judge(tc.tool', "judge('Read'", "judge('Write'"], '权限请求：写明的那个、其余每个文件、命令与认不出的工具');
   assert.deepEqual(write.match(/files\.(read|write)\([^,)]+/g), ['files.read(loc.rel', 'files.write(loc.rel']);
 });
 

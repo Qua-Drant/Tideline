@@ -11,10 +11,11 @@
 //   读取和搜索由插件按当时的名单判断，不碰“读取前先问”的位置就直接放行，不出卡片。
 // 只在电脑上用（插件本身 isDesktopOnly）。测试工具里换成 harness/fake-claude.js。
 import {decide, folder, locate, readSpots, targets} from './policy.ts';
+import {merge} from './tool-files.ts';
 import type {PolicyLists} from '../data/types.ts';
 import type {
   AcpConfigOption, AcpContentItem, AcpInitResult, AcpLegacyModels, AcpPermissionOption, AcpSession, AcpSessionOptions, AcpSessionResult, AcpSessionUpdate,
-  AcpToolCall, ModelOption, NormalizedTool, PolicyResult, ProbeResult, ProviderConf, ProviderPreset, ResolvedProvider, RpcMessage, ToolInput,
+  AcpToolCall, AskFile, ModelOption, NormalizedTool, PolicyResult, ProbeResult, ProviderConf, ProviderPreset, ResolvedProvider, RpcMessage, ToolInput, ToolRecord,
 } from './types.ts';
 import type {AISettings} from '../plugin-types.ts';
 
@@ -325,6 +326,17 @@ export function asTool(tc: AcpToolCall | AcpSessionUpdate): NormalizedTool{
   if (/^mcp__/.test(name)) return {tool: name, input: raw};
   return {tool: name || tc.kind || 'other', input: raw, other: true};
 }
+// 请求自己看不出是读是写时，按同一个编号的通知与请求并起来的内容认：工具名、类别，或带着改动内容。认不出返回 null
+const TOOL_ALIAS: Record<string, string> = {read: 'Read', read_image: 'Read', notebookread: 'Read', glob: 'Glob', grep: 'Grep', ls: 'LS', write: 'Write', edit: 'Edit', multiedit: 'MultiEdit', notebookedit: 'NotebookEdit', apply_patch: 'Write', delete_file: 'Write', create_file: 'Write', move_file: 'Write', rename_file: 'Write', bash: 'Bash', powershell: 'Bash', pwsh: 'Bash'};
+function identify(r: ToolRecord): NormalizedTool | null{
+  const alias = (s: string | undefined) => { const k = (s || '').toLowerCase(); return Object.prototype.hasOwnProperty.call(TOOL_ALIAS, k) ? TOOL_ALIAS[k] : ''; };
+  const editor = [r.name, r.title].some(s => s === 'str_replace_editor') ? r.raw?.command === 'view' ? 'Read' : 'Write' : '', name = editor || alias(r.name) || (r.kind ? '' : alias(r.title)) || r.name;
+  if (/^mcp__/.test(r.name || '')) return null;
+  const call = {kind: editor ? undefined : r.kind, name, title: r.title, rawInput: r.raw, locations: r.paths.map(path => ({path})), content: r.diffs}, tc = asTool(call);
+  if (!tc.other) return tc;
+  if (r.writes && r.paths.length) return asTool({...call, kind: 'edit', name: 'Write'});
+  return !r.name && !r.kind && r.raw?.command !== undefined ? asTool({...call, kind: 'execute'}) : null;
+}
 
 const THOUGHT_ALIAS: Record<string, string[]> = {
   xhigh: ['xhigh', 'extra', 'extra_high', 'extra-high'],
@@ -346,8 +358,8 @@ export function pickOption(o: AcpConfigOption | undefined, cat: string, want: st
   return opts.find(x => x.v.toLowerCase().includes(w))?.v || null;
 }
 
-/** 一个确定的位置（policy.ts 的 locate）；missing 是磁盘上还没有它 */
-interface Spot { at: string; rel: string | null; missing?: boolean }
+/** 一个确定的位置（policy.ts 的 locate）；missing 是磁盘上还没有它，unsure 是说不准它实际在哪里 */
+interface Spot { at: string; rel: string | null; missing?: boolean; unsure?: boolean }
 // 仓库里的路径在磁盘上的实际位置：符号链接、目录联接、短文件名都解开。仓库根本身可以是链接，两边都按实际位置比。仓库根解析不了时抛错
 function places(cwd: string){
   const {realpathSync, lstatSync} = fs(), windows = /^([a-zA-Z]:|[\\/]{2})/.test(cwd), none = (e: unknown) => (e as ConnError).code === 'ENOENT';
@@ -374,6 +386,7 @@ function places(cwd: string){
       return {at: rel === null ? at : rel ? base + '/' + rel : base, rel, missing};
     }};
 }
+const SEARCH_TOOLS = new Set(['Glob', 'Grep', 'LS']);
 // 两次判断取更严的；同样严时用后一次的说法，要放行的文件夹合在一起
 const RANK: Record<PolicyResult['decision'], number> = {default: 0, allow: 0, ask: 1, deny: 2};
 function stricter(a: PolicyResult, b: PolicyResult): PolicyResult{
@@ -395,6 +408,9 @@ export function createAcpSession({provider, cwd, model, effort, mode, lists, cur
   };
   const policy = (tool: string, input: ToolInput) => decide({tool, input, root: cwd, lists: listsNow(), mode: perm, allowed});
   const toolNames = new Map<string, string>(); // Claude 的工具名：旧版 claude-agent-acp 的权限请求里没有，从之前的 tool_call 记下来
+  // 每次工具调用的通知（tool_call、tool_call_update）里说过的：有的代理在权限请求里只写编号，或只写一部分文件。做完了就只留文件名与类别
+  const records = new Map<string, ToolRecord>();
+  const remember = (u: AcpSessionUpdate) => { const id = u.toolCallId; if (!id) return; const x = merge(records.get(id), u as AcpToolCall); records.set(id, u.status === 'completed' || u.status === 'failed' ? {...x, raw: undefined, diffs: []} : x); };
   // 读写文件的工具都在这里判断：代理写的位置、它在磁盘上的实际位置各判一次，取更严的——一处要问就问，一处不许改就拒绝，两处都允许直接改才直接写。
   // spots 是各个目标的实际位置（和写的是同一处时就是写的位置；写法定不下位置的为 null），input 是换成实际位置后的参数：读写和确认卡片都用它们。
   // 实际位置说不准的（unsure）：读取先问，写入拒绝
@@ -407,7 +423,7 @@ export function createAcpSession({provider, cwd, model, effort, mode, lists, cur
     for (const t of targets(tool, input, cwd)) {
       const loc = locate(t.path, cwd); if (write && (!loc || /^~([\\/]|$)/.test(t.path))) return refuse('定不下这个路径指向哪里，不改');
       let spot: Spot | null = loc;
-      if (loc) try { if (!disk) throw new Error('仓库根解析不了'); spot = disk.follow(loc); } catch { if (write) return refuse('说不准这个文件实际在哪里，不改'); unsure = true; p = {...p, decision: 'ask', reason: p.reason || '说不准实际在哪里，先问', paths: p.paths ?? [t.path]}; }
+      if (loc) try { if (!disk) throw new Error('仓库根解析不了'); spot = disk.follow(loc); } catch { if (write) return refuse('说不准这个文件实际在哪里，不改'); unsure = true; spot = {...loc, unsure}; p = {...p, decision: 'ask', reason: p.reason || '说不准实际在哪里，先问', paths: p.paths ?? [t.path]}; }
       spots.push(spot); if (!spot || !loc || spot.at === loc.at) continue;
       moved = true; const path = spot.rel ?? spot.at; p = stricter(p, policy(tool === 'Read' || write ? tool : t.scope ? 'LS' : 'Read', t.scope ? {path} : {file_path: path}));
     }
@@ -418,7 +434,7 @@ export function createAcpSession({provider, cwd, model, effort, mode, lists, cur
   const settled = (s: Spot): boolean => { try { return places(cwd).follow(s).at === s.at; } catch { return false; } };
   // Claude 的读取与搜索：位置写得明白、写的与实际的位置都在仓库里且不碰受保护的位置，才直接放行，其余照问
   function claudeRead({p, input, spots, moved}: ReturnType<typeof judge>, tool: string): PolicyResult{
-    const unclear: PolicyResult = {...p, decision: 'ask', paths: [input.file_path || input.path || input.pattern || '']}, search = tool === 'Glob' || tool === 'Grep' || tool === 'LS';
+    const unclear: PolicyResult = {...p, decision: 'ask', paths: [input.file_path || input.path || input.pattern || '']}, search = SEARCH_TOOLS.has(tool);
     // 要搜的文件夹不存在时，说不准会搜到哪里；Glob 的文件夹经过链接时，说不准会不会跟过去。读还没有的文件：没有内容可读
     if (!readSpots(tool, input, cwd) || (search && spots.some(s => s?.missing)) || (tool === 'Glob' && moved)) return unclear;
     return {...p, decision: 'allow'};
@@ -433,22 +449,51 @@ export function createAcpSession({provider, cwd, model, effort, mode, lists, cur
     const all = modelList(null, legacy), hit = all.find(m => m.value === want) || all.find(m => String(m.value).toLowerCase().includes(String(want).toLowerCase()));
     if (hit) try { await conn!.call('session/set_model', {sessionId, modelId: hit.value}); legacy!.currentModelId = hit.value; } catch { /* 代理不认这个模型：保持原样 */ } };
 
+  // 一次请求里的每个文件都判断，取最严的一个：有一个不许改就拒绝，都允许直接改才直接写，有一个要问就问。
+  // tc 是代理写明的那个（asTool），paths 是通知与请求里提到的全部；写法不同、实际是同一处的只算一个。
+  // spots 是这些文件的实际位置（files 与它一一对应），等回答之后逐个再核对
+  function judgeAll(tc: NormalizedTool, name: string | undefined, {paths, diffs, gap}: ToolRecord): {p: PolicyResult; input: ToolInput; spots: (Spot | null)[]; files: AskFile[]; known: boolean; moved: boolean}{
+    const first = judge(tc.tool, tc.input), write = first.p.kind === 'write', search = SEARCH_TOOLS.has(tc.tool);
+    const ruled = (j: ReturnType<typeof judge>, tool: string) => name === tc.tool && j.p.decision === 'default' && j.p.kind === 'read' ? claudeRead(j, tool) : j.p;
+    const own = targets(tc.tool, tc.input, cwd).map(t => t.path), known = own.length > 0, place = (at: string) => at.normalize('NFC').toLowerCase(), key = (p: string) => { const loc = locate(p, cwd); return loc ? place(loc.at) : p; };
+    const seen = new Set([...own, ...(search ? [tc.input.path ?? ''] : [])].map(key)), ps = [ruled(first, tc.tool)], spots = [...first.spots], files: AskFile[] = [], at = new Map<string, AskFile>();
+    // 列进卡片：同一处只列一次，另一种写法的改动内容也归到它
+    const list = (written: string, spot: Spot | null | undefined) => { const k = spot ? place(spot.at) : key(written); let f = at.get(k); if (!f) { f = {path: spot ? spot.rel ?? spot.at : written, changes: []}; files.push(f); at.set(k, f); } at.set(key(written), f); };
+    own.forEach((p, i) => list(p, first.spots[i]));
+    for (const p of paths) {
+      const k = key(p); if (seen.has(k)) continue; seen.add(k);
+      const tool = write ? 'Write' : search ? 'LS' : 'Read', j = judge(tool, search ? {path: p} : {file_path: p}); ps.push(ruled(j, tool)); spots.push(j.spots[0] ?? null); list(p, j.spots[0]);
+    }
+    for (const d of diffs) (d.path ? at.get(key(d.path)) : files[0])?.changes.push(d);
+    if (gap) ps.push({decision: write ? 'deny' : 'ask', reason: '有一处没有写明是哪个文件', kind: first.p.kind});
+    const top = Math.max(...ps.map(x => RANK[x.decision])), worst = ps.filter(x => RANK[x.decision] === top), p = worst[0], folders = [...new Set(ps.flatMap(x => x.folders || []))];
+    if (files.length < 2) return {p: ps.length > 1 ? {...p, ...(folders.length ? {folders} : {})} : p, input: first.input, spots, files, known, moved: first.moved};
+    return {p: {...p, reason: [...new Set(worst.map(x => x.reason).filter(Boolean))].join('；'), paths: files.map(f => f.path), ...(folders.length ? {folders} : {})}, input: first.input, spots, files, known, moved: first.moved};
+  }
+
   async function permission({toolCall, options}: {toolCall: AcpToolCall; options: AcpPermissionOption[]}){
-    const name = P.claudeRules ? toolCall._meta?.claudeCode?.toolName || toolCall.name || toolNames.get(toolCall.toolCallId || '') : undefined;
-    const tc = asTool(name ? {...toolCall, name} : toolCall);
-    const j = judge(tc.tool, tc.input), diff = tc.diff && j.moved ? {...tc.diff, path: j.input.file_path || tc.diff.path} : tc.diff; let p = j.p;
-    if (name === tc.tool && p.decision === 'default' && p.kind === 'read') p = claudeRead(j, name);
+    const name = P.claudeRules ? toolCall._meta?.claudeCode?.toolName || toolCall.name || toolNames.get(toolCall.toolCallId || '') : undefined, before = records.get(toolCall.toolCallId || '');
+    const all = merge(before, toolCall), own = asTool(name ? {...toolCall, name} : toolCall), found = own.other ? identify(all) : null, tc = found ?? own, title = toolCall.title || all.title;
+    const j = tc.other || tc.tool === 'Bash' || /^mcp__/.test(tc.tool) ? null : judgeAll(tc, name, all); let p = j ? j.p : judge(tc.tool, tc.input).p;
+    // 请求自己没写明、靠通知补齐的：只能让决定更严。本来要出的卡片照出，也不给“这次对话都允许”（这家的下一次请求仍会来问）
+    if ((found || (j && !j.known && j.files.length)) && p.decision !== 'deny') p = {...p, decision: 'ask', folders: undefined};
     const pick = (kinds: string[]) => (options.find(o => kinds.includes(o.kind)) || options.find(o => /allow/.test(o.kind) === kinds.some(k => /allow/.test(k))))?.optionId;
     const select = (optionId: string | undefined) => optionId ? {outcome: {outcome: 'selected', optionId}} : {outcome: {outcome: 'cancelled'}};
     const allow = (always: boolean) => select(pick(always ? ['allow_always', 'allow_once'] : ['allow_once']));
     const reject = () => select(pick(['reject_once', 'reject_always']));
     if (p.decision === 'deny') return reject();
     if (p.decision === 'allow') return allow(false);
+    // 认不出是读是写的：把提到的文件列出来；一个也没有，又没有工具名，就写明不知道是哪个文件
+    const raw = toolCall.rawInput || {}, bare = !Object.keys(raw).length, listed = tc.other && (bare || all.paths.length > 1 || JSON.stringify(raw).length > 400) ? all.paths : [];
+    const files = j ? j.files : listed.map((path): AskFile => ({path: locate(path, cwd)?.rel ?? path, changes: []})), unnamed = !!tc.other && !before && !all.paths.length && !all.name && !all.kind && !all.title;
+    const change = files.length === 1 ? files[0].changes[0] : undefined, diff = change && j?.moved ? {...change, path: j.input.file_path || change.path} : change, many = files.length > 1 || (files.length > 0 && (!j || !!found || files[0].changes.length > 1));
     const token: {cancelled?: boolean} = {}; pendingPerm.add(token);
     try {
-      const answer = await ask({tool: tc.tool, input: j.input, policy: p.kind === 'other' || tc.other ? {...p, kind: 'other'} : p, reason: p.reason || toolCall.title || '', diff, title: toolCall.title});
+      const answer = await ask({tool: tc.tool, input: j ? j.input : tc.other && bare ? all.raw ?? {} : tc.input, policy: p.kind === 'other' || tc.other ? {...p, kind: 'other'} : p, reason: unnamed ? '代理没有说明是哪个文件' : p.reason || title || '', diff, title, ...(many ? {files} : {})});
       if (token.cancelled) return {outcome: {outcome: 'cancelled'}};
-      if (answer === 'deny' || (p.kind === 'write' && !j.spots.every(s => s && settled(s)))) return reject();
+      // 判断过的位置有一个换了就不算数；读取时说不准在哪里的没有可核对的
+      const kept = !j || (p.kind !== 'write' && files.length < 2) || j.spots.every(s => s ? s.unsure || settled(s) : p.kind !== 'write');
+      if (answer === 'deny' || !kept) return reject();
       if (answer === 'session') grant(p);
       return allow(false);
     } finally { pendingPerm.delete(token); }
@@ -474,7 +519,7 @@ export function createAcpSession({provider, cwd, model, effort, mode, lists, cur
     await files.write(loc.rel, content); return null;
   }
   function update(u: AcpSessionUpdate){
-    const k = u.sessionUpdate;
+    const k = u.sessionUpdate; if (k === 'tool_call' || k === 'tool_call_update') remember(u);
     if (k === 'agent_message_chunk' && u.content?.type === 'text') { if (u.messageId && msgId && u.messageId !== msgId) flush(); msgId = u.messageId || msgId || 'm'; msgText += u.content.text; onEvent({type: 'delta', text: u.content.text}); }
     else if (k === 'tool_call') { flush(); const tc = asTool(u), name = u._meta?.claudeCode?.toolName || u.name; if (P.claudeRules && u.toolCallId && name) toolNames.set(u.toolCallId, name); onEvent({type: 'tool', id: u.toolCallId, name: tc.tool, input: tc.input, title: u.title}); if (u.status === 'completed' || u.status === 'failed') onEvent({type: 'tool-done', id: u.toolCallId, error: u.status === 'failed'}); }
     else if (k === 'tool_call_update') { if (u.rawInput && Object.keys(u.rawInput).length) { const tc = asTool(u); onEvent({type: 'tool-input', id: u.toolCallId, name: tc.tool, input: tc.input, title: u.title}); } if (u.status === 'completed' || u.status === 'failed') onEvent({type: 'tool-done', id: u.toolCallId, error: u.status === 'failed'}); }

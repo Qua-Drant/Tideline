@@ -115,8 +115,21 @@ export interface AcpToolCall {
   rawInput?: AcpRawInput;
   locations?: {path?: string}[];
   content?: AcpContentItem[];
-  _meta?: {claudeCode?: {toolName?: string}};
+  _meta?: {claudeCode?: {toolName?: string}; 'codebuddy.ai/toolName'?: unknown};
 }
+
+/** 同一个编号的通知与请求并在一起（tool-files.ts 的 merge） */
+export interface ToolRecord {
+  kind?: string; name?: string; title?: string; raw?: AcpRawInput;
+  /** 提到的全部文件，照代理的写法 */
+  paths: string[]; diffs: AcpContentItem[];
+  /** 带着改动内容：是要改文件 */
+  writes: boolean;
+  /** 有一项没写明是哪个文件 */
+  gap: boolean;
+}
+/** 一次请求要动的一个文件（确认卡片逐个列出）；changes 是代理给的改前改后，可能有几段，也可能没给 */
+export interface AskFile { path: string; changes: AcpContentItem[] }
 
 /** asTool() 的结果：换成 policy 认得的工具名与参数 */
 export interface NormalizedTool {
@@ -144,6 +157,8 @@ export interface AcpSessionUpdate extends Omit<AcpToolCall, 'content'> {
 export interface AskRequest {
   tool: string; input: ToolInput; policy: PolicyResult; reason: string;
   diff?: AcpContentItem;
+  /** 不止一个文件，或一个文件改几段时：全部文件 */
+  files?: AskFile[];
   title?: string;
 }
 /** 使用者的回答：只这一次、这次对话都允许、拒绝 */

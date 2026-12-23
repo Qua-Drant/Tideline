@@ -39,8 +39,13 @@
 .compass-root .ai-card-actions{display:flex;flex-wrap:wrap;align-items:center;gap:14px;margin-top:10px}
 .compass-root .ai-card-actions .outline{font-size:13px}
 .compass-root .ai-paths{list-style:none;margin:0;padding:0;font:12.5px/1.7 var(--mono);color:var(--ink)}
+.compass-root .ai-paths li{word-break:break-all}
+.compass-root .ai-paths small{margin-left:10px;font-family:var(--sans);color:var(--secondary)}
 .compass-root .ai-command{margin:0;font:12.5px/1.6 var(--mono);white-space:pre-wrap;word-break:break-all;color:var(--ink)}
 .compass-root .ai-diff{max-height:280px;overflow:auto;font:12.5px/1.65 var(--mono);border-top:1px solid var(--line);border-bottom:1px solid var(--line);padding:4px 0;scrollbar-width:thin}
+.compass-root .ai-paths + .ai-diff,.compass-root .ai-paths + .ai-command{margin-top:8px}
+.compass-root .ai-diff-file{padding:6px 0 2px;color:var(--secondary);word-break:break-all}
+.compass-root .ai-patch{max-height:280px;overflow:auto;scrollbar-width:thin}
 .compass-root .ai-diff-row{display:flex;gap:8px;white-space:pre-wrap;word-break:break-all}
 .compass-root .ai-diff-row i{flex:0 0 12px;font-style:normal;color:var(--secondary);text-align:center}
 .compass-root .ai-diff-row.add{background:color-mix(in srgb,#3E8E6B 12%,transparent)}

@@ -17,7 +17,7 @@ const REAL = {'X:/Vault/想法/链接': 'X:\\Vault\\日记', 'X:/Vault/想法/�
 const realpath = p => { const s = String(p).replace(/\\/g, '/'); if (/没有这个文件/.test(s)) throw Object.assign(new Error('ENOENT'), {code: 'ENOENT'}); if (/没有权限/.test(s)) throw Object.assign(new Error('EACCES'), {code: 'EACCES'}); return REAL[s] ?? p; };
 let current = null;
 globalThis.window = {
-  require: name => ({fs: {existsSync: p => p === AGENT, readFileSync(){ throw new Error('不读文件'); }, realpathSync: {native: realpath}}, path, os: {homedir: () => 'X:\\Home'},
+  require: name => ({fs: {existsSync: p => p === AGENT, readFileSync(){ throw new Error('不读文件'); }, lstatSync: realpath, realpathSync: Object.assign(p => realpath(p), {native: realpath})}, path, os: {homedir: () => 'X:\\Home'},
     child_process: {spawn: () => current.child, execFileSync(){ throw new Error('不找命令'); }}})[name],
   setTimeout: (f, ms) => setTimeout(f, ms).unref(),
 };

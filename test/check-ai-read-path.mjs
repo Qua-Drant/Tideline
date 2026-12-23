@@ -106,6 +106,8 @@ const AGENT = 'X:/agent/fake-acp';
 const fsReads = [];
 const fakeFs = {
   existsSync: p => p === AGENT,
+  // 这里没有链接也没有短文件名：实际位置就是写的位置（有链接时的情形在 check-ai-real-path.mjs）
+  lstatSync: () => ({}), realpathSync: Object.assign(p => p, {native: p => p}),
   readFileSync(p){
     fsReads.push(p); const s = slash(p), m = /^X:\/Vault\/(.*)$/i.exec(s);
     if (m) { if (VAULT.has(m[1])) return VAULT.get(m[1]); throw Object.assign(new Error('ENOENT: ' + s), {code: 'ENOENT'}); }
@@ -217,10 +219,17 @@ await ok('读文件的 Node 接口只有登记过的一处', () => {
 });
 await ok('fsRead 只解析一次：定不下来就不读；授权、确认、两个入口都用这一个结果', () => {
   const acp = readFileSync('src/ai/acp.ts', 'utf8'), body = acp.slice(acp.indexOf('async function fsRead'), acp.indexOf('async function fsWrite'));
-  const steps = ['const loc = locate(path, cwd)', 'if (loc === null)', "policy('Read', {file_path: loc.at})", "input: {file_path: loc.at}", 'files.read(loc.rel)', "fs().readFileSync(loc.at, 'utf8')"].map(s => [s, body.indexOf(s)]);
+  const steps = ["spots: [loc]", "judge('Read', {file_path: locate(path, cwd)?.at ?? path})", 'if (!loc)', "input: {file_path: loc.at}", 'settled(loc)', 'files.read(loc.rel)', "fs().readFileSync(loc.at, 'utf8')"].map(s => [s, body.indexOf(s)]);
   assert.ok(steps.every(([, i], k) => i >= 0 && (k === 0 || i > steps[k - 1][1])), '缺少或顺序不对：' + steps.filter(([, i]) => i < 0).map(([s]) => s).join('、'));
   assert.deepEqual(body.match(/\b(relPath|absPath|locate)\(/g), ['locate('], 'fsRead 里只准解析一次');
-  assert.equal((body.match(/\bloc\s*=[^=]/g) || []).length, 1, 'loc 不能再被改写');
+  assert.equal((body.match(/\bloc(\.\w+)?\s*=[^=]/g) || []).length, 0, 'loc 不能再被改写');
+  assert.doesNotMatch(body.slice(body.indexOf('if (!loc)')).replace(/new Error\([^)]*\)/g, ''), /\bpath\b/, '判断之后不再用代理写的原样路径');
+});
+await ok('fsWrite、权限请求和 fsRead 用同一个判断；写入只用判断过的位置', () => {
+  const acp = readFileSync('src/ai/acp.ts', 'utf8'), write = acp.slice(acp.indexOf('async function fsWrite'), acp.indexOf('function update('));
+  assert.equal((acp.match(/\bpolicy\(/g) || []).length, 2, '名单判断只在 judge 里做（写的位置一次、实际位置一次）');
+  assert.deepEqual(acp.match(/\bjudge\((?!tool: string)[^,]+/g), ['judge(tc.tool', "judge('Read'", "judge('Write'"]);
+  assert.deepEqual(write.match(/files\.(read|write)\([^,)]+/g), ['files.read(loc.rel', 'files.write(loc.rel']);
 });
 
 console.log(bad ? `✗ 失败 ${bad} / ${n} 项` : `✓ ${n} 项全部通过`); process.exitCode = bad ? 1 : 0;

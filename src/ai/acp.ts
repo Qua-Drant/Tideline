@@ -10,7 +10,7 @@
 //   Claude Code 自己读写文件：给它传 Claude Code 的权限规则，仓库里的读取、搜索和所有命令都先来问插件（ask），不能改的位置直接拒绝（deny）；
 //   读取和搜索由插件按当时的名单判断，不碰“读取前先问”的位置就直接放行，不出卡片。
 // 只在电脑上用（插件本身 isDesktopOnly）。测试工具里换成 harness/fake-claude.js。
-import {decide, locate, readSpots, relPath} from './policy.ts';
+import {decide, locate, readSpots, targets} from './policy.ts';
 import type {PolicyLists} from '../data/types.ts';
 import type {
   AcpConfigOption, AcpContentItem, AcpInitResult, AcpLegacyModels, AcpPermissionOption, AcpSession, AcpSessionOptions, AcpSessionResult, AcpSessionUpdate,
@@ -33,7 +33,7 @@ interface ChildProcessModule {
   spawn(command: string, args: string[], options: {cwd?: string; env?: NodeEnv; shell?: boolean; windowsHide: boolean; stdio: ['pipe', 'pipe', 'pipe'] | 'ignore'}): NodeChildProcess;
   execFileSync(file: string, args: string[], options: {encoding: 'utf8'; timeout: number; windowsHide: boolean}): string;
 }
-interface FsModule { existsSync(path: string): boolean; readFileSync(path: string, encoding: 'utf8'): string; realpathSync: {native(path: string): string} }
+interface FsModule { existsSync(path: string): boolean; readFileSync(path: string, encoding: 'utf8'): string; lstatSync: (path: string) => unknown; realpathSync: {(path: string): string; native(path: string): string} }
 interface PathModule { join(...parts: string[]): string }
 interface OsModule { homedir(): string }
 declare const process: {platform: string; env: NodeEnv};
@@ -346,6 +346,41 @@ export function pickOption(o: AcpConfigOption | undefined, cat: string, want: st
   return opts.find(x => x.v.toLowerCase().includes(w))?.v || null;
 }
 
+/** 一个确定的位置（policy.ts 的 locate）；missing 是磁盘上还没有它 */
+interface Spot { at: string; rel: string | null; missing?: boolean }
+// 仓库里的路径在磁盘上的实际位置：符号链接、目录联接、短文件名都解开。仓库根本身可以是链接，两边都按实际位置比。仓库根解析不了时抛错
+function places(cwd: string){
+  const {realpathSync, lstatSync} = fs(), windows = /^([a-zA-Z]:|[\\/]{2})/.test(cwd), none = (e: unknown) => (e as ConnError).code === 'ENOENT';
+  const same = (a: string, b: string) => a.normalize('NFC').toLowerCase() === b.normalize('NFC').toLowerCase(), under = (p: string, dir: string) => same(p.slice(0, dir.length), dir) && (p.length === dir.length || p[dir.length] === '/');
+  let native = true;
+  const real = (p: string) => { if (!native && /~\d/.test(p)) throw new Error('解不开短文件名：' + p); const x = native ? realpathSync.native(p) : realpathSync(p); if (!windows && x.includes('\\')) throw new Error('路径里有反斜杠：' + x); return x.replace(/\\/g, '/').replace(/\/+$/, ''); };
+  let root: string; try { root = real(cwd); } catch { native = false; root = real(cwd); } // 有的虚拟盘不支持 native：改用逐段解析的，它解不开短文件名
+  const base = cwd.replace(/\\/g, '/').replace(/\/+$/, '');
+  return {
+    // 代理按仓库的实际位置写的路径（仓库根是链接时），换成从仓库根写起的同一处
+    own(p: string): string{ const x = p.replace(/\\/g, '/'); return !same(root, base) && under(x, root) ? base + x.slice(root.length) : p; },
+    // 和写法是同一处（最多差大小写）时原样返回。还没有的，从最近的、存在的上级解析，再接上剩下的；链接指不到东西，或解析出错，抛错
+    follow(loc: Spot): Spot{
+      let head = loc.at, rest = '', at = '';
+      for (;;) {
+        try { at = real(head) + rest; break; } catch (e) { if (!none(e)) throw e; }
+        let link = true; try { lstatSync(head); } catch (e) { if (!none(e)) throw e; link = false; }
+        const i = head.lastIndexOf('/'), up = head.slice(0, i), top = up === '' || /^[a-zA-Z]:$/.test(up) ? up + '/' : up;
+        if (link || i < 0 || top === head) throw new Error('说不准这个路径指向哪里：' + loc.at);
+        rest = head.slice(i) + rest; head = top;
+      }
+      const rel = under(at, root) ? at.slice(root.length + 1) : null, missing = rest !== '';
+      if (rel === null ? loc.rel === null && same(at, loc.at) : loc.rel !== null && same(rel, loc.rel)) return missing ? {...loc, missing} : loc;
+      return {at: rel === null ? at : rel ? base + '/' + rel : base, rel, missing};
+    }};
+}
+// 两次判断取更严的；同样严时用后一次的说法，要放行的文件夹合在一起
+const RANK: Record<PolicyResult['decision'], number> = {default: 0, allow: 0, ask: 1, deny: 2};
+function stricter(a: PolicyResult, b: PolicyResult): PolicyResult{
+  const folders = [...new Set([...(a.folders || []), ...(b.folders || [])])];
+  return {...(RANK[b.decision] >= RANK[a.decision] ? b : a), ...(folders.length ? {folders} : {})};
+}
+
 // 一段对话（接口和以前的 claude.js 一样，controller.js 不用知道底下是哪家）
 // onEvent({type: 'init'|'delta'|'text'|'tool'|'tool-done'|'result'|'error', …})；ask({tool, input, policy, reason, diff}) → 'once'|'session'|'deny'
 export function createAcpSession({provider, cwd, model, effort, mode, lists, currentLists, apiKey, resume, onEvent, ask, files}: AcpSessionOptions): AcpSession{
@@ -354,22 +389,32 @@ export function createAcpSession({provider, cwd, model, effort, mode, lists, cur
   const listsNow = (): Partial<PolicyLists> => P.claudeRules && currentLists ? {...lists, askRead: currentLists().askRead} : lists;
   const policy = (tool: string, input: ToolInput) => decide({tool, input, root: cwd, lists: listsNow(), mode: perm, allowed});
   const toolNames = new Map<string, string>(); // Claude 的工具名：旧版 claude-agent-acp 的权限请求里没有，从之前的 tool_call 记下来
-  // Claude 的读取与搜索：位置写得明白、实际位置（符号链接、目录联接、短文件名都解开）也在仓库里且不碰受保护的位置，才直接放行，其余照问
-  function claudeRead(p: PolicyResult, tool: string, input: ToolInput): PolicyResult{
-    const real = (at: string): string | null => { try { return fs().realpathSync.native(at).replace(/\\/g, '/').replace(/\/+$/, ''); } catch (e) { if ((e as ConnError).code === 'ENOENT') return null; throw e; } };
-    const unclear: PolicyResult = {...p, decision: 'ask', paths: [input.file_path || input.path || input.pattern || '']};
-    const sameName = (a: string, b: string | null) => a.normalize('NFC').toLowerCase() === b?.normalize('NFC').toLowerCase();
-    const spots = readSpots(tool, input, cwd); if (!spots) return unclear;
-    try {
-      const root = real(cwd); if (root === null) return unclear;
-      for (const s of spots) {
-        const at = real(s.at); if (at === null) { if (s.scope) return unclear; continue; } // 还没有这个文件：没有内容可读；要搜的文件夹不存在时，说不准会搜到哪里
-        const inside = (at + '/').toLowerCase().startsWith(root.toLowerCase() + '/'), path = inside ? at.slice(root.length + 1) : at;
-        const q = policy(s.scope ? 'LS' : 'Read', s.scope ? {path} : {file_path: path});
-        if (q.decision !== 'default') return q;
-        if (!inside || (tool === 'Glob' && !sameName(path, relPath(s.at, cwd)))) return unclear; // Glob 的文件夹经过链接时，说不准会不会跟过去
-      }
-    } catch { return unclear; }
+  // 读写文件的工具都在这里判断：代理写的位置、它在磁盘上的实际位置各判一次，取更严的——一处要问就问，一处不许改就拒绝，两处都允许直接改才直接写。
+  // spots 是各个目标的实际位置（和写的是同一处时就是写的位置；写法定不下位置的为 null），input 是换成实际位置后的参数：读写和确认卡片都用它们。
+  // 实际位置说不准的（unsure）：读取先问，写入拒绝
+  function judge(tool: string, written: ToolInput): {p: PolicyResult; input: ToolInput; spots: (Spot | null)[]; unsure: boolean; moved: boolean}{
+    let disk: ReturnType<typeof places> | null = null, input = written, unsure = false, moved = false; const spots: (Spot | null)[] = [];
+    try { disk = places(cwd); } catch { /* 仓库根解析不了：下面按说不准处理 */ }
+    for (const k of ['file_path', 'notebook_path', 'path', 'pattern'] as const) { const v = written[k], x = disk && typeof v === 'string' && (k !== 'pattern' || tool === 'Glob') ? disk.own(v) : v; if (x !== v) input = {...input, [k]: x}; }
+    let p = policy(tool, input); const write = p.kind === 'write', refuse = (reason: string) => ({p: {...p, decision: 'deny' as const, reason}, input, spots, unsure, moved});
+    if (p.decision === 'deny' || (p.kind !== 'read' && !write)) return {p, input, spots, unsure, moved};
+    for (const t of targets(tool, input, cwd)) {
+      const loc = locate(t.path, cwd); if (write && (!loc || /^~([\\/]|$)/.test(t.path))) return refuse('定不下这个路径指向哪里，不改');
+      let spot: Spot | null = loc;
+      if (loc) try { if (!disk) throw new Error('仓库根解析不了'); spot = disk.follow(loc); } catch { if (write) return refuse('说不准这个文件实际在哪里，不改'); unsure = true; p = {...p, decision: 'ask', reason: p.reason || '说不准实际在哪里，先问', paths: p.paths ?? [t.path]}; }
+      spots.push(spot); if (!spot || !loc || spot.at === loc.at) continue;
+      moved = true; const path = spot.rel ?? spot.at; p = stricter(p, policy(tool === 'Read' || write ? tool : t.scope ? 'LS' : 'Read', t.scope ? {path} : {file_path: path}));
+    }
+    if (moved) { p = {...p, paths: spots.map((s, k) => s ? s.rel ?? s.at : p.paths?.[k] ?? '')}; let k = 0; for (const key of ['file_path', 'notebook_path'] as const) if (input[key]) { const s = spots[k++]; if (s) input = {...input, [key]: s.at}; } }
+    return {p, input, spots, unsure, moved};
+  }
+  // 等回答的这段时间里，判断过的位置没有换成别处
+  const settled = (s: Spot): boolean => { try { return places(cwd).follow(s).at === s.at; } catch { return false; } };
+  // Claude 的读取与搜索：位置写得明白、写的与实际的位置都在仓库里且不碰受保护的位置，才直接放行，其余照问
+  function claudeRead({p, input, spots, moved}: ReturnType<typeof judge>, tool: string): PolicyResult{
+    const unclear: PolicyResult = {...p, decision: 'ask', paths: [input.file_path || input.path || input.pattern || '']}, search = tool === 'Glob' || tool === 'Grep' || tool === 'LS';
+    // 要搜的文件夹不存在时，说不准会搜到哪里；Glob 的文件夹经过链接时，说不准会不会跟过去。读还没有的文件：没有内容可读
+    if (!readSpots(tool, input, cwd) || (search && spots.some(s => s?.missing)) || (tool === 'Glob' && moved)) return unclear;
     return {...p, decision: 'allow'};
   }
   const flush = () => { if (msgText) onEvent({type: 'text', text: msgText}); msgText = ''; msgId = null; };
@@ -385,8 +430,8 @@ export function createAcpSession({provider, cwd, model, effort, mode, lists, cur
   async function permission({toolCall, options}: {toolCall: AcpToolCall; options: AcpPermissionOption[]}){
     const name = P.claudeRules ? toolCall._meta?.claudeCode?.toolName || toolCall.name || toolNames.get(toolCall.toolCallId || '') : undefined;
     const tc = asTool(name ? {...toolCall, name} : toolCall);
-    let p = policy(tc.tool, tc.input);
-    if (name === tc.tool && p.decision === 'default' && p.kind === 'read') p = claudeRead(p, name, tc.input);
+    const j = judge(tc.tool, tc.input), diff = tc.diff && j.moved ? {...tc.diff, path: j.input.file_path || tc.diff.path} : tc.diff; let p = j.p;
+    if (name === tc.tool && p.decision === 'default' && p.kind === 'read') p = claudeRead(j, name);
     const pick = (kinds: string[]) => (options.find(o => kinds.includes(o.kind)) || options.find(o => /allow/.test(o.kind) === kinds.some(k => /allow/.test(k))))?.optionId;
     const select = (optionId: string | undefined) => optionId ? {outcome: {outcome: 'selected', optionId}} : {outcome: {outcome: 'cancelled'}};
     const allow = (always: boolean) => select(pick(always ? ['allow_always', 'allow_once'] : ['allow_once']));
@@ -395,33 +440,32 @@ export function createAcpSession({provider, cwd, model, effort, mode, lists, cur
     if (p.decision === 'allow') return allow(false);
     const token: {cancelled?: boolean} = {}; pendingPerm.add(token);
     try {
-      const answer = await ask({tool: tc.tool, input: tc.input, policy: p.kind === 'other' || tc.other ? {...p, kind: 'other'} : p, reason: p.reason || toolCall.title || '', diff: tc.diff, title: toolCall.title});
+      const answer = await ask({tool: tc.tool, input: j.input, policy: p.kind === 'other' || tc.other ? {...p, kind: 'other'} : p, reason: p.reason || toolCall.title || '', diff, title: toolCall.title});
       if (token.cancelled) return {outcome: {outcome: 'cancelled'}};
-      if (answer === 'deny') return reject();
+      if (answer === 'deny' || (p.kind === 'write' && !j.spots.every(s => s && settled(s)))) return reject();
       if (answer === 'session') for (const f of p.folders || []) allowed.add(f);
       return allow(false);
     } finally { pendingPerm.delete(token); }
   }
   // 代理请插件读写文件：同样先过保护名单；写入经 Obsidian 的接口（files.read / files.write 由 controller 传进来）
-  // 代理给的路径只解析一次（policy.ts 的 locate）：授权、确认卡片、经 Obsidian 读和经 Node 读都用这一个位置；定不下来就不读，也不问。
+  // 代理给的路径只解析一次（policy.ts 的 locate，再由 judge 换成实际位置）：授权、确认卡片、经 Obsidian 读写和经 Node 读都用这一个位置；定不下来就不读，也不问。
   // Node 只读解析出的位置，不读原样的路径：原样的会按 Obsidian 进程的当前目录解析，落到仓库外（test/check-ai-read-path.mjs 守着这一处）
   async function fsRead({path, line, limit}: {path: string; line?: number; limit?: number}){
-    const loc = locate(path, cwd);
-    if (loc === null) throw new Error('定不下这个路径指向哪里，不读：' + path);
-    const p = policy('Read', {file_path: loc.at});
+    const {p, spots: [loc], unsure} = judge('Read', {file_path: locate(path, cwd)?.at ?? path});
+    if (!loc) throw new Error('定不下这个路径指向哪里，不读：' + path);
     if (p.decision === 'deny') throw new Error(p.reason);
-    if (p.decision === 'ask') { const a = await ask({tool: 'Read', input: {file_path: loc.at}, policy: p, reason: p.reason}); if (a === 'deny') throw new Error('用户没有同意读取'); if (a === 'session') for (const f of p.folders || []) allowed.add(f); }
+    if (p.decision === 'ask') { const a = await ask({tool: 'Read', input: {file_path: loc.at}, policy: p, reason: p.reason}); if (a === 'deny') throw new Error('用户没有同意读取'); if (!unsure && !settled(loc)) throw new Error('等确认时这个路径换了位置，不读：' + path); if (a === 'session') for (const f of p.folders || []) allowed.add(f); }
     let text = loc.rel !== null ? await files.read(loc.rel) : null;
     if (text === null) { try { text = fs().readFileSync(loc.at, 'utf8'); } catch { throw Object.assign(new Error('找不到文件：' + path), {code: 'ENOENT'}); } }
     if (line || limit) { const rows = text.split('\n'), s = Math.max(0, (line || 1) - 1); text = rows.slice(s, limit ? s + limit : undefined).join('\n'); }
     return {content: text};
   }
   async function fsWrite({path, content}: {path: string; content: string}){
-    const p = policy('Write', {file_path: path});
+    const {p, input, spots: [loc]} = judge('Write', {file_path: path});
     if (p.decision === 'deny') throw new Error(p.reason);
-    const rel = relPath(path, cwd); if (rel === null) throw new Error('不能改仓库之外的文件');
-    if (p.decision !== 'allow') { const before = await files.read(rel); const a = await ask({tool: 'Write', input: {file_path: path, content}, policy: p, reason: p.reason, diff: {path, oldText: before, newText: content}}); if (a === 'deny') throw new Error('用户没有同意写入'); }
-    await files.write(rel, content); return null;
+    if (!loc || loc.rel === null) throw new Error('不能改仓库之外的文件');
+    if (p.decision !== 'allow') { const before = await files.read(loc.rel); const a = await ask({tool: 'Write', input: {...input, content}, policy: p, reason: p.reason, diff: {path: input.file_path || path, oldText: before, newText: content}}); if (a === 'deny') throw new Error('用户没有同意写入'); if (!settled(loc)) throw new Error('等确认时这个路径换了位置，不改：' + path); }
+    await files.write(loc.rel, content); return null;
   }
   function update(u: AcpSessionUpdate){
     const k = u.sessionUpdate;

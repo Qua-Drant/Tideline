@@ -9,13 +9,14 @@ import {getStroke} from 'perfect-freehand';
 import {HOST} from '../host.ts';
 import {inkEl, circleEl, iconEl, randomFor, inkV, circleV, TICK} from '../draw/ink.ts';
 import type {Point} from '../draw/ink.ts';
-import {h, svg, setNodes, insertNodes} from '../draw/dom.ts';
+import {h, svg, setNodes, insertNodes, within} from '../draw/dom.ts';
 import {sh, parts, buildParts} from '../draw/scene.ts';
 import type {Part, Parts} from '../draw/scene.ts';
 import {assetShapes} from '../draw/proto/asset-shapes.js';
 import {createGoals} from '../ui/goals.ts';
 import {createIdeas, ideaPhotoShell, ideasShell} from '../ui/ideas.ts';
 import type {IdeasUI} from '../ui/ideas.ts';
+import {rekey, syncList} from '../ui/keyed.ts';
 import type {createR12Art} from '../draw/proto/paper-r12-art.ts';
 import type {maritimeArt} from '../draw/proto/paper-maritime-r14.ts';
 import {ideaTitle} from '../data/ideas.ts';
@@ -80,6 +81,7 @@ export function createThought({core, r12Art, r14Marine, view}: {core: ThoughtCor
       !tasks.length && !events.length ? h('button', {type: 'button', class: 'day-empty-new', 'data-day-new': date || '', 'aria-label': `在${date ? num + '日' : '未排期'}记一件任务`, title: '在这天记一件任务'}, h('span', {'aria-hidden': 'true'}, '+')) : null, foot);
   }
   function renderThought(){
+    if (HOST.root !== view.root) return; // 页面换成了别的潮线视图：不能画到它上面去
     const night = minutes() < 360 || minutes() >= 1140;
     $('#thought').classList.toggle('night', night); $('#planning').hidden = !ui.lamp; $('#ideas').hidden = ui.lamp;
     $('#lighthouse-toggle').setAttribute('aria-pressed', String(ui.lamp)); $('#lighthouse-toggle').setAttribute('aria-label', ui.lamp ? '熄灭灯塔，查看想法' : '点亮灯塔，查看规划'); $('#sky-empty').hidden = ui.lamp;
@@ -92,13 +94,19 @@ export function createThought({core, r12Art, r14Marine, view}: {core: ThoughtCor
     sky(); const w = $('#sheet').clientWidth; $('#weeks').hidden = !ui.lamp; $('#stars').hidden = ui.lamp;
     setNodes($('#weeks'), () => weekNodes().map(({week}, i) => { const x = 90 + i * (w - 370) / 12, y = 145 - Math.sin(i / 12 * Math.PI) * 49;
       return h('button', {class: 'week-node', 'data-week': week, style: `left:${x}px;top:${y}px;--sky-node-ink:${r12Art.skyInk(x, y, w)}`, 'aria-current': ui.week === week ? 'true' : null, 'aria-label': `第 ${week} 周`}, week); }));
-    if (!ui.lamp) setNodes($('#stars'), () => lit().map(i => { const [x, y] = starPosition(i.id, w), color = r12Art.skyInk(x, y, w), size = ({seed: 1.8, growing: 2.8, ready: 3.8, adopted: 3.8, parked: 1.8} as Record<string, number>)[i.stage] || 1.8;
-      return h('button', {class: 'star-button', 'data-star': i.id, style: `left:${x}px;top:${y}px`, 'aria-label': `${i.review ? '回顾' : '展开'}：${ideaTitle(i)}`, title: ideaTitle(i)},
-        svg('svg', {viewBox: '0 0 32 32', 'aria-hidden': 'true'}, svg('g', {opacity: i.stage === 'seed' ? .55 : 1}, skyGlint(16, 16, size, color), i.review ? circleEl(16, 16, 7, .65, color) : null))); }));
+    // 只重建变了的星星：写回后的重画不会把正按着的那颗换掉
+    if (!ui.lamp) within($('#stars').ownerDocument, () => syncList($('#stars'), lit().map(i => { const [x, y] = starPosition(i.id, w), color = r12Art.skyInk(x, y, w), size = ({seed: 1.8, growing: 2.8, ready: 3.8, adopted: 3.8, parked: 1.8} as Record<string, number>)[i.stage] || 1.8;
+      return {key: i.id, sig: [x, y, color, size, i.stage, i.review, ideaTitle(i)].join('|'), node: () => h('button', {class: 'star-button', 'data-star': i.id, style: `left:${x}px;top:${y}px`, 'aria-label': `${i.review ? '回顾' : '展开'}：${ideaTitle(i)}`, title: ideaTitle(i)},
+        svg('svg', {viewBox: '0 0 32 32', 'aria-hidden': 'true'}, svg('g', {opacity: i.stage === 'seed' ? .55 : 1}, skyGlint(16, 16, size, color), i.review ? circleEl(16, 16, 7, .65, color) : null)))}; })));
   }
   // 天上亮哪几颗、各在哪里：位置跟着笔记走，多一条少一条，别的星不动
   let spots: Map<string, number> = new Map();
   function lit(): ModelIdea[]{ const list = ideas.lit(); spots = placeStars(list.map(i => i.id), spots); return list; }
+  /** 一条想法换了编号（persist.ts，动笔之前）：它的星星留在原处，按钮原地跟上 */
+  function moved(from: string, to: string){
+    const at = spots.get(from), box = view.root.querySelector<HTMLElement>('#stars'); if (at !== undefined) { spots.delete(from); spots.set(to, at); }
+    if (box) { rekey(box, from, to); for (const b of box.querySelectorAll<HTMLElement>('.star-button')) if (b.dataset.star === from) b.dataset.star = to; } ideas.moved(from, to);
+  }
   const starPosition = (id: string, w: number): Point => { const [x, y] = STAR_SPOTS[spots.get(id) ?? 0]; return [x * w, y]; };
   // 星空下沿的一句话和“收起天空”
   const skyLow = () => !!ui.skyLow && !ui.lamp;
@@ -286,5 +294,5 @@ export function createThought({core, r12Art, r14Marine, view}: {core: ThoughtCor
   });
   HOST.addEventListener('dragend', () => { ui.drag = null; indicateDrop(null); });
 
-  return {render: renderThought, resize, syncScenery, scenery, fit: () => ideas.fit()};
+  return {render: renderThought, resize, syncScenery, scenery, fit: () => ideas.fit(), moved, written: ideas.written, close: ideas.shut};
 }

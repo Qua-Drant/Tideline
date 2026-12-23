@@ -3,9 +3,9 @@
 import {HOST} from '../host.ts';
 import {h, setNodes} from '../draw/dom.ts';
 import {lineDiff} from '../ai/diff.ts';
-import {bodyTags, joinTail, splitTail} from '../data/idea-edit.ts';
+import {bodyTags, joinTail, landed, splitTail} from '../data/idea-edit.ts';
 import type {EditUndo} from '../data/idea-edit.ts';
-import type {IdeaDraft} from '../data/idea-drafts.ts';
+import type {DraftTarget, IdeaDraft} from '../data/idea-drafts.ts';
 import {tagsOf} from '../data/idea-list.ts';
 import {kindOfMedia, vaultPath} from './idea-text.ts';
 import type {Model, ModelIdea} from '../data/types.ts';
@@ -13,17 +13,20 @@ import type {CompassView} from '../view.ts';
 
 /** 编辑框下面的提示：empty 正文空着；unkept 草稿存不下；fail 没写成；conflict 别处改过（other 是现在的正文）；missing 笔记不在了；unmade 还没有写成笔记 */
 type Note = {kind: 'empty' | 'unkept' | 'missing' | 'unmade'} | {kind: 'fail'; why: string} | {kind: 'conflict'; other: string};
-interface Edit { id: string; /** 打开时的正文 */ before: string; text: string; /** 收起来的文末附件 */ tail: string; fresh?: IdeaDraft['fresh']; note: Note | null; /** 另建一篇笔记没成的原因 */ failed: string; /** 草稿存不下 */ unkept: boolean; saving: boolean; box: HTMLFormElement | null }
+interface Edit { id: string; /** 打开时的正文 */ before: string; text: string; /** 收起来的文末附件 */ tail: string; fresh?: IdeaDraft['fresh']; to?: DraftTarget; note: Note | null; /** 另建一篇笔记没成的原因 */ failed: string; /** 草稿存不下 */ unkept: boolean; saving: boolean; box: HTMLFormElement | null }
 interface Hooks {
   /** 重画想法流；anchor 是位置要稳住的那张卡片 */
   render: (anchor?: string) => void;
-  create: (text: string, tags: string[], created?: string) => ModelIdea;
+  /** draft 是这几个字现在的草稿 */
+  create: (text: string, tags: string[], created?: string, draft?: string) => ModelIdea;
   /** 把没写成笔记的一条从模型里拿掉 */
   discard: (i: ModelIdea) => void;
+  /** 列表里的一张卡片换了编号 */
+  relabel: (from: string, to: string) => void;
   say: (message: string, undo?: (() => unknown) | null, icon?: string | null) => void;
 }
 
-export function createIdeaEditor({d, view, render, create, discard, say}: {d: Model; view: CompassView} & Hooks){
+export function createIdeaEditor({d, view, render, create, discard, relabel, say}: {d: Model; view: CompassView} & Hooks){
   const plugin = view.plugin, idea = (id: string) => d.ideas.find(i => i.id === id), made = (id: string) => view.lower!.unmade(id) === null;
   let edit: Edit | null = null, ready: HTMLFormElement | null = null;
   const area = () => edit?.box?.querySelector('textarea') ?? null;
@@ -32,8 +35,8 @@ export function createIdeaEditor({d, view, render, create, discard, say}: {d: Mo
   // —— 草稿 ——
   const loose = new Map<string, IdeaDraft>(); // 本机存储写不进去时，先留在这个页面里
   const drafts = (): Map<string, IdeaDraft> => new Map([...plugin.drafts?.all() ?? [], ...loose]);
-  const drop = (id: string) => { loose.delete(id); plugin.drafts?.drop(id); };
-  function hold(id: string, x: Omit<IdeaDraft, 'at'>): boolean{ const draft = {before: x.before, text: x.text, tail: x.tail, at: Date.now(), ...(x.fresh ? {fresh: x.fresh} : null)}, ok = !!plugin.drafts?.set(id, draft); if (ok) loose.delete(id); else loose.set(id, draft); return ok; }
+  const drop = (id: string) => { loose.delete(id); plugin.drafts?.drop(id); }, me = {}, release = (id: string) => plugin.drafts?.free(id, me);
+  function hold(id: string, x: Omit<IdeaDraft, 'at'>): boolean{ const draft = {before: x.before, text: x.text, tail: x.tail, at: Date.now(), ...(x.fresh ? {fresh: x.fresh} : null), ...(x.to ? {to: x.to} : null)}, ok = !!plugin.drafts?.set(id, draft); if (ok) loose.delete(id); else loose.set(id, draft); return ok; }
   function keep(e: Edit){
     if (!dirty(e)) { drop(e.id); return; } const was = e.unkept; e.unkept = !hold(e.id, e);
     if (e.unkept && !e.note) note({kind: 'unkept'}); else if (e.unkept !== was && e.note) paintNote();
@@ -41,9 +44,36 @@ export function createIdeaEditor({d, view, render, create, discard, say}: {d: Mo
   const off = plugin.drafts?.onMove((from, to) => {
     const next = (id: string) => id === from || id.startsWith(from + '/') ? to + id.slice(from.length) : id;
     for (const [id, x] of [...loose]) if (next(id) !== id) { loose.delete(id); loose.set(next(id), x); }
-    if (edit) edit.id = next(edit.id); if (d.ui.idea) d.ui.idea = next(d.ui.idea);
+    if (edit) edit.id = next(edit.id); if (edit?.to) edit.to = {...edit.to, path: next(edit.to.path)}; if (d.ui.idea) d.ui.idea = next(d.ui.idea);
   });
   if (off) view.register(off);
+
+  // —— 还没写成笔记的 ——
+  // 记下的同时就存一份草稿，确认写成了再删：从记下到写成，什么时候关掉都不丢。这期间它归这个页面管，不算“没存的修改”
+  const live = new Map<string, string>(); // 想法现在的编号 → 它的草稿
+  /** 刚放进模型的一条：draft 是已经有的草稿，没有就现存一份 */
+  function follow(i: ModelIdea, draft?: string){
+    let key = draft; if (key === undefined) { const own = bodyTags(i.body), all = drafts(); let at = Date.now(); while (all.has('unmade-' + at)) at++; key = 'unmade-' + at;
+      hold(key, {before: '', ...splitTail(i.body), fresh: {tags: i.tags.filter(t => !own.includes(t)), created: String(i.created)}}); plugin.drafts?.claim(key, me); }
+    live.set(i.id, key);
+  }
+  /** 编号换成了路径，马上要动笔：先在草稿里写下要写成哪一篇 */
+  function moved(from: string, to: string){
+    const key = live.get(from), i = idea(to); if (key === undefined) return; live.delete(from); live.set(to, key); if (!i) return;
+    const aim = {path: to, created: String(i.created), body: i.body}, x = drafts().get(key); if (edit?.id === key) edit.to = aim; if (x) hold(key, {...x, to: aim});
+  }
+  function written(path: string){ const key = live.get(path); if (key === undefined) return; live.delete(path); drop(key); }
+  /** 草稿里要写的那一篇其实写成了（上次写完没来得及删草稿就关掉了）：草稿放下。后来又添了字的，接着当作改那一篇。返回还有没有没存的字 */
+  function arrive(id: string, x: Omit<IdeaDraft, 'at'>, to: DraftTarget): boolean{
+    const whole = (b: {text: string; tail: string}) => joinTail(b.text, b.tail), e = edit?.id === id ? edit : null, more = whole(x) !== whole(splitTail(to.body)); drop(id);
+    if (!more) { if (e) edit = null; return false; }
+    const before = to.body.trim(); hold(to.path, {before, text: x.text, tail: x.tail}); if (e) { Object.assign(e, {id: to.path, before, note: null, failed: ''}); delete e.fresh; delete e.to; relabel(id, to.path); paintNote(); } return true;
+  }
+  /** 每次重画想法流之前：索引里已经有了的，草稿不再留着。正归哪个页面管着的由那个页面处理 */
+  function tidy(){
+    const all = drafts(); for (const [id, x] of all) { const {to} = x, mine = edit?.id === id; if (!to || all.has(to.path) || (mine ? edit!.saving : plugin.drafts?.owned(id))) continue;
+      const i = plugin.index.ideas.get(to.path); if (i && i.created === to.created && i.body === to.body.trim()) arrive(id, mine ? edit! : x, to); }
+  }
 
   // —— 画面 ——
   function node(): HTMLElement{
@@ -87,19 +117,20 @@ export function createIdeaEditor({d, view, render, create, discard, say}: {d: Mo
   function start(id: string){
     if (edit?.id === id) { area()?.focus(); return; }
     const i = idea(id), draft = drafts().get(id); if (!i && !draft) return;
+    if (draft?.fresh && plugin.drafts?.claim(id, me) === false) { say('这一条正在另一个潮线页面里', null, null); return; }
     if (i && !made(id)) { void view.lower!.settle().then(() => { if (made(i.id)) start(i.id); else strand(i); }); return; } // 刚记下、还没有笔记：等写好了再改
-    leave(); edit = {id, note: null, failed: '', unkept: loose.has(id), saving: false, box: null, ...(draft ? {before: draft.before, text: draft.text, tail: draft.tail, fresh: draft.fresh} : {before: i!.body, ...splitTail(i!.body)})};
+    leave(); edit = {id, note: null, failed: '', unkept: loose.has(id), saving: false, box: null, ...(draft ? {before: draft.before, text: draft.text, tail: draft.tail, fresh: draft.fresh, to: draft.to} : {before: i!.body, ...splitTail(i!.body)})};
     render(id); caret();
   }
-  /** 刚记下的一条没写成笔记：字转到草稿里接着改，列表里不留它。草稿的键不用路径——笔记不存在，同样开头的两条会撞在一起 */
+  /** 刚记下的一条没写成笔记：接着改它的草稿，列表里不留它。草稿的键不用路径——笔记不存在，同样开头的两条会撞在一起 */
   function strand(i: ModelIdea){
-    if (view.lower!.closed || !d.ideas.includes(i)) return; const why = view.lower!.unmade(i.id), own = bodyTags(i.body), all = drafts(); let at = Date.now(); while (all.has('unmade-' + at)) at++;
-    const id = 'unmade-' + at; hold(id, {before: '', ...splitTail(i.body), fresh: {tags: i.tags.filter(t => !own.includes(t)), created: String(i.created)}}); discard(i); start(id); failed(edit!, why);
+    const key = live.get(i.id); if (view.lower!.closed || !d.ideas.includes(i) || key === undefined) return; const why = view.lower!.unmade(i.id);
+    live.delete(i.id); discard(i); start(key); delete edit!.to; hold(key, edit!); failed(edit!, why); // 已经知道没写成：不再去认那一篇
   }
   function failed(e: Edit, why: string | null){ e.failed = why || '新的笔记没有建成'; paintNote(); for (const el of [e.box?.closest('.idea-card'), e.box?.querySelector('.idea-editor-note')]) el?.scrollIntoView({block: 'nearest'}); say(`没有存上：${e.failed}`, null, null); }
   /** 放下编辑框；没存的已经是草稿 */
-  function leave(){ edit = null; }
-  function close(){ const id = edit?.id; edit = null; render(id); if (id) ([...HOST.querySelectorAll('#idea-list .idea-card')] as HTMLElement[]).find(c => c.dataset.ideaCard === id)?.focus({preventScroll: true}); }
+  function leave(){ const id = edit?.id; edit = null; if (id) release(id); }
+  function close(){ const id = edit?.id; leave(); render(id); if (id) ([...HOST.querySelectorAll('#idea-list .idea-card')] as HTMLElement[]).find(c => c.dataset.ideaCard === id)?.focus({preventScroll: true}); }
   const again = (id: string, x: Omit<IdeaDraft, 'at'>) => { hold(id, x); start(id); };
   function cancel(){ const e = edit; if (!e || e.saving) return; const lost = dirty(e); drop(e.id); close(); if (lost) say('没有保存这次修改', () => again(e.id, e)); }
 
@@ -134,8 +165,9 @@ export function createIdeaEditor({d, view, render, create, discard, say}: {d: Mo
   }
   // 我写的另存成一条新想法：确实写进笔记以后才放下草稿。没写成就从列表里拿掉，草稿和编辑框原样留着；别的笔记没写成、这一条写成了，算写成
   async function saveNew(tags: string[], done: string, created?: string){
-    const e = edit!; busy(e, true); const i = create(whole(e), tags, created), other = await view.lower!.settle(); busy(e, false);
-    if (!made(i.id)) { const why = view.lower!.unmade(i.id); hold(e.id, e); if (view.lower!.closed) return; discard(i); if (edit === e) failed(e, why); else say(`没有存上：${why || '新的笔记没有建成'}`, null, null); return; }
+    const e = edit!; busy(e, true); if (e.to && await landed(plugin.writer, e.to)) { busy(e, false); if (arrive(e.id, e, e.to)) { if (edit === e) await save(); } else { render(); say('这一条已经写成笔记了'); } return; }
+    const i = create(whole(e), tags, created, e.id), other = await view.lower!.settle(); busy(e, false);
+    if (!made(i.id)) { const why = view.lower!.unmade(i.id), shut = view.lower!.closed; live.delete(i.id); if (!shut) delete e.to; hold(e.id, e); if (shut) return; discard(i); if (edit === e) failed(e, why); else say(`没有存上：${why || '新的笔记没有建成'}`, null, null); return; }
     drop(e.id); if (edit === e) close(); say(other ? `${done}。${other.message}，下次操作时重试` : done, null, other ? null : 'check');
   }
   /** 编辑框里的按钮；不是这里的返回 false */
@@ -155,6 +187,9 @@ export function createIdeaEditor({d, view, render, create, discard, say}: {d: Mo
     return true;
   }
   function input(value: string){ const e = edit; if (!e) return; e.text = value; if (e.note && !['conflict', 'missing', 'unmade'].includes(e.note.kind)) note(null); keep(e); fit(); }
-  return {get id(){ return edit?.id ?? null; }, get box(){ return edit?.box ?? null; }, get dirty(){ return !!edit && dirty(edit); }, /** 光标正在编辑框里 */ typing: () => { const ta = area(); return !!ta && ta.doc.activeElement === ta; }, drafts, node, mounted, fit, check, start, leave, cancel, save, act, input};
+  return {get id(){ return edit?.id ?? null; }, get box(){ return edit?.box ?? null; }, get dirty(){ return !!edit && dirty(edit); }, /** 光标正在编辑框里 */ typing: () => { const ta = area(); return !!ta && ta.doc.activeElement === ta; }, drafts, node, mounted, fit, check, start, me, follow, moved, written, tidy,
+    /** 这份草稿正归哪个页面管着：在写成笔记，或者开着编辑框 */ owned: (id: string) => !!plugin.drafts?.owned(id) || [...live.values()].includes(id), /** 刚记下的这条存下草稿了 */ kept: (i: ModelIdea) => !loose.has(live.get(i.id) ?? ''),
+    /** 页面关掉了：没写成的草稿交出去，重开或者别的潮线页能看到 */ shut: () => { for (const id of live.values()) release(id); live.clear(); leave(); },
+     leave, cancel, save, act, input};
 }
 export type IdeaEditor = ReturnType<typeof createIdeaEditor>;

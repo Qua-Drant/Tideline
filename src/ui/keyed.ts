@@ -16,6 +16,8 @@ export function syncList(box: HTMLElement, items: readonly KeyedItem[], held: Re
   }
   return built;
 }
+/** 条目换了编号：节点不动，只把记着的键换掉，下次重画还认得它 */
+export function rekey(box: HTMLElement, from: string, to: string): void{ for (const n of Array.from(box.childNodes)) { const x = drawn.get(n); if (x?.key === from) x.key = to; } }
 /** 重画 box 里的东西时不丢焦点：重画前焦点在带 data-fk 的控件上，重画后回到同名的那个（输入框连光标位置一起） */
 export function keepFocus(box: HTMLElement, run: () => void): void{
   const now = () => box.ownerDocument.activeElement as HTMLTextAreaElement | null, a = now(), key = a && box.contains(a) ? a.dataset.fk : undefined, from = key ? a!.selectionStart : null, to = key ? a!.selectionEnd : null;

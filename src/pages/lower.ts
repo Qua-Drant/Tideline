@@ -17,7 +17,7 @@ import {completeTask, reopenTask} from '../data/complete.ts';
 import {dropTasks} from '../data/trash.ts';
 import {HOST} from '../host.ts';
 import type {CompassView} from '../view.ts';
-import type {Model} from '../data/types.ts';
+import type {Model, ModelIdea} from '../data/types.ts';
 import {editIdea, undoEdit} from '../data/idea-edit.ts';
 import type {EditResult, EditUndo} from '../data/idea-edit.ts';
 // 原型模块（paper-tasks.js 撤销“加任务”）经它拿掉任务并登记删除（P2-10，复制原型时的改写）
@@ -34,7 +34,9 @@ export function createLower(view: CompassView){
     art: {r12: ReturnType<typeof createR12Art>; r14: ReturnType<typeof maritimeArt>} | null = null, version = -1, timer = 0, dirty = false;
   let revision = 0, writing: Promise<number> | null = null, closed = false, syncTimer = 0, syncTries = 0, deferred = false;
   const hold = new Set<string>(); // 刚删掉、还能撤销的任务：纸条消失前不进回收站
-  const persist = createPersist(plugin.writer);
+  // 刚写成的想法，Obsidian 的改动通知还没到，索引里还没有：这期间按索引重建不能把它丢了
+  const late = new Map<string, ModelIdea>();
+  const persist = createPersist(plugin.writer, {moved: (from, to) => thought?.moved(from, to), made: path => { const i = d?.ideas.find(x => x.id === path); if (i && !plugin.index.ideas.has(path)) late.set(path, i); thought?.written(path); }});
   // 原型的页面模块在创建时就记住了 d 这个对象：之后只能原地更新它，不能换一个
   // 按索引重建模型的时机（修“先 render 后 touch”丢修改的竞态）：
   //   页面代码常是“改模型 → render() → touch()”，原型模块的键盘操作要到 keyup 才由下面的 commit 钩子置 dirty。若在这之间的 render 里
@@ -48,7 +50,9 @@ export function createLower(view: CompassView){
   function rebuild(){
     const clock = plugin.clock();
     const m = d!;
-    Object.assign(m, buildModel(plugin.index, clock, m)); version = plugin.index.version; persist.reset(m); syncTries = 0;
+    Object.assign(m, buildModel(plugin.index, clock, m)); version = plugin.index.version;
+    for (const [path, i] of late) if (plugin.index.ideas.has(path) || plugin.writer.exists?.(path) === false) late.delete(path); else m.ideas.unshift(i);
+    persist.reset(m); syncTries = 0;
     // 撤销期内删掉的任务：笔记还在（快照里也留着，纸条消失后照常进回收站），但不放回货单
     if (hold.size) { m.tasks = m.tasks.filter(t => !hold.has(t.id)); m.goals = m.goals.filter(g => !hold.has(g.id)); m.people = m.people.filter(x => !hold.has(x.id)); for (const p of m.projects) { p.goalIds = p.goalIds.filter(id => !hold.has(id)); p.peopleIds = p.peopleIds.filter(id => !hold.has(id)); } for (const t of m.tasks) if (t.peopleIds?.some(id => hold.has(id))) t.peopleIds = t.peopleIds.filter(id => !hold.has(id)); }
   }
@@ -234,6 +238,7 @@ export function createLower(view: CompassView){
       closed = true; window.clearTimeout(timer); window.clearTimeout(syncTimer); ai?.close();
       if (hold.size) { hold.clear(); dirty = true; } // 关掉视图时，还在撤销期的删除照常进回收站
       try { if (writing) await writing; if (dirty) await flush(); } catch { /* 写回失败已在 flush 里提示过（feedback）；关闭视图时不再重试 */ }
+      thought?.close();
     },
     hide(){ for (const a of ['data-goal-paper', 'data-sky-low']) view.root.removeAttribute(a); for (const id of PAGES) { const el = view.root.querySelector<HTMLElement>('#' + id); if (el) el.hidden = true; } const sky = view.root.querySelector<HTMLElement>('#sky'); if (sky) sky.hidden = true; },
   };

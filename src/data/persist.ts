@@ -134,7 +134,10 @@ function ownIdeaTags(d: Model): string[]{
   return [...old.filter(t => !cleanTag(t) || now.has(cleanTag(t))), ...[...now].filter(t => t && !had.has(t) && (mine.has(t) || !theirs.has(t)))];
 }
 
-export function createPersist(writer: Writer){
+/** 想法的编号换了、写成了笔记时告诉页面：页面上挂着的编号和草稿要跟上（ui/ideas.ts） */
+export interface IdeaNews { moved?: (from: string, to: string) => void; made?: (path: string) => void }
+
+export function createPersist(writer: Writer, news: IdeaNews = {}){
   let last: Capture | null = null; // {kind: Map(id → {fm, body, title})}
   const spelled = new Map<string, string>(); // 差量写回时删掉的链接原写法（见 linkMerges）
   // 新想法的 id 在动笔之前就换成了路径，所以“有没有写成笔记”看这里（路径 → 还没写成的），不看 id。写成了、不再写了就拿掉
@@ -202,13 +205,13 @@ export function createPersist(writer: Writer){
             const idea = kind === 'ideas', taken = (p: string) => jobs.some(j => j.path === p) || (idea ? (p !== id && after.has(p)) || unmade.get(p)?.why === CLASH || (unmade.get(p)?.left === undefined && !!writer.exists?.(p)) : !!writer.exists?.(p));
             let path = id.includes('/') ? id : `${s.folder}/${clean(a.title)}.md`, n = 2;
             if (!id.includes('/') || idea) while (taken(path)) path = `${s.folder}/${clean(a.title)} ${n++}.md`;
-            renameRefs(d, id, path); x.id = path;
-            if (idea) { const left = unmade.get(path)?.left; unmade.set(path, {why: ''}); jobs.push({path, run: () => makeIdea(path, a, () => previous.ideas.set(path, a), left)}); continue; } // 写成的记进旧快照：这次别的笔记失败，下次也不会再写它
+            renameRefs(d, id, path); x.id = path; if (idea && id !== path) news.moved?.(id, path); // 在动笔之前就说：正在写、没写成的时候，页面上的按钮也要认得
+            if (idea) { const left = unmade.get(path)?.left; unmade.set(path, {why: ''}); jobs.push({path, run: () => makeIdea(path, a, () => { previous.ideas.set(path, a); news.made?.(path); }, left)}); continue; } // 写成的记进旧快照：这次别的笔记失败，下次也不会再写它
             jobs.push({path, run: () => writer.create(path, '---\n---\n').then(() => writer.frontmatter(path, fm => applyFm(fm, a.fmObj, {}, linkMerges(d, kind, path, spelled))).then(() => writeBody(writer, path, a.bodyObj, null)))});
             continue;
           }
           // Zotero 导进来的文献不改文件名（Zotero Integration 按 citekey 找回这篇笔记）；没有标题的想法，文件名不跟着内容变
-          if (a.title !== b.title && id.includes('/') && x.source !== 'zotero' && !x.untitled) { const to = `${s.folder}/${clean(a.title)}.md`; if (!writer.exists?.(to)) { jobs.push({path: id, run: () => writer.rename(id, to)}); renameRefs(d, id, to); x.id = to; } }
+          if (a.title !== b.title && id.includes('/') && x.source !== 'zotero' && !x.untitled) { const to = `${s.folder}/${clean(a.title)}.md`; if (!writer.exists?.(to)) { jobs.push({path: id, run: () => writer.rename(id, to)}); renameRefs(d, id, to); x.id = to; if (kind === 'ideas') news.moved?.(id, to); } }
           const path = x.id;
           if (a.fm !== b.fm) jobs.push({path, run: () => writer.frontmatter(path, fm => applyFm(fm, a.fmObj, b.fmObj, linkMerges(d, kind, path, spelled)))});
           if (a.body !== b.body) jobs.push({path, run: () => writeBody(writer, path, a.bodyObj, b.bodyObj)});

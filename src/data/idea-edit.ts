@@ -76,6 +76,10 @@ export async function editIdea(writer: Writer, path: string, before: string, aft
     return writer.exists?.(path) === false ? {state: 'missing'} : {state: 'failed', error};
   }
 }
+/** 打算写的那一篇是不是已经在那里了，一字不差：直接看文件，不等索引 */
+export async function landed(writer: Writer, to: {path: string; created: string; body: string}): Promise<boolean>{
+  let yes = false; await writer.edit?.(to.path, text => { const {fm, body} = splitFm(text); yes = fm.includes(to.created) && lf(body).trim() === to.body.trim(); throw new Same(); }).catch(() => false); return yes;
+}
 /** 撤销刚才那次保存：文件还是写完时的样子才整篇还原，又改过就不动 */
 export async function undoEdit(writer: Writer, path: string, undo: EditUndo): Promise<EditResult>{
   try {

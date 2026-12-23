@@ -1,53 +1,9 @@
 // 想法页整页（真实的视图模块 + 内存仓库 + DOM 替身，不开浏览器）：
 //   次序与筛选、卡片里改正文的整条路（保存、撤销、编辑中外部改动、保存失败、笔记被删或改名、草稿恢复）、记录框、别处跳过来。
 import assert from 'node:assert/strict';
-import {sandboxFiles, TODAY, NOW} from '../tools/sandbox-spec.mjs';
-import {memVault} from './mem-vault.mjs';
+import {TODAY, NOW} from '../tools/sandbox-spec.mjs';
 import {doc} from './mini-dom.mjs';
-
-const {HOST} = await import('../src/host.ts'), {Index} = await import('../src/data/index.ts'), {createLower} = await import('../src/pages/lower.ts'), {thoughtShell} = await import('../src/pages/thought.ts');
-const {aiShell} = await import('../src/pages/ai.ts'), {createDrafts, DRAFTS_KEY} = await import('../src/data/idea-drafts.ts');
-const note = (fm, body) => `---\n${fm}\n---\n${body}\n`, A = '想法/flomo/2026/2026-10-20 080000 甲.md', B = '想法/flomo/2026/2026-10-19 080000 乙.md', C = '想法/丙.md', SOUND = '想法/flomo/附件/0123456789abcdef0123.m4a';
-const IDEAS = {
-  [A]: note('untitled: true\ncreated: "2026-10-20 08:00:00"\ntags: [方法/实验]', '甲的开头。\n\n第二段 [[丙]]\n\n#方法/实验\n\n![[想法/flomo/附件/a.png]]\n![[' + SOUND + ']]'),
-  [B]: note('untitled: true\ncreated: "2026-10-19 08:00:00"\ntags: [方法, 生活]', '乙的开头。'),
-  [C]: note('stage: growing\nreview: true\ncreated: 2026-10-18\ntags: [生活]', '丙的正文，提到甲。'),
-  '想法/老的.md': note('untitled: true\npinned: true\ncreated: "2020-01-01 10:00:00"', '五年前的一句。'),
-};
-const others = Object.entries(sandboxFiles()).filter(([p]) => !p.startsWith('想法/')), sleep = ms => new Promise(r => setTimeout(r, ms));
-
-// 风景的底色要画布：替身只收下调用，不画
-const pen = new Proxy({}, {get: (_, k) => k === 'createImageData' ? (w, h) => ({data: new Uint8ClampedArray(w * h * 4), width: w, height: h}) : () => pen, set: () => true});
-globalThis.createEl = name => Object.assign(doc.createElement(name), {getContext: () => pen, toDataURL: () => 'data:,'});
-
-globalThis.MutationObserver ??= class { observe() {} disconnect() {} };
-
-// Obsidian 的按键表：登记了具体按键的，不管返回什么都到此为止；按键和修饰键都是 null 的，返回 undefined 才接着问下一个、再问上一层。返回 false 时 Obsidian 拦下这次按键
-class Scope {
-  keys = []; constructor(parent) { this.parent = parent; }
-  register(mods, key, func) { const k = {modifiers: mods?.map(m => m === 'Mod' ? 'Ctrl' : m).sort().join(',') ?? null, key, func}; this.keys.push(k); return k; }
-  unregister(k) { this.keys = this.keys.filter(x => x !== k); }
-  handleKey(e, c) { for (const k of this.keys) { if ((k.modifiers !== null && k.modifiers !== c.modifiers) || (k.key && k.key.toLowerCase() !== c.key.toLowerCase())) continue; const r = k.func(e, c); if (r !== undefined || k.key !== null || k.modifiers !== null) return r; } return this.parent?.handleKey(e, c); }
-}
-
-// 打开一个潮线页。files、store 传进来就接着用（相当于关掉再开）
-async function open({files = new Map([...others, ...Object.entries(IDEAS)]), store = new Map(), mac = false} = {}){
-  const v = memVault(files), subs = [], asked = [], sayings = [], app = new Scope(), hotkeys = [], broken = new Map(), tell = (p, kind = 'change') => Promise.all(subs.map(f => f(p, kind))), writer = {...v.writer, exists: p => p === SOUND || v.writer.exists(p), open: p => { opened.push(p); }}, opened = []; let fail = false, full = false;
-  for (const k of ['create', 'frontmatter', 'body', 'edit', 'trash']) writer[k] = async (p, ...a) => { const f = broken.get(k); if (f && await f(p, ...a)) throw new Error('磁盘满了'); if (fail && k === 'edit') { fail = false; throw new Error('文件正被别的程序占用'); } const r = await v.writer[k](p, ...a); await tell(p); return r; };
-  const index = new Index({...v.source, onChange(cb) { subs.push(cb); return () => {}; }}); await index.build();
-  const root = doc.createElement('div'); root.id = 'compass-test-root'; root.classList.add('compass-root'); doc.body.replaceChildren(root); doc.activeElement = doc.body;
-  const sheet = doc.createElement('main'), sky = doc.createElement('div'), feedback = doc.createElement('div'), help = doc.createElement('div'); sheet.id = 'sheet'; sky.id = 'sky'; feedback.id = 'feedback'; help.id = 'help'; sheet.append(sky, thoughtShell(), aiShell(), help); root.append(sheet, feedback); HOST.attach(root);
-  const drafts = createDrafts({load: k => structuredClone(store.get(k) ?? null), save: (k, x) => { if (full) throw new Error('满了'); store.set(k, structuredClone(x)); }}), media = (p, id) => (asked.push(p), find(p, id)), find = p => p.endsWith('.png') || p === SOUND ? {path: p, src: 'app://' + p} : [...v.files.keys()].filter(k => k === p || k.endsWith(`/${p}.md`)).map(k => ({path: k, src: ''}))[0] ?? null;
-  app.register(null, null, (e, c) => { hotkeys.push([c.modifiers, c.key].join('+')); return false; }); let now = NOW, seconds = '07', undo = null, said = ''; const cleanups = [], view = {root, scope: new Scope(app), page: 'thought', perf: {writes: 0}, plugin: {mac, index, writer, media, drafts, settings: {ai: {enabled: false, providers: {}}}, local: {ai: {enabled: false}, device: {motion: 'off'}}, localStore: {load: () => null, save() {}}, clock: () => ({date: TODAY, time: now, seconds})}, registerDomEvent(el, type, fn, opts) { el.addEventListener(type, fn, opts); }, registerDocEvent() {}, register(f) { cleanups.push(f); },
-    frame: {feedback(m, u) { said = m; sayings.push(m); undo = u ?? null; }}, drawScenery() {}, frames() {}, go() {}, render() { lower.render('thought', false, 1280, 800); }}, lower = createLower(view); view.lower = lower;
-  const d = lower.model(); d.ui.lamp = false; d.ui.page = 'thought'; view.render();
-  const $ = s => root.querySelector(s), all = s => root.querySelectorAll(s), card = id => all('.idea-card').find(c => c.dataset.ideaCard === id), fire = (el, type, x = {}) => { assert(el, '没有要点的东西：' + type); const e = new Event(type, {bubbles: true, cancelable: true}); for (const [k, val] of Object.entries(x)) Object.defineProperty(e, k, {value: val, configurable: true}); return el.dispatchEvent(e); };
-  return {d, v, asked, sayings, hotkeys, files: v.files, store, view, lower, tell, root, $, all, card, fire, opened, drafts, order: () => all('.idea-card').map(c => c.dataset.ideaCard), text: () => $('.idea-editor textarea'), says: () => $('.idea-editor-note')?.textContent ?? '', said: () => said,
-    click: (el, s) => fire(s ? (typeof el === 'string' ? card(el) : el).querySelector(s) : typeof el === 'string' ? $(el) : el, 'click'), act: a => fire($(`[data-action="idea-${a}"]`), 'click'), key: (el, key, x) => fire(el, 'keydown', {key, ...x}),
-    edit(id) { fire(card(id).querySelector('[data-action="idea-edit"]'), 'click'); return $('.idea-editor textarea'); }, type(s) { const t = $('.idea-editor textarea'); t.value = s; fire(t, 'input'); }, async save() { fire($('.idea-editor'), 'submit'); await sleep(5); await lower.settle(); }, async undo() { assert(undo, '应能撤销'); await undo(); await sleep(5); await lower.settle(); },
-    async outside(p, f) { await lower.settle(); v.files.set(p, f(v.files.get(p))); await tell(p); view.render(); }, failSave() { fail = true; }, /** 让某一种写入失败：f 返回 true 就抛错 */ breaks(k, f = () => true) { broken.set(k, f); }, mends() { broken.clear(); }, tick(s) { seconds = s; },
-    /** 像 Obsidian 那样按键：先问按键表，没拦下才到页面 */ press(key, x = {}) { const el = doc.activeElement, mods = [x.ctrlKey && 'Ctrl', x.metaKey && 'Meta', x.altKey && 'Alt', x.shiftKey && 'Shift'].filter(Boolean).sort().join(','); let stopped = false; const e = {key, target: el, ctrlKey: false, metaKey: false, altKey: false, shiftKey: false, isComposing: false, repeat: false, ...x, preventDefault() {}, stopPropagation() {}}; if ((view.scope ?? app).handleKey(e, {modifiers: mods, key}) === false) stopped = true; else fire(el, 'keydown', {key, ...x}); return stopped; }, fullStore(x) { full = x; }, async close() { await lower.close(); for (const f of cleanups) f(); HOST.detach(); }};
-}
+import {open, note, named, quiet, others, sleep, DRAFTS_KEY, IDEAS, A, B, C, SOUND} from './idea-page.mjs';
 
 {
   const p = await open(), old = '想法/老的.md';
@@ -129,7 +85,6 @@ async function open({files = new Map([...others, ...Object.entries(IDEAS)]), sto
   console.log('✓ 星空：待回顾的一律亮，点一下跳过去并去掉标记，焦点不丢');
 }
 // —— 新建笔记失败：没建成就留着字和编辑框、说实话、列表里不留没有笔记的想法；再存一次只有一份 ——
-const named = (p, t) => [...p.files].filter(([k, v]) => k.startsWith('想法/') && (k.includes(t) || v.includes(t))).map(([k]) => k), quiet = async f => { const e = console.error; console.error = () => {}; try { return await f(); } finally { console.error = e; } };
 const HALF = {
   建不出来: p => p.breaks('create'),
   建了空文件就断了: p => p.breaks('create', path => { p.files.set(path, ''); return true; }),

@@ -48,6 +48,8 @@ export function createIdeaMedia(view: CompassView){
     else if (e.key === 'Tab') { const all = [...box.querySelectorAll('button')].filter(b => !b.disabled), k = all.indexOf(box.doc.activeElement as HTMLButtonElement); all[(k + (e.shiftKey ? -1 : 1) + all.length) % all.length].focus(); } else return false;
     return true;
   }
-  return {hooks, open, step, close, key, get shown(){ return !!shown; }};
+  /** 想法换了编号 */
+  function moved(from: string, to: string){ const list = pictures.get(from); if (list) { pictures.delete(from); pictures.set(to, list); } if (shown?.id === from) shown.id = to; }
+  return {hooks, moved, open, step, close, key, get shown(){ return !!shown; }};
 }
 export type IdeaMedia = ReturnType<typeof createIdeaMedia>;

@@ -17,7 +17,7 @@ import {createIdeaEditor} from './idea-editor.ts';
 import {createIdeaMedia} from './idea-media.ts';
 import {createIdeaSide} from './idea-side.ts';
 import {ideaNodes, markHits, vaultPath} from './idea-text.ts';
-import {keepFocus, syncList} from './keyed.ts';
+import {keepFocus, rekey, syncList} from './keyed.ts';
 import type {KeyedItem} from './keyed.ts';
 import type {Model, ModelIdea, UIState} from '../data/types.ts';
 import type {CompassView} from '../view.ts';
@@ -74,7 +74,7 @@ export function createIdeas({d, view, update, openNote, announce, newProject}: {
   const ui = d.ui as IdeasUI, plugin = view.plugin, $ = <T extends HTMLElement = HTMLElement>(s: string) => HOST.querySelector(s) as T;
   ui.ideaQuery ??= ''; ui.ideaLimit ??= BATCH; ui.tagOpen ??= []; ui.tagFind ??= '';
   const say = (message: string, undo?: (() => unknown) | null, icon: string | null = 'check') => view.frame.feedback(message, undo, icon), textOf = createSearchText();
-  const media = createIdeaMedia(view), editor = createIdeaEditor({d, view, create, discard, say, render: anchor => { keep = anchor ?? null; render(); }}), side = createIdeaSide({d, ui, filter, tagNames});
+  const media = createIdeaMedia(view), editor = createIdeaEditor({d, view, create, discard, relabel, say, render: anchor => { keep = anchor ?? null; render(); }}), side = createIdeaSide({d, ui, filter, tagNames});
   let keep: string | null = null; // 这次重画要稳住位置的卡片
   const cards = () => [...HOST.querySelectorAll('#idea-list .idea-card')] as HTMLElement[], cardOf = (id: string) => cards().find(c => c.dataset.ideaCard === id);
   const find = (id: string | null | undefined) => d.ideas.find(i => i.id === id), at = (b: Element) => find(b.closest<HTMLElement>('[data-idea-card]')?.dataset.ideaCard);
@@ -131,13 +131,13 @@ export function createIdeas({d, view, update, openNote, announce, newProject}: {
   /** 一张卡片的画面由哪些内容决定：别的卡片变了，它就原样留着 */
   function sigOf(i: ModelIdea, drafted: boolean){
     const open = opened(i), files = i.body.includes('![[') ? [...i.body.matchAll(/!\[\[([^[\]|\n]+)/g)].map(m => { const p = vaultPath(m[1]); return p && plugin.media?.(p, i.id)?.src; }) : null;
-    return JSON.stringify([editor.id === i.id, i.title, i.body, i.stage, i.review, i.tags, i.created, i.untitled, i.pinned && !filtering() ? 'line' : !!i.pinned, terms(), drafted, ui.ideaFlash === i.id, files, HOST.root!.dataset.fontScale,
+    return JSON.stringify([editor.id === i.id, i.untitled ? '' : i.title, i.body, i.stage, i.review, i.tags, i.created, i.untitled, i.pinned && !filtering() ? 'line' : !!i.pinned, terms(), drafted, ui.ideaFlash === i.id, files, HOST.root!.dataset.fontScale,
       open && [i.source, ui.menu, linked(i).map(p => [p.id, p.title]), ui.menu === 'idea-link' && Object.values(sources()).map(l => l.map(x => x.title))]]);
   }
 
   // —— 想法流 ——
   function renderFeed(){
-    editor.check();
+    editor.tidy(); editor.check();
     const feed = $('#idea-list'), all = visible(), drafts = editor.drafts(), few = !ui.pinsAll && !filtering(), many = all.findIndex(i => !i.pinned), pins = many < 0 ? all : all.slice(0, many), rest = all.slice(pins.length);
     const pinned = few ? pins.filter((i, n) => n < PINS || i.id === editor.id || opened(i)) : pins, hidden = pins.length - pinned.length; ui.ideaLimit = Math.max(BATCH, ui.ideaLimit);
     const flow = rest.slice(0, Math.max(0, ui.ideaLimit - pins.length)), shown = pins.length + flow.length, lost = !!editor.id && !find(editor.id);
@@ -175,7 +175,7 @@ export function createIdeas({d, view, update, openNote, announce, newProject}: {
   // 筛选条件和条数
   function status(total: number, shown: number, drafts: ReadonlyMap<string, unknown>){
     const chip = (kind: string, text: string, label: string) => h('button', {type: 'button', class: 'idea-chip', 'data-clear': kind, 'data-fk': 'chip:' + kind, 'aria-label': `去掉${label}：${text}`}, h('span', null, text), h('i', {'aria-hidden': 'true'}, '×')), q = ui.ideaQuery.trim();
-    const seen = new Set(cards().map(c => c.dataset.ideaCard)), away = [...drafts.keys()].filter(id => !seen.has(id)), box = $('#idea-status');
+    const seen = new Set(cards().map(c => c.dataset.ideaCard)), away = [...drafts.keys()].filter(id => !seen.has(id) && !editor.owned(id)), box = $('#idea-status');
     keepFocus(box, () => setNodes(box, () => [ui.ideaTag ? chip('tag', ui.ideaTag, '标签') : null, ui.ideaDate ? chip('date', ui.ideaDate, '日期') : null, q ? chip('query', `“${q}”`, '搜索') : null,
       h('span', {class: 'idea-count', role: 'status'}, `${filtering() ? '' : '共 '}${total} 条${total > shown ? `，已加载 ${shown}` : ''}`), away.length ? h('button', {type: 'button', class: 'idea-draft-badge', 'data-action': 'idea-draft', 'data-id': away[0]}, `${away.length} 条没存的修改`) : null]));
   }
@@ -204,17 +204,17 @@ export function createIdeas({d, view, update, openNote, announce, newProject}: {
   function pickTyped(tag: string){ const el = $<HTMLTextAreaElement>('#idea-input'), end = el.selectionStart; el.setRangeText(`#${tag} `, el.value.slice(0, end).lastIndexOf('#'), end, 'end'); closeTags(); el.focus({preventScroll: true}); }
   // 先回到样式里的高度，写了几行就撑多高
   function fitEntry(){ const el = $<HTMLTextAreaElement>('#idea-input'); el.style.removeProperty('height'); if (el.value.includes('\n') || el.scrollHeight > 40) el.style.height = Math.min(120, Math.max(32, el.scrollHeight)) + 'px'; side.fit(); }
-  /** 新的一条放进模型（由 persist.ts 写成笔记）：没有标题，时间到秒；正文里的 #标签 也算。会把它挡住的筛选条件去掉，不展开它。created 只在补写以前记下的那条时给 */
-  function create(text: string, tags: string[], created = stampOf(plugin.clock())): ModelIdea{
+  /** 新的一条放进模型（由 persist.ts 写成笔记）：没有标题，时间到秒；正文里的 #标签 也算。会把它挡住的筛选条件去掉，不展开它。created 只在补写以前记下的那条时给，draft 是它已有的草稿 */
+  function create(text: string, tags: string[], created = stampOf(plugin.clock()), draft?: string): ModelIdea{
     const all = [...new Set([...tags.map(cleanTag), ...bodyTags(text)].filter(Boolean))], i = {id: 'new-' + d.serial++, title: text.split('\n')[0].slice(0, 48), body: text, stage: 'seed', review: false, tag: all[0] || '', tags: all, created, untitled: true, projectIds: []} as unknown as ModelIdea;
     if (ui.ideaDate && ui.ideaDate !== d.clock.date) ui.ideaDate = null; if (ui.ideaTag && !tagsOf(i).some(t => underTag(t, ui.ideaTag!))) ui.ideaTag = null; ui.ideaQuery = '';
-    ui.menu = null; ui.ideaFlash = i.id; d.ideas.unshift(i); view.lower?.touch?.(); update(); return i;
+    ui.menu = null; ui.ideaFlash = i.id; editor.follow(i, draft); d.ideas.unshift(i); view.lower?.touch?.(); update(); return i;
   }
   /** 没写成笔记的一条从模型里拿掉（字已经在草稿里） */
   function discard(i: ModelIdea){ const at = d.ideas.indexOf(i); if (at < 0) return; d.ideas.splice(at, 1); if (ui.idea === i.id) ui.idea = null; if (ui.ideaFlash === i.id) ui.ideaFlash = null; view.lower?.touch?.(); update(); }
   function submit(){
     const el = $<HTMLTextAreaElement>('#idea-input'), text = el.value.trim(); if (!text) { el.focus(); return; }
-    const tags = [...ui.draftTags]; ui.draftTags = []; ui.tagPicker = false; ui.tagTyping = null; el.value = ''; create(text, tags); fitEntry(); say('记下了'); el.focus({preventScroll: true});
+    const tags = [...ui.draftTags]; ui.draftTags = []; ui.tagPicker = false; ui.tagTyping = null; el.value = ''; const i = create(text, tags); fitEntry(); if (editor.kept(i)) say('记下了'); else say('记下了。这台设备存不下草稿，写成笔记以前先别关掉潮线', null, null); el.focus({preventScroll: true});
   }
 
   // —— 改动 ——
@@ -241,14 +241,22 @@ export function createIdeas({d, view, update, openNote, announce, newProject}: {
   }
   function follow(path: string, i: ModelIdea | undefined){ const hit = plugin.media?.(path, i?.id ?? ''); if (hit) openNote(hit.path); else say('没有找到这篇笔记：' + path, undefined, null); }
 
+  // —— 换编号 ——
+  /** 刚记下的一条动笔之前，编号从 new-N 换成路径（persist.ts）：卡片原地跟上，不重画，所以按到一半的点击、光标、滚动位置都不受影响 */
+  function relabel(from: string, to: string){
+    const feed = view.root.querySelector<HTMLElement>('#idea-list'), card = ([...feed?.querySelectorAll('.idea-card') ?? []] as HTMLElement[]).find(c => c.dataset.ideaCard === from); if (!feed || !card) return;
+    rekey(feed, from, to); card.dataset.ideaCard = to; for (const el of [card, ...card.querySelectorAll<HTMLElement>('[data-fk]')]) { const fk = el.dataset.fk; if (fk?.endsWith(':' + from)) el.dataset.fk = fk.slice(0, -from.length) + to; }
+  }
+  function moved(from: string, to: string){ if (flashing?.id === from) flashing.id = to; editor.moved(from, to); media.moved(from, to); relabel(from, to); }
+
   // —— 画 ——
-  let flashing: string | null = null;
+  let flashing: {id: string} | null = null;
   function render(){
-    if (ui.lamp) return; if (ui.ideaReveal) { const id = ui.ideaReveal; ui.ideaReveal = null; reveal(id); }
+    if (ui.lamp || HOST.root !== view.root) return; if (ui.ideaReveal) { const id = ui.ideaReveal; ui.ideaReveal = null; reveal(id); }
     const box = $<HTMLInputElement>('#idea-query'); if (box.value !== ui.ideaQuery) box.value = ui.ideaQuery; $('#idea-search').dataset.on = String(!!ui.ideaQuery);
     side.render(); renderComposer(); renderFeed();
-    const id = ui.ideaFlash; if (!id || id === flashing || !cardOf(id)) return; flashing = id; cardOf(id)!.scrollIntoView({block: 'nearest'});
-    window.setTimeout(() => { if (flashing === id) flashing = null; if (ui.ideaFlash === id) ui.ideaFlash = null; HOST.querySelector('#idea-list .is-flash')?.classList.remove('is-flash'); }, 1600);
+    const id = ui.ideaFlash; if (!id || id === flashing?.id || !cardOf(id)) return; const now = flashing = {id}; cardOf(id)!.scrollIntoView({block: 'nearest'});
+    window.setTimeout(() => { if (flashing === now) flashing = null; if (ui.ideaFlash === now.id) ui.ideaFlash = null; HOST.querySelector('#idea-list .is-flash')?.classList.remove('is-flash'); }, 1600);
   }
   /** 换了筛选条件：回到最上面，只留第一批 */
   function filter(change: Partial<IdeasUI>){ Object.assign(ui, change); ui.menu = null; ui.ideaLimit = BATCH; render(); $('#idea-list').scrollTop = 0; view.more?.update(); }
@@ -345,5 +353,7 @@ export function createIdeas({d, view, update, openNote, announce, newProject}: {
   // 焦点不在页面里（比如刚点过空白处）时 Esc 也管用；焦点在别的窗格里就不管
   view.registerDocEvent?.('keydown', e => { const t = e.target as Node; if (e.key === 'Escape' && view.root.isConnected && (t === view.root.doc.body || view.root.contains(t))) onKey(e); }, {capture: true});
 
-  return {render, resized, /** 焦点放到这张卡片上 */ focus: (id: string) => cardOf(id)?.focus({preventScroll: true}), fit: () => side.fit(), lit: () => litIdeas(d.ideas, d.clock.date), closeTags};
+  const off = plugin.drafts?.onFree(editor.me, () => { if (ui.page === 'thought') render(); }); if (off) view.register(off); // 别的潮线页关掉了，它没写成的那些轮到这里显示
+
+  return {render, resized, moved, written: editor.written, shut: editor.shut, /** 焦点放到这张卡片上 */ focus: (id: string) => cardOf(id)?.focus({preventScroll: true}), fit: () => side.fit(), lit: () => litIdeas(d.ideas, d.clock.date), closeTags};
 }

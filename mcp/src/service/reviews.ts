@@ -65,7 +65,7 @@ function weekReview(ctx: ServiceBase, date: string, time: string) {
       .filter(t => !examples.has(t.path) && t.status === 'done' && (t.completed || t.date) === d)
       .sort((a, b) => a.title.localeCompare(b.title, 'zh'))
       .map(t => {
-        const project = visibleLink(ctx, t.path, 'project', t.project, 'projects');
+        const project = visibleLink(ctx, t.path, 'project', 'projects');
         return {id: t.id, title: t.title, project: project.name, ...redactedCounts({project: project.hidden})};
       });
 

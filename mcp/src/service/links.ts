@@ -80,10 +80,53 @@ function hasReadableNote(ctx: ServiceBase, name: string, table: IndexTable): boo
   return names.has(name);
 }
 
-/** Whether a link value points at a protected note. `tables` are the folders this field links into. */
-function pointsAtProtected(ctx: ServiceBase, raw: string, tables: readonly IndexTable[]): boolean {
-  if (!ctx.vault.policy.lists.askRead.length) return false;
-  const target = raw.replace(/^\[\[|\]\]$/g, '').split('|')[0].split('#')[0].trim().replace(/\\/g, '/');
+/** %E6%9A%97 → the characters it stands for; a sequence that is not UTF-8 stays as written. */
+const decoded = (s: string): string => s.replace(/(?:%[0-9a-f]{2})+/gi, x => {
+  try {
+    return decodeURIComponent(x);
+  } catch {
+    return x;
+  }
+});
+/** The texts in a raw value. YAML reads an unquoted [[a]] as nested lists, and [[a, b]] or [[a: b]] as more than one text. */
+function textsOf(raw: unknown): string[] {
+  if (raw === null || raw === undefined) return [];
+  if (raw instanceof Date) return [raw.toISOString().slice(0, 10)];
+  if (typeof raw !== 'object') return [String(raw as string | number | boolean)];
+  const items = Array.isArray(raw)
+    ? (raw as unknown[]).map(textsOf)
+    : Object.entries(raw).map(([k, v]) => [k, ...textsOf(v), ...textsOf(v).map(x => `${k}: ${x}`)]);
+  return [...items.flat(), ...(items.length > 1 ? [',', ', '].map(sep => items.map(x => x.at(-1) ?? '').join(sep)) : [])];
+}
+const MD_LINK = /\]\(\s*(<[^>]*>|(?:[^()]|\([^()]*\))*)/g;
+
+/**
+ * Every note a raw value may point at, as names or paths: the text as a whole, each [[link]] in it, each Markdown link,
+ * and the parts of a list written in one string or of an app URI.
+ */
+function targetsOf(raw: unknown): string[] {
+  const found = new Set<string>();
+  for (const text of textsOf(raw)) {
+    const parts = [text];
+    for (const m of text.matchAll(/\[\[([^\]]*(?:\](?!\])[^\]]*)*)\]\]/g)) parts.push(m[1]);
+    for (const m of text.matchAll(MD_LINK)) parts.push(m[1], m[1].replace(/\s+["'(][^"')]*["')]?\s*$/, ''));
+    parts.push(...text.replace(/\\?\|[^\]]*(?=\]\])/g, '').split(/[[\]()<>"'?&=,，、;；\n]+/));
+    for (const part of parts) {
+      for (const form of new Set([part, decoded(part)])) {
+        const target = form.trim().replace(/^!?\[\[|\]\]$/g, '').replace(/^<|>$/g, '').split(/\\?\|/)[0].split('#')[0].replace(/\\/g, '/').trim();
+        if (target) found.add(target);
+      }
+    }
+  }
+  return [...found];
+}
+
+/** Whether a raw link value points at a protected note, however it is written. `tables` are the folders this field links into. */
+function pointsAtProtected(ctx: ServiceBase, raw: unknown, tables: readonly IndexTable[]): boolean {
+  return ctx.vault.policy.lists.askRead.length > 0 && targetsOf(raw).some(target => isProtected(ctx, target, tables));
+}
+
+function isProtected(ctx: ServiceBase, target: string, tables: readonly IndexTable[]): boolean {
   if (target.includes('/')) {
     const rel = path.posix.normalize(normalizePolicyEntry(target)).replace(/^(\.\.\/)+/, '');
     const note = /\.md$/i.test(rel) ? rel : `${rel}.md`;
@@ -102,28 +145,34 @@ function pointsAtProtected(ctx: ServiceBase, raw: string, tables: readonly Index
 
 const rawField = (ctx: ServiceBase, notePath: string, field: string): unknown => ctx.vault.index.source.frontmatter(notePath)?.[field];
 
-/** A link list as the index reads it, without the names of protected notes; `hidden` counts what was left out. */
-export function visibleLinks(ctx: ServiceBase, notePath: string, field: string, table: IndexTable): {names: string[]; hidden: number} {
-  const v = rawField(ctx, notePath, field);
-  const all = (Array.isArray(v) ? (v as unknown[]) : v ? [v] : []).filter((x): x is string => !!linkName(x));
-  const shown = all.filter(x => !pointsAtProtected(ctx, x, [table]));
-  return {names: shown.map(x => linkName(x)!), hidden: all.length - shown.length};
+/** The link lists of a project note and of a literature note, and the folder each links into. People are returned as written. */
+const LIST_TABLES: Record<string, IndexTable> = {goals: 'goals', ideas: 'ideas', literature: 'literature', projects: 'projects'};
+/** Whether one entry of a link list is left out of results. Writes keep such an entry in the note as it is. */
+export function isHiddenLink(ctx: ServiceBase, field: string, raw: unknown): boolean {
+  return !!LIST_TABLES[field] && pointsAtProtected(ctx, raw, [LIST_TABLES[field]]);
 }
 
-/** A single link field: `value` as indexed, or null when it names a protected note. */
-export function visibleLink(ctx: ServiceBase, notePath: string, field: string, value: string | null, table: IndexTable): {name: string | null; hidden: number} {
-  const raw = rawField(ctx, notePath, field);
-  const hide = !!value && typeof raw === 'string' && pointsAtProtected(ctx, raw, [table]);
-  return hide ? {name: null, hidden: 1} : {name: value, hidden: 0};
+/** A link list as the index reads it, without the names of protected notes; `hidden` counts what was left out. */
+export function visibleLinks(ctx: ServiceBase, notePath: string, field: string): {names: string[]; hidden: number} {
+  const v = rawField(ctx, notePath, field);
+  const all = Array.isArray(v) ? (v as unknown[]) : v ? [v] : [];
+  const shown = all.filter(x => !isHiddenLink(ctx, field, x));
+  return {names: shown.map(linkName).filter((x): x is string => !!x), hidden: all.length - shown.length};
 }
+
+/** The name a single link field returns, or null when it is empty, not a plain link, or names a protected note (`hidden`: 1). */
+export function linkValue(ctx: ServiceBase, raw: unknown, table: IndexTable): {name: string | null; hidden: number} {
+  return pointsAtProtected(ctx, raw, [table]) ? {name: null, hidden: 1} : {name: linkName(raw), hidden: 0};
+}
+export const visibleLink = (ctx: ServiceBase, notePath: string, field: string, table: IndexTable): {name: string | null; hidden: number} =>
+  linkValue(ctx, rawField(ctx, notePath, field), table);
 
 const ANY_TABLE: readonly IndexTable[] = ['tasks', 'projects', 'goals', 'ideas', 'literature'];
 
-/** Idea source: free text stays as written; a link or a path to a protected note becomes ''. */
+/** Idea source: free text stays as written, unless it links to a protected note or a part of it is exactly such a note's name. */
+export const isHiddenSource = (ctx: ServiceBase, raw: unknown): boolean => pointsAtProtected(ctx, raw, ANY_TABLE);
 export function visibleSource(ctx: ServiceBase, notePath: string, value: string): {name: string; hidden: number} {
-  const raw = rawField(ctx, notePath, 'source');
-  const hide = !!value && typeof raw === 'string' && /\[\[|[\\/]/.test(raw) && pointsAtProtected(ctx, raw, ANY_TABLE);
-  return hide ? {name: '', hidden: 1} : {name: value, hidden: 0};
+  return isHiddenSource(ctx, rawField(ctx, notePath, 'source')) ? {name: '', hidden: 1} : {name: value, hidden: 0};
 }
 
 /** `{<field>_redacted_count: n}` for each field that left something out; empty when nothing was. */

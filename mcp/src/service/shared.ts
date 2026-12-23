@@ -84,8 +84,8 @@ export function countChecklist(md: string): {total: number; done: number; open: 
 }
 
 export function summarizeTask(ctx: ServiceBase, t: IndexTask) {
-  const project = visibleLink(ctx, t.path, 'project', t.project, 'projects');
-  const parent = visibleLink(ctx, t.path, 'parent', t.parent, 'tasks');
+  const project = visibleLink(ctx, t.path, 'project', 'projects');
+  const parent = visibleLink(ctx, t.path, 'parent', 'tasks');
   return {
     id: t.id,
     path: t.path,
@@ -124,9 +124,9 @@ export function summarizeProject(ctx: ServiceBase, p: IndexProject) {
   const doneM = p.milestones.filter(m => m.state === 'done').length;
   const inProgressM = p.milestones.filter(m => m.state === 'in_progress').length;
   const openM = p.milestones.length - doneM - inProgressM;
-  const goals = visibleLinks(ctx, p.path, 'goals', 'goals');
-  const ideas = visibleLinks(ctx, p.path, 'ideas', 'ideas');
-  const literature = visibleLinks(ctx, p.path, 'literature', 'literature');
+  const goals = visibleLinks(ctx, p.path, 'goals');
+  const ideas = visibleLinks(ctx, p.path, 'ideas');
+  const literature = visibleLinks(ctx, p.path, 'literature');
   return {
     id: p.id,
     path: p.path,

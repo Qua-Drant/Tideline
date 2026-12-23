@@ -469,7 +469,7 @@ export async function listTasks(ctx: ServiceBase, params: {
     if (from && (!t.date || t.date < from)) return false;
     if (to && (!t.date || t.date > to)) return false;
     if (q) {
-      const hay = `${t.title}\n${t.description}\n${t.tags.join(' ')}\n${visibleLink(ctx, t.path, 'project', t.project, 'projects').name || ''}`.toLowerCase();
+      const hay = `${t.title}\n${t.description}\n${t.tags.join(' ')}\n${visibleLink(ctx, t.path, 'project', 'projects').name || ''}`.toLowerCase();
       if (!hay.includes(q)) return false;
     }
     return true;

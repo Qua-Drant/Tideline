@@ -180,7 +180,9 @@ export function createAIController({view, plugin, provider}: {view: CompassView;
         h('small', null, df.added ? `加 ${df.added} 行` : '', df.added && df.removed ? '，' : '', df.removed ? `删 ${df.removed} 行` : '', c.isNew ? '（新建）' : '')] : null;
       buttons = [b('once', '写入', true), b('deny', '不写')];
     } else if (c.kind === 'read') {
-      body = h('ul', {class: 'ai-paths'}, (c.paths || []).map(p => h('li', null, T(p || '整个仓库'))));
+      // “这次对话都允许”放行的是整个文件夹：上面的路径没有写明的，列出来
+      const paths = c.paths || [], more = (c.folders || []).filter(f => !paths.some(p => (p || '').replace(/\/$/, '') === f.replace(/\/$/, '')));
+      body = [h('ul', {class: 'ai-paths'}, paths.map(p => h('li', null, T(p || '整个仓库')))), more.length ? h('small', null, '选“这次对话都允许”会放行：', T(more.join('、'))) : null];
       buttons = [b('once', '允许这一次', true), c.folders?.length ? b('session', '这次对话都允许') : null, b('deny', '拒绝')];
     } else if (c.kind === 'shell') { body = h('pre', {class: 'ai-command'}, preText(c.command ?? '')); buttons = [b('once', '运行', true), b('deny', '不运行')]; }
     else { body = h('pre', {class: 'ai-command'}, preText(JSON.stringify(c.input, null, 1).slice(0, 600))); buttons = [b('once', '允许', true), b('deny', '拒绝')]; }
@@ -202,7 +204,7 @@ export function createAIController({view, plugin, provider}: {view: CompassView;
     switch (m.role) {
       case 'user': return ['user', i, !busy && rewindable, m.text, m.mentions ? [...m.mentions] : null];
       case 'ai': return ['ai', m.cont, m.model, m.text, m.meta, m.tools.map(t => [t.state, t.detail, t.label])];
-      case 'card': return m.answer ? ['done', m.doneText] : ['card', m.id, m.kind, m.title, m.reason, m.diff, m.isNew, m.paths ? [...m.paths] : null, !!m.folders?.length, m.command, m.kind === 'other' ? JSON.stringify(m.input, null, 1).slice(0, 600) : null];
+      case 'card': return m.answer ? ['done', m.doneText] : ['card', m.id, m.kind, m.title, m.reason, m.diff, m.isNew, m.paths ? [...m.paths] : null, m.folders ? [...m.folders] : null, m.command, m.kind === 'other' ? JSON.stringify(m.input, null, 1).slice(0, 600) : null];
       case 'rewind': return ['rewind', m.at, m.text, m.checking, m.error, (m.files || []).map(rel), m.stats ? [m.stats.insertions, m.stats.deletions] : null];
       case 'note': return ['note', m.text];
       case 'error': return ['error', m.text, m.command];

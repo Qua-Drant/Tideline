@@ -13,6 +13,7 @@ import {extractLead} from '../markdown-sections.ts';
 import {assertCanRead, assertNoProtoPollution, canReadByPolicy} from '../security.ts';
 import {parseFrontmatterObject} from '../yaml-io.ts';
 import {assertKnownKeys, assertValidDate, indexWithVirtualPeople, localClock} from './shared.ts';
+import {redactedCounts, visibleLink} from './links.ts';
 import type {ServiceBase} from './shared.ts';
 
 export interface GetReviewParams {
@@ -63,7 +64,10 @@ function weekReview(ctx: ServiceBase, date: string, time: string) {
     [...index.tasks.values()]
       .filter(t => !examples.has(t.path) && t.status === 'done' && (t.completed || t.date) === d)
       .sort((a, b) => a.title.localeCompare(b.title, 'zh'))
-      .map(t => ({id: t.id, title: t.title, project: t.project}));
+      .map(t => {
+        const project = visibleLink(ctx, t.path, 'project', t.project, 'projects');
+        return {id: t.id, title: t.title, project: project.name, ...redactedCounts({project: project.hidden})};
+      });
 
   const days = weekDates.map(d => {
     const tasksDone = doneOn(d);

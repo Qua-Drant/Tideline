@@ -38,7 +38,7 @@ export async function listProjects(ctx: ServiceBase, params: {status?: string; g
       return true;
     })
     .sort((a, b) => a.title.localeCompare(b.title, 'zh'))
-    .map(p => summarizeProject(p, ctx.vault.index.tasks.values()));
+    .map(p => summarizeProject(ctx, p));
 
   return {count: projects.length, projects};
 }
@@ -49,10 +49,10 @@ export async function getProject(ctx: ServiceBase, params: {id: string}) {
   const project = ctx.resolveProject(params.id);
   const linkedTasks = [...ctx.vault.index.tasks.values()]
     .filter(t => t.project === project.title)
-    .map(summarizeTask);
+    .map(t => summarizeTask(ctx, t));
 
   return {
-    ...summarizeProject(project, ctx.vault.index.tasks.values()),
+    ...summarizeProject(ctx, project),
     milestones: project.milestones.map(m => ({
       title: m.title,
       state: m.state,
@@ -87,7 +87,7 @@ export async function createProject(ctx: ServiceBase, params: {
 
   if (existed) {
     const existing = ctx.vault.index.projects.get(targetPath);
-    const summary = existing ? summarizeProject(existing, ctx.vault.index.tasks.values()) : {id: targetPath, path: targetPath, title};
+    const summary = existing ? summarizeProject(ctx, existing) : {id: targetPath, path: targetPath, title};
     return {
       changed: false,
       existed: true,
@@ -128,7 +128,7 @@ export async function createProject(ctx: ServiceBase, params: {
     path: targetPath,
     before: null,
     after: {
-      ...summarizeProject(created, ctx.vault.index.tasks.values()),
+      ...summarizeProject(ctx, created),
       milestones: created.milestones,
     },
     ...collectMetaFromOutcomes([outcome]),
@@ -162,7 +162,7 @@ export async function updateProject(ctx: ServiceBase, params: {
     const project = ctx.resolveProject(params.id);
     assertCanWrite(project.path, ctx.vault.policy, ctx.vault.options);
     const before = {
-      ...summarizeProject(project, ctx.vault.index.tasks.values()),
+      ...summarizeProject(ctx, project),
       milestones: project.milestones.map(m => ({title: m.title, state: m.state, ...(m.extra ? {extra: m.extra} : {})})),
     };
 
@@ -312,7 +312,7 @@ export async function updateProject(ctx: ServiceBase, params: {
 
   const afterProject = ctx.vault.index.projects.get(result.projectPath)!;
   const after = {
-    ...summarizeProject(afterProject, ctx.vault.index.tasks.values()),
+    ...summarizeProject(ctx, afterProject),
     milestones: afterProject.milestones.map((m: Milestone) => ({
       title: m.title,
       state: m.state,

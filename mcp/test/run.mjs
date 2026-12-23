@@ -13,6 +13,7 @@ const SUITES = [
   'test-r1-regressions.mjs',
   'test-r2-regressions.mjs',
   'test-sanitize.mjs',
+  'test-linked-names.mjs',
   'test-batch-a-goals.mjs',
   'test-batch-a-ideas.mjs',
   'test-batch-a-review.mjs',

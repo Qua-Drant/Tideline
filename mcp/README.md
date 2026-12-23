@@ -105,6 +105,7 @@ node /absolute/path/to/Tideline/mcp/dist/tideline-mcp.mjs --vault /path/to/your-
    - 命中 `ai.askRead`（如 `日记/`、`人物/`、`笔记与生活/`、`归档/`）且未显式列入 `--allow-ask-read-paths` 时一律拒绝读取（`POLICY_ASK_READ_DENIED`）。
    - 汇总接口（`get_today`、`tideline://today`、`list_goals`、`get_review` 周复盘）自动跳过受保护日记文件并返回 `diary_redacted_by_policy: true` / `spent_redacted_by_policy: true`；`get_review` 逐日按策略判定，被拒的日子字段为 `null` 并标 `redacted_by_policy: true`，其数值绝不计入任何合计。
    - `list_ideas` 列表模式跳过受保护想法；按 `id` 精确读取受保护笔记返回 `POLICY_ASK_READ_DENIED`（季度复盘同理）。
+   - 关联字段（项目的 `goals`、`ideas`、`literature`，任务的 `project`、`parent`，想法的 `source`）指向受保护笔记时，返回值里不含它的名字，另给 `<字段>_redacted_count` 写明去掉了几个；没有去掉时不出现这个字段。笔记里的链接保持原样。`人物/`、`书籍/` 从不列目录：这些字段里只有写明路径的链接（如 `[[人物/某人]]`）会去掉，只写名字的照原样返回。
 3. **`日记/` 字段级最小暴露（硬锁）**
    - 即使显式传入 `--allow-ask-read-paths 日记/`，所有工具与资源对 `日记/YYYY-MM-DD.md` **仅允许读写**：
      - 结构化 frontmatter 键：`effort`、`habits`、`scores`、`highlight`、`quote`；

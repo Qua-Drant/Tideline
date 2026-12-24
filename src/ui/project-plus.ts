@@ -7,6 +7,7 @@ import {iconEl} from '../draw/ink.ts';
 import {h, setNodes, replaceWithNodes} from '../draw/dom.ts';
 import type {Child} from '../draw/dom.ts';
 import {HOST} from '../host.ts';
+import {ideaTitle} from '../data/ideas.ts';
 import type {ProtoButtonEl} from '../host.ts';
 import type {Model, ModelIdea, ModelLibraryItem, ModelProject, ModelStation} from '../data/types.ts';
 import type {CompassView} from '../view.ts';
@@ -99,8 +100,8 @@ export function createProjectPlus(view: CompassView){
       h('button', {type: 'button', class: 'pd-task-new pd-idea-add', 'data-plink-open': 'idea', 'data-project': p.id, 'aria-expanded': String(isOpen), 'aria-label': '关联想法'}, iconEl('plus', 15)),
       ideas.length ? h('div', {class: 'pd-idea-chips'},
         ideas.map(idea => h('span', {class: 'pd-goal pd-idea-chip'},
-          B('open-object', idea.id, `“${idea.title}”`, `查看想法 ${idea.title}`, {'data-kind': 'idea', class: 'pd-chip'}),
-          h('button', {type: 'button', class: 'pd-goal-x', 'data-pidea-unlink': idea.id, 'data-project': p.id, 'aria-label': `取消关联想法 ${idea.title}`}, '×'))))
+          B('open-object', idea.id, `“${ideaTitle(idea)}”`, `查看想法 ${ideaTitle(idea)}`, {'data-kind': 'idea', class: 'pd-chip'}),
+          h('button', {type: 'button', class: 'pd-goal-x', 'data-pidea-unlink': idea.id, 'data-project': p.id, 'aria-label': `取消关联想法 ${ideaTitle(idea)}`}, '×'))))
       : h('span', {class: 'pd-quote pd-empty'}, '还没有关联想法'),
     ];
   };
@@ -144,13 +145,13 @@ export function createProjectPlus(view: CompassView){
       }));
     }
     const taken = new Set(p.ideaIds || []);
-    const candidates = d.ideas.filter(idea => !taken.has(idea.id) && match(idea.title, idea.body, ...(idea.tags || [])));
+    const candidates = d.ideas.filter(idea => !taken.has(idea.id) && match(ideaTitle(idea), idea.body, ...(idea.tags || [])));
     if (!candidates.length) return h('div', {class: 'goal-pick-items'}, h('p', null, q ? '没有匹配的未关联想法' : '现有想法都已关联到该项目'));
     return h('div', {class: 'goal-pick-items'}, candidates.map(idea => {
       const tags = (idea.tags || []).filter(Boolean).map(t => '#' + t).join(' ');
       return h('button', {type: 'button', role: 'option', 'data-plink-pick': idea.id, 'data-kind': 'idea'},
         iconEl('star', 15),
-        h('span', {class: 'plink-item-main'}, h('b', null, idea.title), tags ? h('small', null, tags) : null),
+        h('span', {class: 'plink-item-main'}, h('b', null, ideaTitle(idea)), tags ? h('small', null, tags) : null),
         h('small', {class: 'plink-item-tag'}, IDEA_STAGE[idea.stage] || '萌芽'));
     }));
   }
@@ -310,7 +311,7 @@ export function createProjectPlus(view: CompassView){
           p.ideaIds = [...(p.ideaIds || []), idea.id];
           syncIdeaProjectRefs(d);
           commit();
-          announce(`已关联想法 · ${idea.title}`, () => {
+          announce(`已关联想法 · ${ideaTitle(idea)}`, () => {
             const dd = data(), cp = dd?.projects.find(x => x.id === p.id);
             if (dd && cp) { cp.ideaIds = cp.ideaIds.filter(id => id !== idea.id); syncIdeaProjectRefs(dd); commit(); }
           });
@@ -341,7 +342,7 @@ export function createProjectPlus(view: CompassView){
       p.ideaIds = p.ideaIds.filter(id => id !== gone);
       syncIdeaProjectRefs(d);
       commit();
-      announce(`已取消关联想法 · ${idea?.title || ''}`, () => {
+      announce(`已取消关联想法 · ${idea ? ideaTitle(idea) : ''}`, () => {
         const dd = data(), cp = dd?.projects.find(x => x.id === p.id);
         if (dd && cp && !cp.ideaIds.includes(gone)) { cp.ideaIds = insertAt(cp.ideaIds, at, gone); syncIdeaProjectRefs(dd); commit(); }
       });

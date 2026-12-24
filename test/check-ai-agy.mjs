@@ -25,13 +25,16 @@ export class Plugin {
 export class PluginSettingTab { constructor(app, plugin) { this.app = app; this.plugin = plugin; } }
 export class Setting { setName() { return this; } setDesc() { return this; } addButton() { return this; } addDropdown() { return this; } }
 export class ItemView {}
+export class Scope {}
 export class MarkdownView {}
 export class TFile {}
+export const Platform = {isMacOS: false};
 export class TFolder {}
 export class Notice {}
 export class SecretComponent {}
 export async function requestUrl() { return {status: 200, text: ''}; }
 export function normalizePath(p) { return p; }
+export function parseYaml() { return null; }
 `);
 registerHooks({resolve: (spec, ctx, next) => spec === 'obsidian' ? {url: OBSIDIAN_STUB, shortCircuit: true} : next(spec, ctx)});
 
@@ -104,7 +107,7 @@ await ok('resolveProvider("antigravity") 跨平台返回对应安装命令（ins
 
 await ok('其余 5 家供应商预设与 resolveProvider 基线完全不变', () => {
   const BASELINE = {
-    claude: {name: 'Claude Agent', vendor: 'Anthropic', command: 'claude-agent-acp', args: [], install: 'npm install -g @agentclientprotocol/claude-agent-acp', login: 'claude auth login', keyEnv: 'ANTHROPIC_API_KEY', claudeRules: true},
+    claude: {name: 'Claude Agent', vendor: 'Anthropic', command: 'claude-agent-acp', args: [], install: 'npm install -g @agentclientprotocol/claude-agent-acp', login: 'claude auth login', keyEnv: 'ANTHROPIC_API_KEY', claudeRules: true, askMode: 'default'},
     codex: {name: 'Codex', vendor: 'OpenAI', command: 'codex-acp', args: [], install: 'npm install -g @agentclientprotocol/codex-acp', login: 'codex login', keyEnv: 'OPENAI_API_KEY', askMode: 'read-only'},
     codebuddy: {name: 'CodeBuddy', vendor: '腾讯云', command: 'codebuddy', args: ['--acp'], install: 'npm install -g @tencent-ai/codebuddy-code', login: 'codebuddy', keyEnv: 'CODEBUDDY_API_KEY', askMode: 'default'},
     deepseek: {name: 'DeepSeek Harness', vendor: 'DeepSeek', command: 'dsh', args: ['--profile', 'acp'], install: '', login: '', keyEnv: 'DEEPSEEK_API_KEY',
@@ -186,7 +189,7 @@ await ok('findCommand POSIX：which 失败时命中 ~/.local/bin/agy', () => {
   const existing = new Set(['/home/u/.local/bin/agy']);
   globalThis.window = {
     require: name => ({
-      fs: {existsSync: p => existing.has(p), readFileSync() { throw new Error('不读文件'); }},
+      fs: {existsSync: p => existing.has(p), readFileSync() { throw new Error('不读文件'); }, lstatSync: () => ({}), realpathSync: Object.assign(p => p, {native: p => p})},
       path: path.posix,
       os: {homedir: () => '/home/u'},
       child_process: {execFileSync() { throw new Error('which failed'); }},
@@ -332,7 +335,7 @@ function makeFakeEnv(cfg = {}) {
 
   globalThis.window = {
     require: name => ({
-      fs: {existsSync: p => exist.has(p), readFileSync: p => 'mock:' + p},
+      fs: {existsSync: p => exist.has(p), readFileSync: p => 'mock:' + p, lstatSync: () => ({}), realpathSync: Object.assign(p => p, {native: p => p})},
       path: path.win32,
       os: {homedir: () => 'X:\\Users\\u'},
       child_process: {

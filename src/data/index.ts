@@ -23,6 +23,8 @@ export const linkName = (v: unknown): string | null => typeof v === 'string' ? v
 const links = (v: unknown): string[] => (Array.isArray(v) ? v as unknown[] : v ? [v] : []).map(linkName).filter(Boolean) as string[];
 const date = (v: unknown): string | null => v instanceof Date ? v.toISOString().slice(0, 10) : typeof v === 'string' && /^\d{4}-\d{2}-\d{2}/.test(v) ? v.slice(0, 10) : null;
 const stamp = (v: unknown): string => v instanceof Date ? v.toISOString().slice(0, 16).replace('T', ' ') : typeof v === 'string' ? v : '';
+// 导入的想法时间到秒。属性没加引号时，有的 YAML 解析器给出 Date（按 UTC 存的字面值），也要一秒不差地读回来
+const stampSeconds = (v: unknown): string => v instanceof Date ? v.toISOString().slice(0, 19).replace('T', ' ') : typeof v === 'string' ? v.replace(/^(\d{4}-\d{2}-\d{2})T(?=\d{2}:)/, '$1 ') : '';
 // 里程碑一站里手写的其余字段（date、note……，title/state 之外的自有键）：原样留给写回，界面不读也不生成
 const ownExtra = (m: unknown): Frontmatter | undefined => { if (!m || typeof m !== 'object' || Array.isArray(m)) return undefined; const out: Frontmatter = {}; for (const [k, v] of Object.entries(m)) if (k !== 'title' && k !== 'state') out[k] = v; return Object.keys(out).length ? out : undefined; };
 const list = (v: unknown): string[] => (Array.isArray(v) ? v as unknown[] : v === undefined || v === null || v === '' ? [] : [v]).map(String);
@@ -152,9 +154,9 @@ export class Index implements IndexLike {
     // 0.8：目标多了截止日期（due）与状态（status: paused / done，不写就是进行中；只写了 resume 的旧笔记也算暂停）
     if (kind === 'goal') { const status = fm.status === 'done' ? 'done' : fm.status === 'paused' || fm.resume ? 'paused' : 'active';
       this.goals.set(path, {path, id: path, title, planned: Number(fm.planned) || 0, resume: date(fm.resume), due: date(fm.due), status, completed: date(fm.completed)}); return; }
-    if (kind === 'idea') { const text = await this.source.read(path);
+    if (kind === 'idea') { const text = await this.source.read(path), untitled = fm.untitled === true, imported = !!fm.flomo, pinned = fm.pinned === true;
       this.ideas.set(path, {path, id: path, title, stage: (fm.stage || 'seed') as string, review: !!fm.review, tags: list(fm.tags), source: linkName(fm.source) || (fm.source ? looseString(fm.source) : ''),
-        created: stamp(fm.created) || '', body: bodyOf(text).trim()}); return; }
+        created: (untitled || imported ? stampSeconds : stamp)(fm.created) || '', body: bodyOf(text).trim(), ...(untitled ? {untitled} : {}), ...(imported ? {imported} : {}), ...(pinned ? {pinned} : {})}); return; }
     if (kind === 'literature' || kind === 'book') { const text = await this.source.read(path);
       const item: IndexLibraryItem = {path, id: path, title, kind, stage: (fm.stage || (kind === 'book' ? 'want' : 'inbox')) as string,
         projects: links(fm.projects), read: date(fm.read), authors: fm.authors ? looseString(fm.authors) : '', year: fm.year ? Number(fm.year) : null, type: fm.type ? looseString(fm.type) : '',

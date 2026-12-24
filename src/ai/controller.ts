@@ -22,7 +22,7 @@ import type {DiffRow} from './diff.ts';
 import {relPath, DEFAULT_LISTS} from './policy.ts';
 import {PRESETS, PROVIDERS} from './acp.ts';
 import {HOST} from '../host.ts';
-import type {AcpSession, AIProviderFactory, AskAnswer, AskRequest, PermissionMode, ResolvedProvider, SessionEvent, ToolInput} from './types.ts';
+import type {AcpContentItem, AcpSession, AIProviderFactory, AskAnswer, AskRequest, PermissionMode, ResolvedProvider, SessionEvent, ToolInput} from './types.ts';
 import type {Model, ModelAI} from '../data/types.ts';
 import type {CompassView} from '../view.ts';
 import type CompassPlugin from '../main.ts';
@@ -41,8 +41,12 @@ interface AnswerItem { role: 'ai'; model: string; text: string; tools: ToolRow[]
 interface CardItem {
   role: 'card'; id: number; kind: 'write' | 'read' | 'shell' | 'other'; title: string;
   tool?: string; input?: ToolInput; reason?: string; answer?: string; doneText?: string; resolve?: (a: AskAnswer) => void;
-  isNew?: boolean; diff?: {rows: DiffRow[]; added: number; removed: number}; path?: string; paths?: (string | null)[]; folders?: string[]; command?: string;
+  isNew?: boolean; diff?: Diff; path?: string; paths?: (string | null)[]; folders?: string[]; command?: string;
+  /** 不止一个文件时逐个列出；没有 diff 的是看不到改动内容。patch：改动只写在补丁文本里 */
+  files?: CardFile[]; patch?: string;
 }
+interface CardFile { path: string; isNew?: boolean; diff?: Diff }
+type Diff = {rows: DiffRow[]; added: number; removed: number};
 /** 回退卡：at 是那句用户消息的下标 */
 interface RewindItem { role: 'rewind'; at: number; text: string; checking: boolean; files?: string[]; stats?: RewindResult | null; error?: string }
 interface NoteItem { role: 'note'; text: string }
@@ -170,20 +174,31 @@ export function createAIController({view, plugin, provider}: {view: CompassView;
     return h('div', {class: 'ai-error', role: 'alert'}, h('p', null, T(m.text)),
       m.command ? [h('code', null, T(m.command)), h('button', {class: 'text-button', 'data-ai': 'copy', 'data-text': A(m.command)}, '复制')] : null);
   }
+  // 认不出的工具：照样写出它的参数，太长时截断并写明；文件名另外全部列出
+  const otherText = (c: CardItem) => { const s = JSON.stringify(c.input, null, 1); return s === '{}' ? '' : s.length > 600 ? s.slice(0, 600) + '…（后面还有）' : s; };
   function cardEl(c: CardItem){
     if (c.answer) return doneEl(c.doneText);
     const b = (a: string, label: string, primary?: boolean) => h('button', {class: primary ? 'outline' : 'text-button', 'data-ai-card': c.id, 'data-answer': a}, label);
     let body: Child = null, buttons: Child = null;
     if (c.kind === 'write') {
-      const df = c.diff;
-      body = df ? [h('div', {class: 'ai-diff', role: 'table', 'aria-label': '改前改后'}, df.rows.map(([k, t]) => h('div', {class: 'ai-diff-row ' + (k === '+' ? 'add' : k === '-' ? 'del' : k === '…' ? 'gap' : '')}, h('i', null, k === '=' ? '' : k), h('span', null, t ? T(t) : ' ')))),
-        h('small', null, df.added ? `加 ${df.added} 行` : '', df.added && df.removed ? '，' : '', df.removed ? `删 ${df.removed} 行` : '', c.isNew ? '（新建）' : '')] : null;
+      const df = c.diff, count = (d: Diff) => [d.added ? `加 ${d.added} 行` : '', d.removed ? `删 ${d.removed} 行` : ''].filter(Boolean).join('，');
+      const rows = (d: Diff) => d.rows.map(([k, t]) => h('div', {class: 'ai-diff-row ' + (k === '+' ? 'add' : k === '-' ? 'del' : k === '…' ? 'gap' : '')}, h('i', null, k === '=' ? '' : k), h('span', null, t ? T(t) : ' ')));
+      const box = (inside: Child) => h('div', {class: 'ai-diff', role: 'table', 'aria-label': '改前改后'}, inside);
+      if (c.files) {
+        // 先列出全部文件，再把各个文件的改动依次放进同一个可以滚动的框
+        const shown = c.files.filter(f => f.diff), bare = c.files.length - shown.length;
+        body = [h('ul', {class: 'ai-paths'}, c.files.map(f => h('li', null, T(f.path), f.diff ? h('small', null, [f.isNew ? '新建' : '', count(f.diff)].filter(Boolean).join('，')) : null))),
+          shown.length ? box(shown.map(f => [h('div', {class: 'ai-diff-file'}, T(f.path)), rows(f.diff!)])) : null,
+          c.patch !== undefined ? h('pre', {class: 'ai-command ai-patch'}, preText(c.patch)) : bare ? h('small', null, bare === c.files.length ? '看不到改动内容：代理没有给出可以对照的内容' : `其中 ${bare} 个文件看不到改动内容：代理没有给出可以对照的内容`) : null];
+      } else body = df ? [box(rows(df)), h('small', null, count(df), c.isNew ? '（新建）' : '')] : null;
       buttons = [b('once', '写入', true), b('deny', '不写')];
     } else if (c.kind === 'read') {
-      body = h('ul', {class: 'ai-paths'}, (c.paths || []).map(p => h('li', null, T(p || '整个仓库'))));
+      // “这次对话都允许”放行的是整个文件夹：上面的路径没有写明的，列出来
+      const paths = c.paths || [], more = (c.folders || []).filter(f => !paths.some(p => (p || '').replace(/\/$/, '') === f.replace(/\/$/, '')));
+      body = [h('ul', {class: 'ai-paths'}, paths.map(p => h('li', null, T(p || '整个仓库')))), more.length ? h('small', null, '选“这次对话都允许”会放行：', T(more.join('、'))) : null];
       buttons = [b('once', '允许这一次', true), c.folders?.length ? b('session', '这次对话都允许') : null, b('deny', '拒绝')];
     } else if (c.kind === 'shell') { body = h('pre', {class: 'ai-command'}, preText(c.command ?? '')); buttons = [b('once', '运行', true), b('deny', '不运行')]; }
-    else { body = h('pre', {class: 'ai-command'}, preText(JSON.stringify(c.input, null, 1).slice(0, 600))); buttons = [b('once', '允许', true), b('deny', '拒绝')]; }
+    else { const text = otherText(c); body = [c.files ? h('ul', {class: 'ai-paths'}, c.files.map(f => h('li', null, T(f.path || '整个仓库')))) : null, text ? h('pre', {class: 'ai-command'}, preText(text)) : null]; buttons = [b('once', '允许', true), b('deny', '拒绝')]; }
     return h('div', {class: 'ai-card', 'data-card': c.id},
       h('div', {class: 'ai-card-head'}, h('strong', null, T(c.title)), c.reason ? h('small', null, T(c.reason)) : null),
       body, h('div', {class: 'ai-card-actions'}, buttons));
@@ -202,7 +217,7 @@ export function createAIController({view, plugin, provider}: {view: CompassView;
     switch (m.role) {
       case 'user': return ['user', i, !busy && rewindable, m.text, m.mentions ? [...m.mentions] : null];
       case 'ai': return ['ai', m.cont, m.model, m.text, m.meta, m.tools.map(t => [t.state, t.detail, t.label])];
-      case 'card': return m.answer ? ['done', m.doneText] : ['card', m.id, m.kind, m.title, m.reason, m.diff, m.isNew, m.paths ? [...m.paths] : null, !!m.folders?.length, m.command, m.kind === 'other' ? JSON.stringify(m.input, null, 1).slice(0, 600) : null];
+      case 'card': return m.answer ? ['done', m.doneText] : ['card', m.id, m.kind, m.title, m.reason, m.diff, m.isNew, m.paths ? [...m.paths] : null, m.folders ? [...m.folders] : null, m.command, m.kind === 'other' ? otherText(m) : null, m.files, m.patch];
       case 'rewind': return ['rewind', m.at, m.text, m.checking, m.error, (m.files || []).map(rel), m.stats ? [m.stats.insertions, m.stats.deletions] : null];
       case 'note': return ['note', m.text];
       case 'error': return ['error', m.text, m.command];
@@ -326,7 +341,7 @@ export function createAIController({view, plugin, provider}: {view: CompassView;
       if (!hasPreset(pick.id)) { c.sessionId = null; c.resumeAt = null; return null; }
       if (!hasPreset(prevProviderId) || prevProviderId !== pick.id) { c.sessionId = null; c.resumeAt = null; }
       c.providerId = pick.id;
-      c.session = provider.create({providerId: pick.id, cwd: vaultRoot(), model: pick.model ?? undefined, effort: c.effort, mode: c.mode, lists: lists(), apiKey: plugin.aiApiKey?.(pick.id),
+      c.session = provider.create({providerId: pick.id, cwd: vaultRoot(), model: pick.model ?? undefined, effort: c.effort, mode: c.mode, lists: lists(), currentLists: lists, apiKey: plugin.aiApiKey?.(pick.id),
         resume: c.sessionId || undefined, resumeAt: c.resumeAt || undefined, onEvent: e => onEvent(c, e), ask: q => askUser(c, q)});
       c.resumeAt = null; // 截断只做一次：之后那段会话记录本身就截好了
       for (const p of c.mentions) c.session.allowed.add(p);
@@ -350,13 +365,15 @@ export function createAIController({view, plugin, provider}: {view: CompassView;
     else if (e.type === 'result') { c.busy = false; const a = findLast(c.items, (x): x is AnswerItem => x.role === 'ai'); if (a) a.meta = e.ok ? `用时 ${(e.ms / 1000).toFixed(1)} 秒` : ''; if (!e.ok && e.error) error(c, e.error); c.current = null; saveSoon(c); }
     else if (e.type === 'error') { c.busy = false; error(c, e.message, e); }
     else if (e.type === 'stderr') { c.busy = false; error(c, e.text, e); }
-    else if (e.type === 'closed') { c.busy = false; if (c.session) c.session = null; }
+    // 代理已经关了：还开着的确认卡片算没有同意
+    else if (e.type === 'closed') { c.busy = false; if (c.session) c.session = null; for (const x of c.items) if (x.role === 'card' && !x.answer) x.resolve?.('deny'); }
     refresh();
   }
   const d2label = (m: string | undefined) => m ? 'Claude · ' + (/opus/i.test(m) ? 'Opus' : /haiku/i.test(m) ? 'Haiku' : /sonnet/i.test(m) ? 'Sonnet' : m) : '';
   function error(c: Conv, text: string | undefined, e: {code?: string; provider?: ResolvedProvider} = {}){
     const t = String(text || ''), P: {name: string; command?: string; install: string; login: string} = e.provider || plugin.aiProviderInfo?.(c.providerId!) || {name: 'AI', install: '', login: ''};
-    if (e.code === 'ENOENT' || /ENOENT|spawn|没有找到|找不到/i.test(t)) c.items.push({role: 'error', text: `没能启动 ${P.name} 的 ACP 代理程序（${P.command || '未填写命令'}）。${P.install ? '先在终端里安装，再到设置 → 指引里点“检查”：' : '请在设置 → 指引里填写启动命令。'}`, command: P.install || ''});
+    if (e.code === 'MODE') c.items.push({role: 'error', text: t.slice(0, 300)});
+    else if (e.code === 'ENOENT' || /ENOENT|spawn|没有找到|找不到/i.test(t)) c.items.push({role: 'error', text: `没能启动 ${P.name} 的 ACP 代理程序（${P.command || '未填写命令'}）。${P.install ? '先在终端里安装，再到设置 → 指引里点“检查”：' : '请在设置 → 指引里填写启动命令。'}`, command: P.install || ''});
     else if (e.code === 'AUTH' || /not logged in|log ?in required|authenticat\w* required|unauthori[sz]ed|\b401\b|invalid api key/i.test(t)) c.items.push({role: 'error', text: `${P.name} 还没有登录。在终端里运行下面这条命令登录，然后再发一次：`, command: P.login || ''});
     else if ((c.items.at(-1) as {text?: string} | undefined)?.text !== t) c.items.push({role: 'error', text: '出错了：' + t.slice(0, 300)});
   }
@@ -365,24 +382,32 @@ export function createAIController({view, plugin, provider}: {view: CompassView;
     return (TOOL_LABEL[name] || KIND_LABEL[name] || name) + (what ? ' ' + String(what).slice(0, 80) : ''); };
 
   // —— 要你确认的事 ——
-  async function askUser(c: Conv, {tool, input, policy, reason, diff, title}: AskRequest): Promise<AskAnswer>{
+  async function askUser(c: Conv, {tool, input, policy, reason, diff, files, title}: AskRequest): Promise<AskAnswer>{
     const id = ++cardSeq, p = policy, base = {role: 'card' as const, id, tool, input, reason}, I = input as EditInput;
     let cardData: CardItem;
+    // 从参数算出改后的样子；参数里没有改动内容时返回 null
+    const applied = (before: string): string | null => {
+      const one = (text: string, e: EditInput) => typeof e.old_string !== 'string' ? text : e.replace_all ? text.split(e.old_string).join(e.new_string ?? '') : text.replace(e.old_string, () => e.new_string ?? '');
+      return tool === 'Write' ? I.content ?? null : tool === 'Edit' && typeof I.old_string === 'string' ? one(before, I) : tool === 'MultiEdit' && I.edits ? I.edits.reduce(one, before) : null;
+    };
     if (p.kind === 'write') {
-      const path = rel(input.file_path || input.notebook_path || diff?.path || ''), before = diff ? (diff.oldText ?? null) : await plugin.readVaultFile(path);
-      let after = before ?? '';
-      if (diff) after = diff.newText ?? '';
-      else if (tool === 'Write') after = I.content ?? '';
-      else if (tool === 'Edit') after = I.replace_all ? (before ?? '').split(I.old_string as string).join(I.new_string) : (before ?? '').replace(I.old_string as string, I.new_string as string);
-      else if (tool === 'MultiEdit') for (const e of I.edits || []) after = e.replace_all ? after.split(e.old_string as string).join(e.new_string) : after.replace(e.old_string as string, e.new_string as string);
-      cardData = {...base, kind: 'write', title: (before === null ? '新建 ' : '改 ') + path, isNew: before === null, diff: lineDiff(before ?? '', after), path};
-    } else if (p.kind === 'read') cardData = {...base, kind: 'read', title: '要读受保护的位置', paths: p.paths || [], folders: p.folders || []};
+      const own = rel(input.file_path || input.notebook_path || diff?.path || '');
+      const cardFile = async (path: string, changes: AcpContentItem[]): Promise<CardFile> => {
+        if (changes.length) { const ds = changes.map(x => lineDiff(x.oldText ?? '', x.newText ?? '')), sum = (k: 'added' | 'removed') => ds.reduce((n, x) => n + x[k], 0);
+          return {path, isNew: changes.length === 1 && (changes[0].oldText ?? null) === null, diff: {rows: ds.flatMap((x, k): DiffRow[] => k ? [['…', ''], ...x.rows] : x.rows), added: sum('added'), removed: sum('removed')}}; }
+        if (path !== own) return {path};
+        const before = await plugin.readVaultFile(path), after = applied(before ?? ''); return after === null ? {path} : {path, isNew: before === null, diff: lineDiff(before ?? '', after)};
+      };
+      const list = files ? await Promise.all(files.map(f => cardFile(f.path, f.changes))) : [await cardFile(own, diff ? [diff] : [])], [f] = list;
+      cardData = list.length > 1 || !f.diff ? {...base, kind: 'write', title: list.length > 1 ? `改 ${list.length} 个文件` : '改 ' + f.path, files: list, patch: list.some(x => x.diff) ? undefined : [input.input, input.patch].find((x): x is string => typeof x === 'string')}
+        : {...base, kind: 'write', title: (f.isNew ? '新建 ' : '改 ') + f.path, isNew: f.isNew, diff: f.diff, path: f.path};
+    } else if (p.kind === 'read') cardData = {...base, kind: 'read', title: files && files.length > 1 ? `要读 ${files.length} 处位置` : files ? '要读这个位置' : '要读受保护的位置', paths: files ? files.map(f => f.path) : p.paths || [], folders: p.folders || []};
     else if (p.kind === 'shell') cardData = {...base, kind: 'shell', title: '运行命令', command: String(input.command || '')};
-    else cardData = {...base, kind: 'other', title: title || TOOL_LABEL[tool] || tool};
+    else cardData = {...base, kind: 'other', title: title || TOOL_LABEL[tool] || tool, files: files?.map(({path}) => ({path}))};
     c.current = null; c.items.push(cardData); refresh();
     const ans = await new Promise<AskAnswer>(res => { cardData.resolve = res; });
     cardData.answer = ans;
-    cardData.doneText = ans === 'deny' ? `没有同意：${cardData.title}` : cardData.kind === 'write' ? `已同意：${cardData.title}` : cardData.kind === 'shell' ? `已运行：${(cardData.command ?? '').slice(0, 60)}` : `已允许${ans === 'session' ? '（这次对话）' : ''}：${(cardData.paths || []).join('、') || cardData.title}`;
+    cardData.doneText = ans === 'deny' ? `没有同意：${cardData.title}` : cardData.kind === 'write' ? `已同意：${cardData.title}${(cardData.files?.length ?? 0) > 1 ? '：' + cardData.files!.map(f => f.path).join('、') : ''}` : cardData.kind === 'shell' ? `已运行：${(cardData.command ?? '').slice(0, 60)}` : `已允许${ans === 'session' ? '（这次对话）' : ''}：${(cardData.paths || []).join('、') || cardData.title}`;
     refresh(); return ans;
   }
 

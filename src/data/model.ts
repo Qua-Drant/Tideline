@@ -17,7 +17,7 @@ interface Titled { id: string; title?: string; name?: string; path?: string }
 /** 复盘页取某一天时用到的日记字段（没有日记时给空白的） */
 type DayRecord = Pick<IndexDay, 'habits' | 'scores' | 'effort' | 'journal' | 'achievements' | 'gratitude' | 'quote'>;
 
-export const defaultUI = (_date: string): UIState => ({page: 'today', lamp: true, week: null, idea: null, ideaDate: null, ideaTag: null, draftTags: [], tagPicker: false, tagNewName: '', tagError: '',
+export const defaultUI = (_date: string): UIState => ({page: 'today', lamp: true, week: null, idea: null, ideaDate: null, ideaTag: null, draftTags: [], tagPicker: false,
   eventHover: null, eventHoverMode: null, eventDismissed: null, prompt: null, query: '', detail: null, help: false, capture: false, captureType: 'task', map: false, settings: false,
   source: null, menu: null, paused: false, seek: 0, drawn: {}, copy: null, undo: null,
   taskFilter: {kind: 'all'}, taskDetail: null, taskMenu: null, taskArchive: false, newList: false, newView: false, projectSelected: null, projectList: false, projectArchive: false,
@@ -89,8 +89,9 @@ export function buildModel(index: IndexLike, clock: Clock, prev?: Model | null):
     const byProject = projectIds.map(id => { const p = d.projects.find(x => x.id === id)!; return {id, title: p.title, hours: +(weekEffort[p.title] || 0).toFixed(2)}; });
     return {id: g.id, title: g.title, planned: g.planned, spent: +byProject.reduce((n, x) => n + x.hours, 0).toFixed(2), status: g.status || 'active', due: g.due || null, completed: g.completed || null,
       resumeDate: g.resume || null, resume: g.status === 'paused' && g.resume ? md(g.resume) : undefined, projectIds, byProject, example: ex(g.id)}; });
+  if ([...ix.ideas.values()].some(i => i.imported)) d.configIdeaTags = [...ix.config.ideaTags];
   d.ideaTags = ix.config.ideaTags.length ? [...ix.config.ideaTags] : [...new Set([...ix.ideas.values()].flatMap(i => i.tags))];
-  d.ideas = [...ix.ideas.values()].map(i => ({id: i.id, title: i.title, body: i.body, stage: i.stage, review: i.review, tag: i.tags[0] || null, tags: [...i.tags], source: i.source || undefined, created: i.created || date, example: ex(i.id),
+  d.ideas = [...ix.ideas.values()].map(i => ({id: i.id, title: i.title, body: i.body, stage: i.stage, review: i.review, tag: i.tags[0] || null, tags: [...i.tags], source: i.source || undefined, created: i.created || date, example: ex(i.id), ...(i.untitled ? {untitled: i.untitled} : {}), ...(i.imported ? {imported: i.imported} : {}), ...(i.pinned ? {pinned: i.pinned} : {}),
     projectIds: d.projects.filter(p => p.ideaIds.includes(i.id)).map(p => p.id)}));
   const lib = (map: Map<string, IndexLibraryItem>, kind: string) => [...map.values()].map(x => ({id: x.id, title: x.title, stage: x.stage, conclusion: x.conclusion, projectIds: ids(ix.projects, x.projects), readDate: x.read || undefined, example: ex(x.id), ...(x.source === 'zotero' ? {source: 'zotero' as const, zotero: x.zotero || '', citekey: x.citekey || ''} : {})}));
   d.literature = lib(ix.literature, 'literature'); d.books = lib(ix.books, 'book');

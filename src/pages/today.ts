@@ -61,7 +61,7 @@ const skeleton = () => [
     h('div', {class: 'right-column'},
       subsection('investments', effortHeading(), h('div', {id: 'investments'})),
       subsection('journal', mark('note', '随手记'), h('div', {class: 'journal', id: 'journal', role: 'region', 'aria-label': '随手记', tabindex: 0}),
-        h('form', {id: 'journal-form', class: 'line-form'}, h('input', {id: 'journal-input', placeholder: '想到了什么？', 'aria-label': '记下此刻想到的事', autocomplete: 'off'}))))),
+        h('form', {id: 'journal-form', class: 'line-form'}, h('input', {id: 'journal-input', placeholder: '想到了什么？', 'aria-label': '记下此刻想到的事', autocomplete: 'off'}), h('p', {id: 'journal-note', role: 'status'}))))),
 ];
 
 export function createToday({root, art, ui, effortProjects}: {root: HTMLElement; art: R12Art; ui: ViewUI; effortProjects?: () => EffortProjectOption[]}){

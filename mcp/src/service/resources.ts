@@ -34,7 +34,7 @@ export async function getActiveProjectsResource(ctx: ServiceBase, ) {
     .filter(p => activeStatuses.has(p.status))
     .sort((a, b) => a.status.localeCompare(b.status) || a.title.localeCompare(b.title, 'zh'))
     .map(p => ({
-      ...summarizeProject(p, ctx.vault.index.tasks.values()),
+      ...summarizeProject(ctx, p),
       milestones: p.milestones.map(m => ({title: m.title, state: m.state, ...(m.extra ? {extra: m.extra} : {})})),
     }));
   return {count: projects.length, projects};

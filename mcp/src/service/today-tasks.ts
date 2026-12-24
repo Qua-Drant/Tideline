@@ -5,7 +5,7 @@ import {completeTask as completeModelTask} from '../../../src/data/complete.ts';
 import {dayView} from '../../../src/data/day.ts';
 import {FOLDERS, linkName} from '../../../src/data/index.ts';
 import {buildModel} from '../../../src/data/model.ts';
-import {createPersist, setBody} from '../../../src/data/persist.ts';
+import {createPersist, mergeLinks, setBody} from '../../../src/data/persist.ts';
 import type {Frontmatter, IndexEvent, IndexTask} from '../../../src/data/types.ts';
 import {todayActions} from '../../../src/data/write.ts';
 import {addDays, parseTask} from '../../../src/ui/task-parse.ts';
@@ -29,6 +29,7 @@ import {
   toWikiLink,
   VALID_REMINDERS,
 } from './shared.ts';
+import {linkValue, visibleLink} from './links.ts';
 import type {ServiceBase} from './shared.ts';
 
 export async function getToday(ctx: ServiceBase, params: {date?: string} = {}) {
@@ -41,8 +42,8 @@ export async function getToday(ctx: ServiceBase, params: {date?: string} = {}) {
   const eventsAllowed = canReadByPolicy(FOLDERS.calendar, ctx.vault.policy, ctx.vault.options);
 
   const view = dayView(ctx.vault.index, date, clock.time);
-  const overdue = view.other.filter(t => t.date && t.date < date).map(summarizeTask);
-  const other = view.other.filter(t => t.date === date).map(summarizeTask);
+  const overdue = view.other.filter(t => t.date && t.date < date).map(t => summarizeTask(ctx, t));
+  const other = view.other.filter(t => t.date === date).map(t => summarizeTask(ctx, t));
   const events = eventsAllowed
     ? ctx.vault.index.noteEvents
         .filter(e => e.date === date)
@@ -53,10 +54,10 @@ export async function getToday(ctx: ServiceBase, params: {date?: string} = {}) {
   if (!diaryAllowed) {
     return {
       date,
-      focus: view.focus.map(summarizeTask),
+      focus: view.focus.map(t => summarizeTask(ctx, t)),
       overdue,
       other,
-      trail: view.trail.map(summarizeTask),
+      trail: view.trail.map(t => summarizeTask(ctx, t)),
       events,
       events_redacted_by_policy: !eventsAllowed,
       diary_redacted_by_policy: true,
@@ -86,10 +87,10 @@ export async function getToday(ctx: ServiceBase, params: {date?: string} = {}) {
   };
   return {
     date,
-    focus: view.focus.map(summarizeTask),
+    focus: view.focus.map(t => summarizeTask(ctx, t)),
     overdue,
     other,
-    trail: view.trail.map(summarizeTask),
+    trail: view.trail.map(t => summarizeTask(ctx, t)),
     events,
     events_redacted_by_policy: !eventsAllowed,
     diary_redacted_by_policy: false,
@@ -110,7 +111,7 @@ export async function setTodayFocus(ctx: ServiceBase, params: {id: string; focus
   const task = ctx.resolveTask(params.id);
   const date = params.date ? assertValidDate(params.date) : localClock().date;
   const scheduleToday = params.schedule_today ?? true;
-  const before = summarizeTask(task);
+  const before = summarizeTask(ctx, task);
 
   const outcome = await ctx.vault.modifyFile(
     task.path,
@@ -133,7 +134,7 @@ export async function setTodayFocus(ctx: ServiceBase, params: {id: string; focus
     changed: outcome.changed,
     path: task.path,
     before,
-    after: summarizeTask(afterTask),
+    after: summarizeTask(ctx, afterTask),
     ...collectMetaFromOutcomes([outcome]),
   };
 }
@@ -468,7 +469,7 @@ export async function listTasks(ctx: ServiceBase, params: {
     if (from && (!t.date || t.date < from)) return false;
     if (to && (!t.date || t.date > to)) return false;
     if (q) {
-      const hay = `${t.title}\n${t.description}\n${t.tags.join(' ')}\n${t.project || ''}`.toLowerCase();
+      const hay = `${t.title}\n${t.description}\n${t.tags.join(' ')}\n${visibleLink(ctx, t.path, 'project', 'projects').name || ''}`.toLowerCase();
       if (!hay.includes(q)) return false;
     }
     return true;
@@ -505,7 +506,7 @@ export async function listTasks(ctx: ServiceBase, params: {
     date: today,
     total: filtered.length,
     returned: Math.min(filtered.length, limit),
-    tasks: filtered.slice(0, limit).map(summarizeTask),
+    tasks: filtered.slice(0, limit).map(t => summarizeTask(ctx, t)),
   };
 }
 
@@ -515,9 +516,9 @@ export async function getTask(ctx: ServiceBase, params: {id: string}) {
   const task = ctx.resolveTask(params.id);
   const subtasks = [...ctx.vault.index.tasks.values()]
     .filter(t => t.parent === task.title && t.id !== task.id)
-    .map(summarizeTask);
+    .map(t => summarizeTask(ctx, t));
   return {
-    ...summarizeTask(task),
+    ...summarizeTask(ctx, task),
     comments: [...task.comments],
     markdown: task.markdown,
     checklist: countChecklist(task.markdown),
@@ -576,7 +577,7 @@ export async function createTask(ctx: ServiceBase, params: {
 
   if (existed) {
     const existing = ctx.vault.index.tasks.get(targetPath);
-    const summary = existing ? summarizeTask(existing) : {id: targetPath, path: targetPath, title: finalTitle};
+    const summary = existing ? summarizeTask(ctx, existing) : {id: targetPath, path: targetPath, title: finalTitle};
     return {
       changed: false,
       existed: true,
@@ -629,7 +630,7 @@ export async function createTask(ctx: ServiceBase, params: {
     changed: outcome.changed,
     path: targetPath,
     before: null,
-    after: summarizeTask(created),
+    after: summarizeTask(ctx, created),
     ...(parsed ? {parsed_tokens: parsed.tokens} : {}),
     ...collectMetaFromOutcomes([outcome]),
   };
@@ -672,7 +673,7 @@ export async function updateTask(ctx: ServiceBase, params: {
   const clock = localClock();
   const today = params.date ? assertValidDate(params.date) : clock.date;
   const task = ctx.resolveTask(params.id);
-  const before = summarizeTask(task);
+  const before = summarizeTask(ctx, task);
   const hasFmPatch =
     params.scheduled !== undefined ||
     params.defer_days !== undefined ||
@@ -729,16 +730,20 @@ export async function updateTask(ctx: ServiceBase, params: {
             else fm.order = params.order;
           }
           if (params.project !== undefined) {
-            if (params.project === null || params.project.trim() === '') delete fm.project;
-            else fm.project = toWikiLink(params.project);
+            // A value the result shows as null (protected, or not a plain link) is not cleared by sending null back
+            if (params.project?.trim()) fm.project = toWikiLink(params.project);
+            else if (linkValue(ctx, fm.project, 'projects').name) delete fm.project;
           }
           if (params.list !== undefined) {
             if (params.list === null || params.list.trim() === '') delete fm.list;
             else fm.list = params.list;
           }
           if (params.people !== undefined) {
-            if (params.people.length === 0) delete fm.people;
-            else fm.people = params.people.map(p => toWikiLink(p));
+            // Only the difference is written: other spellings of the same link and entries that are not plain links stay
+            const had = (Array.isArray(fm.people) ? (fm.people as unknown[]) : [fm.people]).map(linkName).filter(Boolean).map(n => `[[${n}]]`);
+            const next = mergeLinks(fm.people, params.people.map(p => toWikiLink(p)), had);
+            if (next?.length) fm.people = next;
+            else if (next) delete fm.people;
           }
           if (params.tags !== undefined) {
             if (params.tags.length === 0) delete fm.tags;
@@ -792,7 +797,7 @@ export async function updateTask(ctx: ServiceBase, params: {
     changed: outcome.changed,
     path: task.path,
     before,
-    after: summarizeTask(afterTask),
+    after: summarizeTask(ctx, afterTask),
     ...collectMetaFromOutcomes([outcome]),
   };
 }
@@ -805,7 +810,7 @@ export async function completeTask(ctx: ServiceBase, params: {id: string; date?:
   const {result, outcomes} = await ctx.vault.runOptimisticTransaction('complete_task', async (writer, errors) => {
     const task = ctx.resolveTask(params.id);
     assertCanWrite(task.path, ctx.vault.policy, ctx.vault.options);
-    const before = summarizeTask(task);
+    const before = summarizeTask(ctx, task);
 
     // Idempotent no-op for already completed non-recurring task
     if (task.status === 'done' && !task.repeat) {
@@ -864,10 +869,10 @@ export async function completeTask(ctx: ServiceBase, params: {id: string; date?:
     changed: outcomes.some(o => o.changed),
     path: result.taskPath,
     before: result.before,
-    after: summarizeTask(afterTask),
+    after: summarizeTask(ctx, afterTask),
     recurring: !!result.next,
     nextScheduled: result.next,
-    completionRecord: recordTask ? summarizeTask(recordTask) : null,
+    completionRecord: recordTask ? summarizeTask(ctx, recordTask) : null,
     completedSubtasks: result.familyIds,
     ...collectMetaFromOutcomes(outcomes),
   };

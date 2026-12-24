@@ -244,7 +244,6 @@
 .compass-root .idea-filter{display:flex;align-items:center;gap:12px;min-height:29px;color:var(--secondary)}
 .compass-root .idea-filter svg{width:18px;height:18px}
 .compass-root .idea-filter.active{color:var(--ink);text-decoration:underline;text-underline-offset:6px}
-.compass-root .idea-date-filter{font-size:12px;display:flex;gap:14px;align-items:center}
 .compass-root .idea-composer{padding:0 0 10px}
 .compass-root .idea-composer textarea{width:100%;display:block;font-size:16px}
 .compass-root .idea-composer textarea:focus-visible{outline:0}
@@ -361,7 +360,6 @@
 .compass-root .idea-tag-scroll .idea-filter{flex-shrink:0;min-height:28px;max-width:100%;width:100%}
 .compass-root .idea-tag-scroll .idea-filter span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .compass-root #idea-filters > .idea-filter{min-height:28px;flex-shrink:0}
-.compass-root .idea-date-filter{margin-top:0;min-height:22px}
 .compass-root .composer-bottom{height:28px;gap:16px}
 .compass-root .composer-tag-tools{display:flex;align-items:center;gap:10px;flex:1}
 .compass-root .composer-tag-toggle{width:28px;height:28px;display:grid;place-items:center;flex-shrink:0}

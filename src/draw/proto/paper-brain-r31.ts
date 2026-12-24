@@ -7,7 +7,8 @@ import type {Point} from '../ink.ts';
 import {buttonEl as B} from './paper-tasks.ts';
 import type {ProtoApi} from './paper-tasks.ts';
 import {svgP,glyphEl,initialEl} from './p2-nodes.ts';
-import type {Model} from '../../data/types.ts';
+import {ideaTitle} from '../../data/ideas.ts';
+import type {Model,ModelIdea} from '../../data/types.ts';
 // R31 (copied from paper-brain-r25.js, which stays as it was): pill widths follow the font size set in 设置 (they were
 // sized for 13px text, so at 特大 even “林老师” lost its last two characters), and a pill that still cannot hold its
 // name in one line wraps to two lines (class is-two, centred on the same row) instead of ending in an ellipsis.
@@ -34,7 +35,7 @@ const tgt=(e: Event)=>e.target as HTMLElement;
 export function brainPage(a: BrainApi){
  const {d,$,$$}=a,ui=d.ui as Model['ui']&BrainUI,cache=d.cache as BrainCache,P=a.PAPER,M=a.SECONDARY,T=a.TICK,I=a.INK;
  const KIND={goal:'目标',idea:'想法',project:'项目',task:'任务',library:'文献',person:'人物'};
- function allNodes(): BrainNode[]{return ([['goal',d.goals],['idea',d.ideas],['project',d.projects],['task',d.tasks],['literature',d.literature],['book',d.books],['person',d.people]] as [string,{id: string; title?: string; name?: string; initial?: string}[]][]).flatMap(([kind,items])=>items.map(item=>({kind,id:item.id,title:(item.title||item.name)!,item,key:kind+':'+item.id})));}
+ function allNodes(): BrainNode[]{return ([['goal',d.goals],['idea',d.ideas],['project',d.projects],['task',d.tasks],['literature',d.literature],['book',d.books],['person',d.people]] as [string,{id: string; title?: string; name?: string; initial?: string}[]][]).flatMap(([kind,items])=>items.map(item=>({kind,id:item.id,title:kind==='idea'?ideaTitle(item as ModelIdea):(item.title||item.name)!,item,key:kind+':'+item.id})));}
  function allEdges(){const edges: [string,string][]=[];for(const p of d.projects){const pk='project:'+p.id;for(const[kind,ids]of [['goal',p.goalIds],['idea',p.ideaIds],['literature',p.literatureIds],['person',p.peopleIds],['task',d.tasks.filter(t=>t.projectId===p.id).map(t=>t.id)]] as [string,string[]][])for(const id of ids)edges.push([pk,kind+':'+id]);}for(const book of d.books)for(const id of book.projectIds)edges.push(['project:'+id,'book:'+book.id]);return edges;}
  function related(){const id=ui.brainSelected,set=new Set(id?[id]:[]);if(id)for(const[a,b]of allEdges())if(a===id||b===id){set.add(a);set.add(b);}return set;}
  function glyph(n: BrainNode){return n.kind==='person'?initialEl(a,n.item as {initial: string}):n.kind==='goal'?glyphEl(a,'goal'):iconEl(({idea:'star',project:'route',task:'circle',literature:'note',book:'book'} as Record<string,string>)[n.kind]);}

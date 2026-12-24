@@ -43,6 +43,8 @@ export interface Writer {
   frontmatter(path: string, fn: (fm: Frontmatter) => void, init?: string): Promise<void>;
   /** 改全文：fn 收到原文、返回新文；文件不存在时先用 init 建出来 */
   body(path: string, fn: (text: string) => string, init?: string): Promise<void>;
+  /** 改已有笔记的全文；笔记不在就不新建，返回 false。fn 抛错则不写（只有插件里改想法正文时用，别的写入器可以不提供） */
+  edit?(path: string, fn: (text: string) => string): Promise<boolean>;
   /** 在 Obsidian 的标签页里打开笔记 */
   open?(path: string): void;
   /** 打开文献笔记链接到的第一份 PDF；没有返回 false */
@@ -114,8 +116,14 @@ export interface IndexIdea {
   path: string; id: string; title: string; stage: string; review: boolean; tags: string[];
   /** 来源：链接里的名称，或原样的文字 */
   source: string;
-  /** 建立时刻（YYYY-MM-DD 或 YYYY-MM-DD HH:MM） */
+  /** 建立时刻（YYYY-MM-DD、YYYY-MM-DD HH:MM；导入的到秒） */
   created: string; body: string;
+  /** 没有标题：title 只是文件名，显示的名字用 ideas.ts 的 ideaTitle */
+  untitled?: true;
+  /** 从 flomo 导入的（有 flomo 属性） */
+  imported?: true;
+  /** 置顶 */
+  pinned?: true;
 }
 
 /** 文献（文献/ 与 Zotero 导入文件夹）或书籍（书籍/）。stage 按笔记原样 */
@@ -218,7 +226,7 @@ export interface DayView {
 // —— 模型（model.ts 建出来、页面读写、persist.ts 写回的 d） ——
 
 /** 时刻：日期 YYYY-MM-DD、时间 HH:MM */
-export interface Clock { date: string; time: string }
+export interface Clock { date: string; time: string; /** 秒（两位）；固定时刻时没有 */ seconds?: string }
 
 /** 示例笔记的标记：是示例时为 true，否则不写（undefined） */
 type ExampleMark = true | undefined;
@@ -258,7 +266,7 @@ export interface ModelGoal {
 
 export interface ModelIdea {
   id: string; title: string; body: string; stage: string; review: boolean; tag: string | null; tags: string[];
-  source?: string; created: string; example: ExampleMark; projectIds: string[];
+  source?: string; created: string; example: ExampleMark; projectIds: string[]; untitled?: true; imported?: true; pinned?: true;
 }
 
 export interface ModelLibraryItem {
@@ -311,7 +319,7 @@ export interface ModelReview {
  */
 export interface UIState {
   page: string; lamp: boolean; week: unknown; idea: string | null; ideaDate: string | null; ideaTag: string | null; draftTags: string[];
-  tagPicker: boolean; tagNewName: string; tagError: string;
+  tagPicker: boolean;
   eventHover: unknown; eventHoverMode: unknown; eventDismissed: unknown; prompt: string | null; query: string; detail: unknown;
   help: boolean; capture: boolean; captureType: string; map: boolean; settings: boolean;
   source: unknown; menu: unknown; paused: boolean; seek: number; drawn: Record<string, unknown>; copy: unknown; undo: unknown;
@@ -349,7 +357,7 @@ export interface Model {
   journal: {id: string; time: string; text: string}[];
   habits: DayHabit[]; questions: DayQuestion[]; investments: Investment[]; investmentScaleHours: number;
   past: {text: string; year: string}; weekly: string;
-  goals: ModelGoal[]; ideaTags: string[]; ideas: ModelIdea[]; literature: ModelLibraryItem[]; books: ModelLibraryItem[];
+  goals: ModelGoal[]; ideaTags: string[]; /** 配置笔记里原有的想法标签；只在有导入的想法时才有 */ configIdeaTags?: string[]; ideas: ModelIdea[]; literature: ModelLibraryItem[]; books: ModelLibraryItem[];
   libraryMeta: Record<string, LibraryMeta>; libraryMetaVersion: number;
   prompts: ModelPrompt[]; savedViews: SavedView[]; review: ModelReview;
   /** 大脑页默认显示的节点：类别 → id */

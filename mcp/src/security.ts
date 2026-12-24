@@ -44,11 +44,11 @@ export function assertNoProtoPollution(value: unknown, trail = ''): void {
 }
 
 export function systemDirSet(configDir: string): Set<string> {
-  return new Set([configDir.toLowerCase(), '.obsidian', '.git', '.trash']);
+  return new Set([configDir.normalize('NFC').toLowerCase(), '.obsidian', '.git', '.trash']);
 }
 
 export function isSystemPath(rel: string, configDir: string): boolean {
-  const norm = rel.replace(/\\/g, '/').replace(/^\.?\//, '');
+  const norm = rel.normalize('NFC').replace(/\\/g, '/').replace(/^\.?\//, '');
   if (!norm) return false;
   const first = norm.split('/')[0].toLowerCase();
   return systemDirSet(configDir).has(first);
@@ -147,8 +147,9 @@ export function resolveSafeVaultPath(
   return {rel: loc.rel, abs};
 }
 
+/** A list entry or a path in the form both are compared in: forward slashes, no leading ./ or /, composed characters (NFC). */
 export function normalizePolicyEntry(entry: string): string {
-  let s = entry.replace(/\\/g, '/').replace(/\/{2,}/g, '/');
+  let s = entry.normalize('NFC').replace(/\\/g, '/').replace(/\/{2,}/g, '/');
   while (s.startsWith('./') || s.startsWith('/')) {
     s = s.startsWith('./') ? s.slice(2) : s.slice(1);
     s = s.replace(/\/{2,}/g, '/');
@@ -335,7 +336,7 @@ export function assertCanWrite(rel: string, policy: LivePolicy, options: McpOpti
       path: rel,
     });
   }
-  if (rel.replace(/\\/g, '/').toLowerCase() === FOLDERS.config.toLowerCase()) {
+  if (matchesPolicyEntry(rel, FOLDERS.config)) {
     throw new TidelineMcpError('POLICY_NO_WRITE_DENIED', `Modifying ${FOLDERS.config} via MCP is permanently denied.`, {
       path: rel,
     });

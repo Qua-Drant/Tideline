@@ -16,6 +16,10 @@ export function splitFm(text: string | null | undefined): {fm: string; body: str
   return {fm, body: s.slice(fm.length)};
 }
 
+// 新笔记的全文：属性块按 Obsidian 的写法（列表一行一项，日期时间不加引号，认不准的文字加双引号），一次写成，不会留下只有属性或只有正文的半份
+const scalar = (v: unknown): string => typeof v !== 'string' ? JSON.stringify(v) : /^(?:\p{L}[\p{L}\p{N}_/-]*|\d{4}-\d\d-\d\d(?: \d\d:\d\d(?::\d\d)?)?)$/u.test(v) && !/^(?:true|false|null|yes|no|on|off|y|n)$/i.test(v) ? v : JSON.stringify(v);
+export const newNote = (fm: Record<string, unknown>, body: string): string => `---\n${Object.entries(fm).map(([k, v]) => k + ':' + (Array.isArray(v) ? v.map(x => '\n  - ' + scalar(x)).join('') : ' ' + scalar(v)) + '\n').join('')}---\n${body.replace(/\r\n/g, '\n').replace(/\n*$/, body ? '\n' : '')}`;
+
 // 只要正文（换行统一成 LF），读取侧用
 export const bodyOf = (text: string | null | undefined): string => splitFm(text).body.replace(/\r\n/g, '\n');
 

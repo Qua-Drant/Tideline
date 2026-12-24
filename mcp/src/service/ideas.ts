@@ -1,5 +1,6 @@
 // Idea tools: list_ideas (read), upsert_idea and convert_idea (write). Semantics follow the thought page
 // (src/pages/thought.ts: capture, tags, source, convert to task / project) and persist.ts's ideas spec.
+import {ideaTitle} from '../../../src/data/ideas.ts';
 import {FOLDERS, linkName} from '../../../src/data/index.ts';
 import {buildModel} from '../../../src/data/model.ts';
 import type {Frontmatter, IndexIdea} from '../../../src/data/types.ts';
@@ -21,6 +22,7 @@ import {
   summarizeTask,
   toWikiLink,
 } from './shared.ts';
+import {isHiddenSource, redactedCounts, visibleSource} from './links.ts';
 import type {ServiceBase} from './shared.ts';
 
 export const IDEA_STAGES = ['seed', 'growing', 'ready', 'adopted', 'parked'] as const;
@@ -39,25 +41,29 @@ function ideaProjectIds(ctx: ServiceBase): Map<string, string[]> {
   return new Map(model.ideas.map(i => [i.id, [...i.projectIds]]));
 }
 
-function ideaMeta(i: IndexIdea, projectIds: string[]) {
+function ideaMeta(ctx: ServiceBase, i: IndexIdea, projectIds: string[]) {
+  const source = visibleSource(ctx, i.path, i.source);
   return {
     id: i.id,
     title: i.title,
+    // No title of its own: `title` is just the file name, the first sentence of the body stands in for it
+    ...(i.untitled ? {untitled: true as const} : {}),
     path: i.path,
     stage: i.stage,
     review: i.review,
     tags: [...i.tags],
-    source: i.source || null,
+    source: source.name || null,
     created: i.created || null,
     projectIds: [...projectIds],
     bodyLength: [...i.body].length,
+    ...redactedCounts({source: source.hidden}),
   };
 }
 
-function ideaListItem(i: IndexIdea, projectIds: string[]) {
+function ideaListItem(ctx: ServiceBase, i: IndexIdea, projectIds: string[]) {
   const flat = i.body.replace(/\s+/g, ' ').trim();
   const cut = graphemePrefix(flat, IDEA_SUMMARY_LENGTH);
-  return {...ideaMeta(i, projectIds), summary: cut.text, summaryTruncated: cut.truncated};
+  return {...ideaMeta(ctx, i, projectIds), summary: cut.text, summaryTruncated: cut.truncated};
 }
 
 // =========================================================================
@@ -87,7 +93,7 @@ export async function listIdeas(ctx: ServiceBase, params: ListIdeasParams = {}) 
   // Detail mode: one idea with its full body (askRead-protected notes are refused, never listed)
   if (params.id !== undefined) {
     const idea = ctx.resolveIdea(params.id);
-    return {mode: 'detail' as const, ...ideaMeta(idea, links.get(idea.id) ?? []), body: idea.body};
+    return {mode: 'detail' as const, ...ideaMeta(ctx, idea, links.get(idea.id) ?? []), body: idea.body};
   }
 
   const tag = params.tag !== undefined ? cleanTag(params.tag) : null;
@@ -110,7 +116,7 @@ export async function listIdeas(ctx: ServiceBase, params: ListIdeasParams = {}) 
     if (source !== null && i.source !== source) return false;
     if (projectRaw !== null && !(links.get(i.id) ?? []).some(projectMatch)) return false;
     if (q) {
-      const hay = `${i.title}\n${i.body}\n${i.tags.join(' ')}\n${i.source}`.toLowerCase();
+      const hay = `${i.title}\n${i.body}\n${i.tags.join(' ')}\n${visibleSource(ctx, i.path, i.source).name}`.toLowerCase();
       if (!hay.includes(q)) return false;
     }
     return true;
@@ -123,7 +129,7 @@ export async function listIdeas(ctx: ServiceBase, params: ListIdeasParams = {}) 
     mode: 'list' as const,
     total: filtered.length,
     returned: Math.min(filtered.length, limit),
-    ideas: filtered.slice(0, limit).map(i => ideaListItem(i, links.get(i.id) ?? [])),
+    ideas: filtered.slice(0, limit).map(i => ideaListItem(ctx, i, links.get(i.id) ?? [])),
   };
 }
 
@@ -195,14 +201,14 @@ export async function upsertIdea(ctx: ServiceBase, params: UpsertIdeaParams) {
   if (hasId) {
     const idea = ctx.resolveIdea(params.id!);
     path = idea.path;
-    before = ideaListItem(idea, links.get(idea.id) ?? []);
+    before = ideaListItem(ctx, idea, links.get(idea.id) ?? []);
   } else {
     const target = ctx.uniquePath(FOLDERS.ideas, params.title!, params.on_conflict ?? 'suffix');
     path = target.path;
     if (target.existed) {
       assertCanRead(path, ctx.vault.policy, ctx.vault.options);
       const existing = ctx.vault.index.ideas.get(path);
-      const summary = existing ? ideaListItem(existing, links.get(existing.id) ?? []) : {id: path, path, title: baseName(path)};
+      const summary = existing ? ideaListItem(ctx, existing, links.get(existing.id) ?? []) : {id: path, path, title: baseName(path)};
       return {changed: false, existed: true, path, before: summary, after: summary};
     }
     isNew = true;
@@ -246,7 +252,8 @@ export async function upsertIdea(ctx: ServiceBase, params: UpsertIdeaParams) {
           apply('stage', params.stage);
           if (params.review !== undefined) apply('review', params.review ? true : null);
           apply('tags', tags);
-          apply('source', source);
+          // A source the result left out is not cleared by sending null back; a new value replaces it
+          if (source !== null || !isHiddenSource(ctx, fm.source)) apply('source', source);
           apply('created', params.created);
         });
         working = res.text;
@@ -270,7 +277,7 @@ export async function upsertIdea(ctx: ServiceBase, params: UpsertIdeaParams) {
     path,
     body_mode: bodyMode,
     before,
-    after: after ? ideaListItem(after, linksAfter.get(after.id) ?? []) : null,
+    after: after ? ideaListItem(ctx, after, linksAfter.get(after.id) ?? []) : null,
     ...collectMetaFromOutcomes([outcome]),
   };
 }
@@ -317,7 +324,7 @@ export async function convertIdea(ctx: ServiceBase, params: ConvertIdeaParams) {
     }
     assertCanWrite(idea.path, ctx.vault.policy, ctx.vault.options);
     const folder = params.target === 'task' ? FOLDERS.tasks : FOLDERS.projects;
-    const {path: newPath} = ctx.uniquePath(folder, idea.title, 'suffix');
+    const {path: newPath} = ctx.uniquePath(folder, ideaTitle(idea), 'suffix');
     assertCanWrite(newPath, ctx.vault.policy, ctx.vault.options);
 
     let text: string;
@@ -365,11 +372,11 @@ export async function convertIdea(ctx: ServiceBase, params: ConvertIdeaParams) {
     params.target === 'task'
       ? (() => {
           const t = ctx.vault.index.tasks.get(result.newPath);
-          return t ? summarizeTask(t) : {id: result.newPath, path: result.newPath};
+          return t ? summarizeTask(ctx, t) : {id: result.newPath, path: result.newPath};
         })()
       : (() => {
           const p = ctx.vault.index.projects.get(result.newPath);
-          return p ? summarizeProject(p, ctx.vault.index.tasks.values()) : {id: result.newPath, path: result.newPath};
+          return p ? summarizeProject(ctx, p) : {id: result.newPath, path: result.newPath};
         })();
   const ideaAfter = ctx.vault.index.ideas.get(result.ideaPath);
   return {

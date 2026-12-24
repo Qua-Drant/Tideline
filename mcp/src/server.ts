@@ -17,7 +17,7 @@ const MILESTONE_STATE_ENUM = z.enum(['open', 'in_progress', 'done']);
 const GOAL_STATUS_ENUM = z.enum(['active', 'paused', 'done']);
 const IDEA_STAGE_ENUM = z.enum(['seed', 'growing', 'ready', 'adopted', 'parked']);
 const ON_CONFLICT_ENUM = z.enum(['suffix', 'return_existing']);
-const STAMP_SCHEMA = z.string().regex(/^\d{4}-\d{2}-\d{2}(?: \d{2}:\d{2})?$/, 'Expected YYYY-MM-DD or YYYY-MM-DD HH:MM');
+const STAMP_SCHEMA = z.string().regex(/^\d{4}-\d{2}-\d{2}(?: \d{2}:\d{2}(?::\d{2})?)?$/, 'Expected YYYY-MM-DD, YYYY-MM-DD HH:MM or YYYY-MM-DD HH:MM:SS');
 const QUARTER_SCHEMA = z.string().regex(/^\d{4}-Q[1-4]$/, 'Expected YYYY-Q1 .. YYYY-Q4');
 
 const READ_ANNOTATIONS = {

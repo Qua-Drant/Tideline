@@ -365,13 +365,15 @@ export function createAIController({view, plugin, provider}: {view: CompassView;
     else if (e.type === 'result') { c.busy = false; const a = findLast(c.items, (x): x is AnswerItem => x.role === 'ai'); if (a) a.meta = e.ok ? `用时 ${(e.ms / 1000).toFixed(1)} 秒` : ''; if (!e.ok && e.error) error(c, e.error); c.current = null; saveSoon(c); }
     else if (e.type === 'error') { c.busy = false; error(c, e.message, e); }
     else if (e.type === 'stderr') { c.busy = false; error(c, e.text, e); }
-    else if (e.type === 'closed') { c.busy = false; if (c.session) c.session = null; }
+    // 代理已经关了：还开着的确认卡片算没有同意
+    else if (e.type === 'closed') { c.busy = false; if (c.session) c.session = null; for (const x of c.items) if (x.role === 'card' && !x.answer) x.resolve?.('deny'); }
     refresh();
   }
   const d2label = (m: string | undefined) => m ? 'Claude · ' + (/opus/i.test(m) ? 'Opus' : /haiku/i.test(m) ? 'Haiku' : /sonnet/i.test(m) ? 'Sonnet' : m) : '';
   function error(c: Conv, text: string | undefined, e: {code?: string; provider?: ResolvedProvider} = {}){
     const t = String(text || ''), P: {name: string; command?: string; install: string; login: string} = e.provider || plugin.aiProviderInfo?.(c.providerId!) || {name: 'AI', install: '', login: ''};
-    if (e.code === 'ENOENT' || /ENOENT|spawn|没有找到|找不到/i.test(t)) c.items.push({role: 'error', text: `没能启动 ${P.name} 的 ACP 代理程序（${P.command || '未填写命令'}）。${P.install ? '先在终端里安装，再到设置 → 指引里点“检查”：' : '请在设置 → 指引里填写启动命令。'}`, command: P.install || ''});
+    if (e.code === 'MODE') c.items.push({role: 'error', text: t.slice(0, 300)});
+    else if (e.code === 'ENOENT' || /ENOENT|spawn|没有找到|找不到/i.test(t)) c.items.push({role: 'error', text: `没能启动 ${P.name} 的 ACP 代理程序（${P.command || '未填写命令'}）。${P.install ? '先在终端里安装，再到设置 → 指引里点“检查”：' : '请在设置 → 指引里填写启动命令。'}`, command: P.install || ''});
     else if (e.code === 'AUTH' || /not logged in|log ?in required|authenticat\w* required|unauthori[sz]ed|\b401\b|invalid api key/i.test(t)) c.items.push({role: 'error', text: `${P.name} 还没有登录。在终端里运行下面这条命令登录，然后再发一次：`, command: P.login || ''});
     else if ((c.items.at(-1) as {text?: string} | undefined)?.text !== t) c.items.push({role: 'error', text: '出错了：' + t.slice(0, 300)});
   }

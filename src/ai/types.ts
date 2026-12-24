@@ -37,7 +37,7 @@ export interface ProviderPreset {
   keyEnv: string; keyAuthMethod?: string;
   /** 是 Claude Code：给它传权限规则（它自己读写文件，不经插件） */
   claudeRules?: boolean;
-  /** 开会话后切到的“每次改动都问客户端”的权限模式 */
+  /** 开会话后切到的“每次改动都问客户端”的权限模式。Claude Code 切不成就不发提示，每次发话前也再切 */
   askMode?: string;
   /** 没有核实过的说明（显示在供应商卡上） */
   unverified?: {install?: string; keyEnv?: string};
@@ -94,14 +94,14 @@ export interface AcpSessionResult {
   sessionId: string;
   configOptions?: AcpConfigOption[];
   models?: AcpLegacyModels;
-  modes?: unknown;
+  modes?: {currentModeId?: string};
 }
 /** session/request_permission 的参数里代理给的选项 */
 export interface AcpPermissionOption { optionId: string; kind: string; name?: string }
 
 /** 代理传来的工具参数：policy 看的几项之外，命令可能写在 cmd 或 argv 里 */
 export interface AcpRawInput extends ToolInput {
-  cmd?: string; argv?: unknown; CommandLine?: string;
+  cmd?: string; argv?: unknown; CommandLine?: string; code?: unknown; ws?: {url?: string};
   Path?: string; Content?: string; filePath?: string; TargetFile?: string; target_file?: string; AbsolutePath?: string;
   SearchPath?: string; DirectoryPath?: string; directory?: string; dir?: string;
 }
@@ -154,6 +154,7 @@ export interface AcpSessionUpdate extends Omit<AcpToolCall, 'content'> {
   content?: {type?: string; text: string};
   availableCommands?: {name: string; description?: string; input?: {hint?: string}}[];
   configOptions?: AcpConfigOption[];
+  currentModeId?: string;
 }
 
 // —— 会话（createAcpSession） ——

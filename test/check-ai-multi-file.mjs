@@ -21,7 +21,7 @@ async function open(id, mode = 'confirm', lists = LISTS, cwd = CWD){
   const out = [], events = [], replies = new Map(), S = {asks: [], answer: 'deny', during: null}; let buf = '', seq = 0;
   const send = m => out.forEach(f => f(JSON.stringify(m) + '\n'));
   current = {stdout: {setEncoding(){}, on(e, f){ if (e === 'data') out.push(f); }}, stderr: {setEncoding(){}, on(){}}, on(){}, kill(){}, stdin: {end(){}, write(c){ buf += c; let i; while ((i = buf.indexOf('\n')) >= 0) { const m = JSON.parse(buf.slice(0, i)); buf = buf.slice(i + 1); setImmediate(() => {
-    if (!m.method) { replies.get(m.id)?.(m); replies.delete(m.id); } else if (m.id !== undefined) send({jsonrpc: '2.0', id: m.id, result: m.method === 'initialize' ? {protocolVersion: 1, agentCapabilities: {}} : {sessionId: 's'}}); }); } }}};
+    if (!m.method) { replies.get(m.id)?.(m); replies.delete(m.id); } else if (m.id !== undefined) send({jsonrpc: '2.0', id: m.id, result: m.method === 'initialize' ? {protocolVersion: 1, agentCapabilities: {}} : {sessionId: 's', ...(id === 'claude' ? {configOptions: [{id: 'mode', category: 'mode', currentValue: 'default', options: [{value: 'default'}]}]} : {})}}); }); } }}};
   S.session = createAcpSession({provider: {...PRESETS[id], id, command: AGENT, args: []}, cwd, mode, lists, currentLists: () => lists, onEvent: e => events.push(e), ask: async q => { S.asks.push(q); S.during?.(); return S.answer; }, files: {read: async () => null, write: async () => {}}});
   for (let i = 0; i < 300 && !events.some(e => e.type === 'init' || e.type === 'error'); i++) await new Promise(r => setTimeout(r, 1));
   assert.ok(events.some(e => e.type === 'init'), JSON.stringify(events));

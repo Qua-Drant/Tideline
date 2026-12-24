@@ -120,7 +120,7 @@ export function createSettingsPage({view, plugin}: {view: CompassView; plugin: C
       row('读取前先问我', chips(L.askRead, 'askRead'), '同步'), row('不能改的位置', chips(L.noWrite, 'noWrite'), '同步'), row('允许直接改的文件夹', chips(L.autoWrite, 'autoWrite'), '同步'),
       // P2-4：如实写出各家由谁拦。潮线只能在代理发来许可请求（或请潮线代读代写文件）时按三档与名单决定；代理自己直接读写时拦不到
       row('由谁来拦', h('ul', {class: 'set-note set-guard-who', 'data-guard-who': true},
-        h('li', null, h('b', null, 'Claude Agent'), '：三档权限、“读取前先问”“不能改”由潮线交给它运行的 Claude Code 当规则执行，它自己读写文件时也会先问或拒绝；对照卡由潮线出。打开了 Claude Code 的沙盒时，命令可能不会逐次询问；CLAUDE.md 里用 @ 引入的文件由 Claude Code 自己读取，不经过这里的询问。'),
+        h('li', null, h('b', null, 'Claude Agent'), '：三档权限、“读取前先问”“不能改”由潮线交给它运行的 Claude Code 当规则执行，它自己读写文件时也会先问或拒绝；对照卡由潮线出。开对话时和每次发话前都让它用“每次都先问你”的权限模式，用不上就不把话交给它。技能、联网、外部工具等用之前也先问。打开了 Claude Code 的沙盒时，命令可能不会逐次询问；CLAUDE.md 里用 @ 引入的文件由 Claude Code 自己读取，不经过这里的询问。'),
         h('li', null, h('b', null, 'Codex、CodeBuddy、Antigravity'), '：开对话时潮线把代理切到“改动先问”的模式，改动、运行命令经潮线的三档与名单决定；代理自己读文件通常不问，“读取前先问”不一定拦得到。'),
         h('li', null, h('b', null, 'DeepSeek Harness、自定义'), '：只有代理主动请求许可、或请潮线代读代写文件时才拦得到；其余取决于代理自己的设置。')), ''),
       row('改动可以回退', meta('经 ACP 接入时，代理改过的文件不能由潮线还原；改前改后的对照卡仍会先问你'), '本机')];

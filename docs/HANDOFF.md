@@ -52,5 +52,5 @@
 | 任务页按条更新：`paper-tasks.ts` `keepRows` | 沿用旧节点的条件稍松就出现焦点丢失、选区错位、动画不重播、滚动跳动；条件稍紧就失去性能收益 | `npm run check`；私有工具 `check-task-plus`、`check-task-ui`、`check-race`，`obsidian-run.mjs check --task-plus`；500 条任务下对比勾选/点开/滚动耗时 |
 | 过场 `paper-transition-r37.ts` | 量旧画面 → 同步渲染 → 微任务里量新画面，依赖 `go()` 的时序、`data-r35-run`、`redrawAtRest`；弹出窗口与主窗口最小化时用视图窗口的帧和时间线 | 私有 `check-transition`（需原型静态服务）；弹出窗口走查；`motion=off` 与减弱动态 |
 | 风景避让框 `phase2.ts` `rawObstacles` / `scenery` | 测量里写 DOM 会破坏记忆结果；边距 16/8 两套结果供遮罩与水流线；尺寸为 0 时要夹到 0（681ae38 修过 NaN/负值） | 各页截图对比（私有 `compare.mjs`、等价检查），窄视图与隐藏视图 |
-| AI `ai/controller.ts`、`ai/acp.ts` | 起外部进程、环境变量传密钥、权限询问；`askMode` 错了保护名单形同虚设 | `check-ai-policy`、`check-ai-markdown`（`npm test` 内）、`check-ai-ui`；真机 `obsidian-run.mjs` 的 AI 走查 |
+| AI `ai/controller.ts`、`ai/acp.ts` | 起外部进程、环境变量传密钥、权限询问；`askMode` 错了保护名单形同虚设 | `check-ai-policy`、`check-ai-claude-mode`、`check-ai-markdown`（`npm test` 内）、`check-ai-ui`；真机 `obsidian-run.mjs` 的 AI 走查 |
 | 写回与索引竞态 `data/persist.ts`、`pages/lower.ts`、`data/write.ts` | 见 ARCHITECTURE ADR 1、15：顺序错一步就丢编辑或误删笔记 | `check-persist`、`check-complete`、`check-writes`、`check-race`；新增写回路径必须先 `touch()` 再 `render()` |

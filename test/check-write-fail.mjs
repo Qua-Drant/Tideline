@@ -206,6 +206,8 @@ async function careful(){
   // 上次没看到的日记，这次一开始还是看不了、写的时候又写得进：两条都在，照样说明在哪一篇；连着两次都没看到也一样
   for (const twice of [false, true]) { const p = await page([[DAY, OLD]]), edit = p.w.edit, body = p.w.body; let bad = true; p.w.edit = async (...a) => { if (bad) throw new Error('读不出来'); return edit(...a); }; p.w.body = async (...a) => { await body(...a); if (bad) throw new Error('磁盘满了'); }; await p.save('gratitude', '甲'); p.put('乙'); if (twice) { p.enter(); await p.done(); bad = false; } else p.w.body = body; p.enter(); await p.done();
     assert.equal(p.files.get(DAY), OLD + '\n## 感恩\n- 甲\n- 乙\n'); assert.match(p.said(), WHERE(DAY)); assert.equal(p.input().value, ''); await p.close(); }
+  // 上次其实没写进去，这次一开始看不了、写的时候才看到：和动笔前一样，不用提示
+  { const p = await page([[DAY, OLD]]), {edit, body} = p.w; p.w.edit = async () => { throw new Error('读不出来'); }; p.w.body = async (q, fn) => { fn(p.files.get(q)); throw new Error('磁盘满了'); }; await p.save('gratitude', '甲'); assert.equal(p.files.get(DAY), OLD); p.w.body = body; p.enter(); await p.done(); assert.equal(p.files.get(DAY), OLD + '\n## 感恩\n- 甲\n'); assert.doesNotMatch(p.said(), /一半/); p.w.edit = edit; await p.close(); }
   // 新人物的属性一直写不成：回收站里不会攒下一堆空笔记
   { const {v, m, per} = await start(), f = v.writer.frontmatter, gone = trashed(v.writer); v.writer.frontmatter = async (p, ...a) => { if (p === X2) throw new Error('磁盘满了'); return f(p, ...a); }; newPerson(m); for (let i = 0; i < 5; i++) await assert.rejects(per.commit(m)); assert.deepEqual(gone, []); v.writer.frontmatter = f; await per.commit(m); assert.equal(v.files.get(X2), PERSON); }
   console.log('✓ 说不准的笔记：没看到的、读不出来的、改过的都不移走也不盖掉，另写一篇并说明哪里可能留着半份；其实写全了的不再写一遍');
@@ -265,6 +267,13 @@ async function again(){
   const n = all.done();
   // 清空、关掉时，说不准的那一篇当场说一声，不等下一次
   for (const hand of [p => p.put(''), p => p.key(p.input(), 'Escape'), p => p.click('#capture-toggle')]) { const p = await page(); lands(p.w, p.files, 'body', DAY, BLANK + '\n## 随'); await p.save('note', '喝水'); assert.match(p.note(), WHERE(DAY)); assert.equal(p.said(), ''); hand(p); assert.match(p.said(), WHERE(DAY)); await p.close(); }
+  // 框里的字被别的代码换掉、没有输入事件；写成以后从别处又填进同一句：都照样写
+  { const p = await strip(), mend = lands(p.w, p.files, 'frontmatter', BUY); await p.save('task', '买票'); mend(); p.input().value = '寄信'; p.enter(); await p.done(); assert.equal(p.files.get('任务/寄信.md'), '---\nstatus: open\npriority: medium\n---\n', '换掉的那一句写进去了'); assert.match(p.said(), WHERE(BUY)); await p.close(); }
+  { const p = await strip(), mend = lands(p.w, p.files, 'frontmatter', BUY); await p.save('task', '买票'); mend(); p.enter(); await p.done(); assert.equal(copies(p, BUY), 1); p.c.openWith('买票'); p.enter(); await p.done(); assert.equal(copies(p, BUY), 2, '写成以后又填同一句，再写一篇'); await p.close(); }
+  // 正在写的时候收起纸条：没写成会再打开，字没动过，还是同一次重试
+  { const p = await strip(), mend = lands(p.w, p.files, 'frontmatter', BUY); p.write('task', '买票'); p.enter(); p.click('#capture-toggle'); await p.done(); assert(p.c.open); assert.equal(p.input().value, '买票'); mend(); p.enter(); await p.done(); assert.equal(copies(p, BUY), 1, '只有一份'); await p.close(); }
+  // 连着两次都写全了、都没看到：第三次不再写，说明多出来的一篇在哪里
+  { const p = await strip(), {edit, frontmatter} = p.w; p.w.edit = async () => { throw new Error('读不出来'); }; p.w.frontmatter = async (...a) => { await frontmatter(...a); throw new Error('磁盘满了'); }; await p.save('task', '买票'); p.enter(); await p.done(); Object.assign(p.w, {edit, frontmatter}); p.enter(); await p.done(); assert.equal(p.input().value, ''); assert.equal(copies(p, BUY), 2); assert.match(p.said(), WHERE('任务/买票 2.md')); await p.close(); }
   // 人物：没写成的那次其实写全了；撤掉以后过一阵又记同一句、又建同名的人，都真的写进去
   { const {v, m, per} = await start(), mend = lands(v.writer, v.files, 'body', X), p = who(m), was = p.history; log(p, '见面'); await assert.rejects(per.commit(m)); mend(); p.history = was; await per.commit(m); assert.equal(v.files.get(X), XT); log(p, '见面'); await per.commit(m); assert.equal(v.files.get(X).split('见面').length, 2); log(p, '见面'); await per.commit(m); assert.equal(v.files.get(X).split('见面').length, 3); }
   { const {v, m, per} = await start(), mend = lands(v.writer, v.files, 'body', X), p = who(m); log(p, '见面'); await assert.rejects(per.commit(m)); mend(); log(p, '见面'); await per.commit(m); assert.equal(v.files.get(X).split('见面').length, 3, '重试以前又记了同一句：两条都在'); }

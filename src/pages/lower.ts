@@ -3,13 +3,14 @@
 // 这里只做三件事：给它们一份由笔记建出来的数据（model.ts）；把原型 paper.js 的“核心”接口接到插件视图上；改动后写回笔记（persist.ts）。
 // 第 4b 期：只改两处——指引页改成 pages/ai.ts（import 路径）；ink.ts 删去了 esc，不再取它、不再往 api 与 createR12Art 里传（没有模块读它）。
 // 规范收尾批：由 lower.js 转成 TypeScript（逻辑不变）；计时器写成 window.setTimeout 等（与视图无关的写回排程，用主窗口的）。
-import {createPhase2} from '../draw/proto/phase2.ts';
+import {createPhase2, OBJECT_PAGE} from '../draw/proto/phase2.ts';
 import {ink, circle, icon, star, inkV, circleV} from '../draw/ink.ts';
 import {parts} from '../draw/scene.ts';
 import {createR12Art} from '../draw/proto/paper-r12-art.ts';
 import {maritimeArt} from '../draw/proto/paper-maritime-r14.ts';
 import {createThought} from './thought.ts';
 import {createAI} from './ai.ts';
+import {divertHidden} from '../ui/hidden-page.ts';
 import {buildModel} from '../data/model.ts';
 import {createPersist} from '../data/persist.ts';
 import {FOLDERS} from '../data/index.ts';
@@ -147,6 +148,7 @@ export function createLower(view: CompassView){
     ink, circle, icon, star, inkV, circleV, // inkV / circleV：风景的描述版画笔（draw/scene.ts）
     render: () => view.render(true),
     navigate: (page: string) => view.go(page),
+    divert: (page: string, id: string) => divertHidden(view, page, id),
     drawScenery: () => view.drawScenery(),
     announce: (msg: string | undefined, undo?: (() => unknown) | null) => view.frame.feedback(msg!, undo),
     // 仓库里有 PDF 就在 Obsidian 里打开；Zotero 导进来的文献没有时，用笔记里的 zotero:// 链接在 Zotero 里打开
@@ -238,7 +240,7 @@ export function createLower(view: CompassView){
     fit(){ thought?.fit(); },
     get ai(){ return ai; },
     // 搜索结果跳过去：交给原型的 openObject（项目、任务、人物、文献、书籍）；大脑页的输入同时筛选节点
-    openObject(kind: string, id: string){ const m = model(); p2 ??= createPhase2(core); if (kind === 'task') m.ui.cargoInitialized = true; p2.openObject(kind, id); },
+    openObject(kind: string, id: string){ const page = OBJECT_PAGE[kind]; if (page && divertHidden(view, page, id)) return; const m = model(); p2 ??= createPhase2(core); if (kind === 'task') m.ui.cargoInitialized = true; p2.openObject(kind, id); },
     brainSearch(q: string){ if (!p2) return; p2.brainSearch(q); if (d!.ui.page === 'brain') view.drawScenery(); },
     async close(){
       closed = true; window.clearTimeout(timer); window.clearTimeout(syncTimer); window.clearTimeout(stashTimer); stash(); ai?.close();
@@ -247,6 +249,6 @@ export function createLower(view: CompassView){
       plugin.unwritten?.free(mine);
       thought?.close();
     },
-    hide(){ for (const a of ['data-goal-paper', 'data-sky-low']) view.root.removeAttribute(a); for (const id of PAGES) { const el = view.root.querySelector<HTMLElement>('#' + id); if (el) el.hidden = true; } const sky = view.root.querySelector<HTMLElement>('#sky'); if (sky) sky.hidden = true; },
+    hide(){ if (d) d.ui.page = 'today'; for (const a of ['data-goal-paper', 'data-sky-low']) view.root.removeAttribute(a); for (const id of PAGES) { const el = view.root.querySelector<HTMLElement>('#' + id); if (el) el.hidden = true; } const sky = view.root.querySelector<HTMLElement>('#sky'); if (sky) sky.hidden = true; },
   };
 }

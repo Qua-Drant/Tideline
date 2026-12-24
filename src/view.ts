@@ -4,7 +4,7 @@
 // 第 4b 期：不再给 createR12Art 传 esc（ink.ts 已删去）；下方各页的 ai（指引页）按 pages/ai.ts 的 createAI 看（原来只写了 refresh）。
 import {ItemView, Scope} from 'obsidian';
 import type {WorkspaceLeaf} from 'obsidian';
-import {buildFrame, CORE_MODULE, NAV, isModuleVisible, resolveVisiblePage} from './frame.ts';
+import {buildFrame, CORE_MODULE, isModuleVisible, normalizeHiddenModules, resolveVisiblePage} from './frame.ts';
 import type {Frame} from './frame.ts';
 import {createToday} from './pages/today.ts';
 import {dayView} from './data/day.ts';
@@ -29,6 +29,7 @@ import {createUnwrittenList} from './ui/unwritten.ts';
 import type {UnwrittenList} from './ui/unwritten.ts';
 import {createCapture} from './ui/capture.ts';
 import {createMapSearch} from './ui/map-search.ts';
+import {divertHidden} from './ui/hidden-page.ts';
 import {createEventMist} from './ui/event-mist.ts';
 import {createExampleMarks} from './ui/examples.ts';
 import {createTaskOverlays} from './ui/task-overlays.ts';
@@ -164,6 +165,8 @@ export class CompassView extends ItemView {
   declare view: DayView;
   /** 正在换页（go 里同步渲染期间） */
   declare navigating: boolean;
+  /** 正在离开当前页、存下没改完的名字（leavePage） */
+  declare leaving?: boolean;
   /** 下方各页的风景缓存（按页） */
   declare scenes?: Record<string, SceneCache>;
   /** 每页最近一张风景的节点 */
@@ -174,6 +177,8 @@ export class CompassView extends ItemView {
   declare moreModal: boolean;
   /** frames() 末尾重放“还有 N 项”的次数（性能批：下方各页紧接着不必再放一遍） */
   declare moreRuns?: number;
+  /** 上次生效的隐藏模块（逗号相连），看这次有没有变 */
+  declare hiddenKey?: string;
   /** 升级纸条关掉后焦点回到哪里 */
   declare upgradeReturn: (Element & {focus?(options?: FocusOptions): void}) | null;
 
@@ -332,12 +337,15 @@ export class CompassView extends ItemView {
     if (this.root.dataset.motion === 'off') this.stopMotion();
     this.tooltipPreference.apply();
     this.frame.modules(D.hiddenModules);
-    this.mapSearch?.refresh();
+    const hiddenKey = normalizeHiddenModules(D.hiddenModules).join(), changed = this.hiddenKey !== undefined && this.hiddenKey !== hiddenKey; this.hiddenKey = hiddenKey;
+    if (changed) this.onboarding?.stopTour();
+    if (!isModuleVisible('ai', D.hiddenModules)) this.lower?.ai?.stop(); // 不论停在哪一页：看不见的对话不能接着跑
     if (!isModuleVisible(this.page, D.hiddenModules)) {
-      if (this.page === 'projects') this.projectPlus?.close();
-      if (this.page === 'tasks') { this.taskOverlays.close(); this.taskPlus.leave(); }
+      this.leavePage(CORE_MODULE);
       this.page = CORE_MODULE; this.ui.detail = null; this.ui.chooseFocus = false; this.root.querySelector('#sheet')!.scrollTop = 0;
     }
+    this.mapSearch?.refresh(); // 换页之后再画，小地图才标得对当前页
+    if (changed && this.settingsPage?.isOpen()) this.settingsPage.refresh(); // 别的标签页里开着的设置，开关也跟上
     if (rerender) this.render(true);
   }
   stopMotion(){
@@ -571,7 +579,7 @@ export class CompassView extends ItemView {
   // 被挡下的重画：组字结束或停手后补一次
   releaseRender(){ window.clearTimeout(this.holdTimer); this.holdTimer = 0; if (this.renderHeld) { this.renderHeld = false; this.render(true); } }
   render(force = false): void{
-    if (!this.root?.isConnected) return;
+    if (!this.root?.isConnected || this.leaving) return;
     // 组字中不重画；在任务详情里打字时，写回引起的重画等停手 1.2 秒后再做（不打断光标，不搬动编辑器）
     if (this.composing) { this.renderHeld = true; return; }
     const hold = this.taskPlus?.holdRender?.() || this.projectPlus?.holdRender?.() || this.todayEffortHold() || 0;
@@ -672,20 +680,25 @@ export class CompassView extends ItemView {
   }
   // “?”说明：按 ? 开关（不在输入框里时），换页时收起
   toggleHelp(on = this.root.querySelector<HTMLElement>('#help')!.hidden){ const h = this.root.querySelector<HTMLElement>('#help')!; h.hidden = !on; if (!on) h.replaceChildren(); }
+  // 离开当前页：换页（go）与当前页被隐藏（applyDevice）共用。先存下正在改的名字，再收起浮在页上的东西，最后是这一页自己的收尾
+  leavePage(next: string, transition = false){
+    if (next === this.page) return;
+    const at = this.root.doc.activeElement as HTMLElement | null;
+    if (this.page !== 'today' && at?.matches('input,textarea,[contenteditable]') && this.root.querySelector('#' + this.page)?.contains(at)) at.blur(); // 目标、人物的名字在 change 时存
+    this.leaving = true; // 存的时候会要重画：这一页马上就换掉，不必画
+    try { this.taskPlus?.saveTitle(); this.projectPlus?.saveEdit(); } finally { this.leaving = false; }
+    this.toggleHelp(false); this.mapSearch?.toggleMap(false); this.mapSearch?.closeSearch(); this.eventMist?.dismiss(true);
+    // 过场：换页前一刻量下旧画面（新画面在 go 里同步渲染完后的微任务里量），再用 Web Animations 播放
+    if (transition && this.root.isConnected) HOST.transition?.before(this.page, next);
+    if (this.page === 'today') { this.today.clearResizeAnchor(); this.todayReward.leave(); this.ui.effortOpen = false; }
+    if (this.page === 'projects') this.projectPlus?.close();
+    if (this.page === 'tasks') { this.taskOverlays.close(); this.taskPlus.leave(); }
+  }
   go(page: string){
     if (page !== 'today' && !PAGES.includes(page)) return;
-    if (!this.onboarding?.touring && !isModuleVisible(page, this.plugin.local?.device?.hiddenModules)) {
-      const name = NAV.find(n => n[0] === page)?.[1] || page;
-      this.frame.feedback(`「${name}」模块已隐藏，可在 设置 › 设备 中重新开启`);
-      return;
-    }
-    if (page !== this.page) { this.toggleHelp(false); this.mapSearch?.toggleMap(false); this.eventMist?.dismiss(true); }
+    if (divertHidden(this, page)) return;
     if (this.settingsPage?.isOpen()) this.settingsPage.close(false);
-    // 过场：换页前一刻量下旧画面（新画面在下面同步渲染完后的微任务里量），再用 Web Animations 播放
-    if (page !== this.page && this.root.isConnected) HOST.transition?.before(this.page, page);
-    if (this.page === 'today' && page !== 'today') { this.today.clearResizeAnchor(); this.todayReward.leave(); this.ui.effortOpen = false; }
-    if (this.page === 'projects' && page !== 'projects') this.projectPlus?.close();
-    if (this.page === 'tasks' && page !== 'tasks') { this.taskOverlays.close(); this.taskPlus.leave(); }
+    this.leavePage(page, true);
     if (this.plugin.local && this.plugin.local.lastPage !== page) { this.plugin.local.lastPage = page; void this.plugin.saveSettings?.(); }
     this.page = page; this.ui.detail = null; this.ui.chooseFocus = false; this.root.querySelector('#sheet')!.scrollTop = 0;
     this.navigating = true;
@@ -763,7 +776,7 @@ export class CompassView extends ItemView {
     const b = (e.target as Element).closest<HTMLElement & {disabled?: boolean}>('button,[data-open]'); if (!b || b.disabled) return;
     const d = b.dataset;
     if (d.page && b.closest('.rail')) { this.go(d.page); return; }
-    if (d.action === 'settings' && b.closest('.rail')) { this.settingsPage.toggle(); return; }
+    if (d.action === 'settings' && b.closest('.rail')) { this.onboarding?.close(); this.settingsPage.toggle(); return; }
     if (d.action === 'close-upgrade') { this.closeUpgrade(); return; }
     if (d.action === 'feedback-act') { const a = this.frame.act; this.frame.act = null; this.root.querySelector('#feedback')!.replaceChildren(); await a?.(); return; }
     if (d.action === 'undo') { const u = this.frame.undo; this.frame.undo = null; this.root.querySelector('#feedback')!.replaceChildren(); await u?.(); return; }

@@ -20,6 +20,7 @@ import {FOLDERS} from '../data/index.ts';
 import type {IndexConfig} from '../data/types.ts';
 import {supportQr, supportUrl} from '../support.ts';
 import {CORE_MODULE, OPTIONAL_MODULES, isModuleVisible, normalizeHiddenModules, toggleHiddenModule} from '../frame.ts';
+import {divertHidden} from '../ui/hidden-page.ts';
 import type {NavItem} from '../frame.ts';
 import type {CompassView} from '../view.ts';
 import type CompassPlugin from '../main.ts';
@@ -346,7 +347,7 @@ export function createSettingsPage({view, plugin}: {view: CompassView; plugin: C
       return true;
     }
     else if (act === 'voyage') { close(false); view.startVoyage?.(); return true; }
-    else if (act === 'go') { close(false); view.go(a[0]); return true; }
+    else if (act === 'go') { if (divertHidden(view, a[0])) return true; close(false); view.go(a[0]); return true; }
     else if (act === 'module' || act === 'modules-all') {
       const next = act === 'modules-all' ? [] : toggleHiddenModule(dev().hiddenModules, a[0]);
       dev().hiddenModules = next;

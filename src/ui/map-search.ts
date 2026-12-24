@@ -9,6 +9,7 @@ import {h, setNodes} from '../draw/dom.ts';
 import {isModuleVisible, visibleNav} from '../frame.ts';
 import {HOST} from '../host.ts';
 import {ideaTitle} from '../data/ideas.ts';
+import {divertHidden} from './hidden-page.ts';
 import type {CompassView} from '../view.ts';
 import type CompassPlugin from '../main.ts';
 
@@ -74,6 +75,7 @@ export function createMapSearch({view, plugin}: {view: CompassView; plugin: Comp
   function closeSearch(){ if ($('#search').hidden) return; $('#search').hidden = true; if (view.page === 'brain' && view.lower?.data?.ui?.brainQuery) { view.lower.brainSearch?.(''); } }
   // 跳过去并打开它（原型 search-result 的点击）
   function open(r: SearchResult){
+    if (divertHidden(view, r.page, r.id)) return;
     closeSearch();
     if (r.kind === 'today') { view.go('today'); view.ui.detail = r.id; view.render(true); return; }
     if (r.kind === 'idea' || r.kind === 'prompt') {

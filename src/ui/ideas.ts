@@ -256,7 +256,7 @@ export function createIdeas({d, view, update, openNote, announce, newProject}: {
     const box = $<HTMLInputElement>('#idea-query'); if (box.value !== ui.ideaQuery) box.value = ui.ideaQuery; $('#idea-search').dataset.on = String(!!ui.ideaQuery);
     side.render(); renderComposer(); renderFeed();
     const id = ui.ideaFlash; if (!id || id === flashing?.id || !cardOf(id)) return; const now = flashing = {id}; cardOf(id)!.scrollIntoView({block: 'nearest'});
-    window.setTimeout(() => { if (flashing === now) flashing = null; if (ui.ideaFlash === now.id) ui.ideaFlash = null; HOST.querySelector('#idea-list .is-flash')?.classList.remove('is-flash'); }, 1600);
+    window.setTimeout(() => { if (flashing === now) flashing = null; if (ui.ideaFlash === now.id) ui.ideaFlash = null; view.root.querySelector('#idea-list .is-flash')?.classList.remove('is-flash'); }, 1600);
   }
   /** 换了筛选条件：回到最上面，只留第一批 */
   function filter(change: Partial<IdeasUI>){ Object.assign(ui, change); ui.menu = null; ui.ideaLimit = BATCH; render(); $('#idea-list').scrollTop = 0; view.more?.update(); }

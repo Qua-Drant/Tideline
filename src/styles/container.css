@@ -128,6 +128,7 @@
 .compass-root .capture-types .capture-type-name{font-size:11px;line-height:1.2;color:var(--secondary);white-space:nowrap}
 .compass-root .capture-types [aria-pressed="true"] .capture-type-name{color:var(--ink)}
 .compass-root .capture-types [aria-pressed="true"]::after{bottom:-3px;left:50%;width:18px;transform:translateX(-50%)}
+.compass-root #capture-note:not(:empty){margin-top:8px;font-size:13px;line-height:1.6;color:var(--idea-bad)}
 /* 0.3（使用者 2026-11-08）：不显示系统滚动条，改用手绘小三角（ui/more.ts）；点三角滚动 */
 .compass-root, .compass-root *{scrollbar-width:none!important}
 .compass-root ::-webkit-scrollbar{width:0!important;height:0!important}

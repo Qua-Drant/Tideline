@@ -30,7 +30,7 @@ export function createIdeaEditor({d, view, render, create, discard, relabel, say
   const plugin = view.plugin, idea = (id: string) => d.ideas.find(i => i.id === id), made = (id: string) => view.lower!.unmade(id) === null;
   let edit: Edit | null = null, ready: HTMLFormElement | null = null;
   const area = () => edit?.box?.querySelector('textarea') ?? null;
-  const whole = (e: Edit) => joinTail(e.text, e.tail), dirty = (e: Edit) => e.text !== splitTail(e.before).text;
+  const whole = (e: Edit) => joinTail(e.text, e.tail), dirty = (e: Edit) => e.text !== splitTail(e.before).text || (!!e.fresh && !!e.tail); // 还没有笔记的一条，只剩附件也算没存
 
   // —— 草稿 ——
   const loose = new Map<string, IdeaDraft>(); // 本机存储写不进去时，先留在这个页面里

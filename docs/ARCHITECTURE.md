@@ -57,6 +57,7 @@ Obsidian 文件 → metadataCache(frontmatter) + vault.cachedRead(正文)
 今日页动作 → data/write.ts todayActions → writer.frontmatter / body
 其他页：模块直接改 d → lower.touch()（dirty=true）→ 空闲时 flush → persist.commit(d)：与上次快照逐项比较，只写变了的属性/小节；
   新条目建笔记；删除只认 d.trash 里登记的 id（data/trash.ts）
+“记一笔”：ui/capture.ts → data/safe-write.ts → writer；写成以后才清空输入框。人物笔记的写回也经 safe-write.ts（ADR 21）
 改想法正文：ui/idea-editor.ts（每次输入存草稿）→ lower.editIdea → data/idea-edit.ts：写之前先和打开时的正文比对 → persist.adopt 换模型和快照；撤销走 lower.undoEdit（ADR 18）
 writer（source-obsidian.ts obsidianWriter）→ processFrontMatter / vault.process / renameFile / trashFile
   → Obsidian metadataCache 'changed' → Index.update(path) → emit → view.schedule() → 重画（model() 按新索引重建 d）
@@ -226,3 +227,11 @@ writer（source-obsidian.ts obsidianWriter）→ processFrontMatter / vault.proc
     为什么：写回在记下约 150 毫秒后自动开始，失败后页面不重画。编号不跟上，卡片上的按钮全都找不到这条想法，关掉页面字就丢了。关 Obsidian 时等不到异步的写回，所以草稿要在记下时就存好。
     删了会怎样：写失败、写得慢、通知晚到时点卡片没有反应；关掉就丢字；或者重开后同一条被存成两篇。改成重画也不行：按到一半的点击会落空。
     位置：`src/data/persist.ts` `IdeaNews`；`src/pages/lower.ts` `late`；`src/pages/thought.ts` `moved`；`src/ui/ideas.ts` `relabel`；`src/ui/idea-editor.ts` `follow`、`moved`、`written`、`tidy`；`src/data/idea-drafts.ts` `claim`、`free`；检查 `test/check-idea-pending.mjs`。
+21. **写入出错后马上看一眼笔记：“记一笔”和人物的 `## 记录` 不丢字、不写两遍**
+    是什么：`data/safe-write.ts` 包在 `writer` 外面。写入报错时先读一遍笔记：已经写全的算写成；写了一半的放回动笔前的样子（原来没有这篇就移到回收站），再把错报上去，所以报了错就等于没写。磁盘还没好、当场放不回去的记在内存里，下次写这一篇之前先放回去；内容又被别人改过的不动。
+    “记一笔”写成以后才清空、收起；没写成时字、类别、纸条都留着，写明原因，写的过程中再点保存不会写第二份。
+    人物的 `## 记录` 只往列表末尾添，重写一遍就多一行，所以 `persist` 对人物写成一步就记进旧快照（新建、属性、正文、改名各算一步），同一批里别的笔记没写成时不会再写它；改名没成就把编号退回原来的路径。任务、项目、目标的属性和正文重写一遍结果相同，照旧整批重试。
+    没有管的：新建的任务、项目、人物、目标没写成时只在内存里，下次操作会重试，这之前关掉页面就没了。
+    为什么：写入可能根本没动、只写了一半，也可能写完了才报错（同步软件占用、磁盘满、网络盘掉线），只看有没有报错分不出来。
+    删了会怎样：“记一笔”一失败字就没了，再打一遍又多出一篇空笔记；人物的同一条记录写出两遍，或者留下半行。
+    位置：`src/data/safe-write.ts`；`src/ui/capture.ts` `submit`、`save`；`src/data/persist.ts` `movePerson`、`wrote`；检查 `test/check-write-fail.mjs`、`test/check-persist.mjs`。

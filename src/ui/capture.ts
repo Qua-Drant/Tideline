@@ -6,12 +6,14 @@
 //   成就、感恩 → 今天日记的“## 成就”“## 感恩”
 //   项目 → 项目/标题.md（计划中）
 // 记下后底部出现提示，可以撤销（新建的笔记进回收站；日记里加的那一行删掉）。
+// 确实写进笔记以后才清空、收起；没写成时字、类别、纸条都留着，写明原因，可以再存一次。写了一半的先收走（data/safe-write.ts），再存不会多出一份。
 // 第 3c 期：DOM 构建（draw/dom.ts），不再拼 HTML 字符串；纸条的固定外壳（captureShell）从 frame.ts 搬回这里。
 import {iconEl} from '../draw/ink.ts';
 import {h, setNodes} from '../draw/dom.ts';
 import {FOLDERS} from '../data/index.ts';
 import {keepEol} from '../data/frontmatter.ts';
 import {stampOf} from '../data/dates.ts';
+import {createSafeWrite, whyOf} from '../data/safe-write.ts';
 import {tagPath, underTag} from '../data/idea-list.ts';
 import {parseTask} from './task-parse.ts';
 import {dayText} from './day-text.ts';
@@ -31,7 +33,7 @@ const clean = (s: unknown) => String(s).replace(/[\\/:*?"<>|#^[\]]/g, ' ').repla
 export function captureShell(){
   return h('div', {id: 'capture', class: 'capture paper-strip', hidden: true},
     h('div', {id: 'capture-types', class: 'capture-types'}),
-    h('form', {id: 'capture-form'}, h('input', {id: 'capture-input', 'aria-label': '记一笔', autocomplete: 'off'}), h('div', {id: 'capture-tokens'})),
+    h('form', {id: 'capture-form'}, h('input', {id: 'capture-input', 'aria-label': '记一笔', autocomplete: 'off'}), h('div', {id: 'capture-tokens'}), h('div', {id: 'capture-note', role: 'status'})),
     h('button', {class: 'icon-button', 'data-action': 'capture-save', 'aria-label': '记下'}, '↵'));
 }
 // 类别按钮
@@ -39,24 +41,25 @@ const typeButtons = (current: CaptureType) => TYPES.map(([t, ic, name]) => h('bu
 
 export function createCapture({view, plugin}: {view: CompassView; plugin: CompassPlugin}){
   const root = view.root, $ = <T extends HTMLElement = HTMLElement>(s: string) => root.querySelector<T>(s)!;
-  let open = false, type: CaptureType = 'task';
+  let open = false, type: CaptureType = 'task', saving = false, failed = ''; // failed：上次没写成的原因；字还在框里时一直留着
+  const safe = createSafeWrite(plugin.writer);
   function render(){
     setNodes($('#capture-types'), () => typeButtons(type));
     $('#capture').hidden = !open; $('#capture-toggle').setAttribute('aria-expanded', String(open));
-    $<HTMLInputElement>('#capture-input').placeholder = PLACEHOLDER[type];
+    const input = $<HTMLInputElement>('#capture-input'); input.placeholder = PLACEHOLDER[type]; input.readOnly = saving;
+    setNodes($('#capture-note'), () => failed ? `没有存上：${failed}。你写的都还在这里，按回车再存一次。` : null);
     view.frames();
   }
   function toggle(force?: boolean){
     open = force ?? !open;
-    if (open) type = view.page === 'thought' && view.lower?.data?.ui?.lamp === false ? 'idea' : 'task';
+    if (open && !saving && !failed) type = view.page === 'thought' && view.lower?.data?.ui?.lamp === false ? 'idea' : 'task';
     render(); if (open) $('#capture-input').focus();
   }
-  const exists = (p: string) => plugin.writer.exists?.(p);
-  const unique = (folder: string, title: string) => { let p = `${folder}/${clean(title)}.md`, n = 2; while (exists(p)) p = `${folder}/${clean(title)} ${n++}.md`; return p; };
+  const unique = (folder: string, title: string) => { let p = `${folder}/${clean(title)}.md`, n = 2; while (safe.taken(p)) p = `${folder}/${clean(title)} ${n++}.md`; return p; };
   // 往今天日记的某个二级标题下追加一行；返回撤销
   async function appendDay(section: string, line: string){
     const path = `${FOLDERS.journal}/${plugin.clock().date}.md`;
-    await plugin.writer.body(path, text => keepEol(text, s => {
+    await safe.body(path, text => keepEol(text, s => {
       const lines = s.split('\n'), at = lines.findIndex(l => new RegExp('^##\\s+' + section + '\\s*$').test(l));
       if (at < 0) return s.replace(/\n*$/, '') + (s.trim() ? '\n\n' : '') + `## ${section}\n${line}\n`;
       let end = at + 1; while (end < lines.length && !/^#{1,6}\s/.test(lines[end])) end++;
@@ -79,20 +82,19 @@ export function createCapture({view, plugin}: {view: CompassView; plugin: Compas
     const {date, time} = plugin.clock(), ix = plugin.index, tokens = text.match(TOKENS) || [];
     const words = text.replace(TOKENS, ' ').replace(/\s+/g, ' ').trim() || text;
     let undo: (() => unknown) | null = null, label = words;
+    for (const path of safe.left()) await safe.mend(path).catch(() => undefined);
     if (type === 'task') {
       // 与任务页输入框同一套识别（明天下午3点、!高、#清单 / 项目 / 标签、@人、每周三）；没写日期就不安排，留在收件箱
       const model = {lists: ix.config.lists.map(l => ({id: l.title, title: l.title, archived: l.archived})), projects: [...ix.projects.values()], people: [...ix.people.values()]};
       const r = parseTask(text, model, date) as unknown as ParsedTask, title = r.title.replace(/\s+/g, ' ').trim() || words;
       const project = r.projectId && ix.projects.get(r.projectId)?.title, people = (r.peopleIds || []).map(id => ix.people.get(id)?.name).filter(Boolean);
       const path = unique(FOLDERS.tasks, title);
-      await plugin.writer.create(path, '---\n---\n');
-      await plugin.writer.frontmatter(path, fm => { fm.status = 'open'; if (r.date) fm.scheduled = r.date; if (r.time) fm.time = r.time; if (r.repeat) fm.repeat = r.repeat; if (project) fm.project = `[[${project}]]`; if (r.listId) fm.list = r.listId; if (people.length) fm.people = people.map(n => `[[${n}]]`); if (r.tags?.length) fm.tags = r.tags; fm.priority = r.priority || 'medium'; });
+      await safe.make(path, '---\n---\n', fm => { fm.status = 'open'; if (r.date) fm.scheduled = r.date; if (r.time) fm.time = r.time; if (r.repeat) fm.repeat = r.repeat; if (project) fm.project = `[[${project}]]`; if (r.listId) fm.list = r.listId; if (people.length) fm.people = people.map(n => `[[${n}]]`); if (r.tags?.length) fm.tags = r.tags; fm.priority = r.priority || 'medium'; });
       const where = r.listId ? '清单 ' + r.listId : project ? '项目 ' + project : '收件箱';
       undo = () => plugin.writer.trash(path); label = `任务：${title} → ${where}${r.date ? '（' + dayText(r.date, date) + (r.time ? ' ' + r.time : '') + '）' : ''}`;
     } else if (type === 'idea') {
       const first = words.split('\n')[0].slice(0, 48), tags = tokens.filter(t => t.startsWith('#')).map(t => t.slice(1)), path = unique(FOLDERS.ideas, first);
-      await plugin.writer.create(path, '---\n---\n' + text.replace(TOKENS, m => m.startsWith('#') ? '' : m).trim() + '\n');
-      await plugin.writer.frontmatter(path, fm => { fm.stage = 'seed'; fm.created = stampOf(plugin.clock()); fm.untitled = true; if (tags.length) fm.tags = tags; });
+      await safe.make(path, '---\n---\n' + text.replace(TOKENS, m => m.startsWith('#') ? '' : m).trim() + '\n', fm => { fm.stage = 'seed'; fm.created = stampOf(plugin.clock()); fm.untitled = true; if (tags.length) fm.tags = tags; });
       const lui = view.lower?.data?.ui as IdeasUI | undefined;
       if (lui) {
         if (lui.ideaDate && lui.ideaDate !== date) lui.ideaDate = null;
@@ -102,24 +104,30 @@ export function createCapture({view, plugin}: {view: CompassView; plugin: Compas
       undo = () => plugin.writer.trash(path); label = `想法：${first}`;
     } else if (type === 'note') { undo = await appendDay('随手记', `- ${time} ${text.replace(/\n+/g, ' ')}`); label = `随手记：${text}`; view.ui.journalFollow = true; }
     else if (type === 'achievement' || type === 'gratitude') { const sec = type === 'achievement' ? '成就' : '感恩'; undo = await appendDay(sec, `- ${text.replace(/\n+/g, ' ')}`); label = `${sec}：${text}`; }
-    else { const path = unique(FOLDERS.projects, words); await plugin.writer.create(path, '---\n---\n'); await plugin.writer.frontmatter(path, fm => { fm.status = 'planned'; }); undo = () => plugin.writer.trash(path); label = `项目：${words}`; }
+    else { const path = unique(FOLDERS.projects, words); await safe.make(path, '---\n---\n', fm => { fm.status = 'planned'; }); undo = () => plugin.writer.trash(path); label = `项目：${words}`; }
     const u = undo;
     view.frame.feedback(label, u ? async () => { await u(); } : null, 'check');
   }
   function tokens(){ const v = $<HTMLInputElement>('#capture-input').value; setNodes($('#capture-tokens'), () => (v.match(TOKENS) || []).map(t => h('span', null, t))); }
-  async function submit(){ const input = $<HTMLInputElement>('#capture-input'), v = input.value; if (!v.trim()) { input.focus(); return; } input.value = ''; tokens(); open = false; render(); await save(v); }
+  async function submit(){
+    const input = $<HTMLInputElement>('#capture-input'), v = input.value; if (saving) return; if (!v.trim()) { input.focus(); return; }
+    saving = true; failed = ''; render();
+    try { await save(v); } catch (e) { failed = whyOf(e); console.error('[潮线] 记一笔没写成', e); }
+    saving = false; open = !!failed; if (!failed) input.value = ''; tokens(); render(); if (failed) input.focus();
+  }
 
   view.registerDomEvent(root, 'click', e => {
     const b = (e.target as Element).closest<HTMLElement>('button'); if (!b) return;
     if (b.id === 'capture-toggle') { e.stopPropagation(); toggle(); return; }
-    if (b.dataset.captureType) { e.stopPropagation(); type = b.dataset.captureType as CaptureType; render(); $('#capture-input').focus(); return; }
+    if (b.dataset.captureType) { e.stopPropagation(); if (saving) return; type = b.dataset.captureType as CaptureType; render(); $('#capture-input').focus(); return; }
     if (b.dataset.action === 'capture-save') { e.stopPropagation(); void submit(); }
   }, {capture: true});
   view.registerDomEvent(root, 'submit', e => { if ((e.target as Element).id === 'capture-form') { e.preventDefault(); e.stopImmediatePropagation(); void submit(); } }, {capture: true});
-  view.registerDomEvent(root, 'input', e => { if ((e.target as Element).id === 'capture-input') tokens(); });
+  view.registerDomEvent(root, 'input', e => { if ((e.target as Element).id !== 'capture-input') return; tokens(); if (failed && !$<HTMLInputElement>('#capture-input').value.trim()) { failed = ''; render(); } });
   view.registerDomEvent(root, 'keydown', e => { if (e.key === 'Escape' && open) { e.stopPropagation(); toggle(false); } });
   render();
   // 0.9.3：思索规划里点空着那天的虚线 +，打开“记录”（任务）并带上那天的日期，光标放在最前面
-  function openWith(text?: string){ open = true; type = 'task'; render(); const i = $<HTMLInputElement>('#capture-input'); i.value = text || ''; i.focus(); i.setSelectionRange(0, 0); }
+  function openWith(text?: string){ open = true; if (saving || failed) { render(); $('#capture-input').focus(); return; } type = 'task'; render(); // 没写成的字还在框里，不换掉
+    const i = $<HTMLInputElement>('#capture-input'); i.value = text || ''; i.focus(); i.setSelectionRange(0, 0); }
   return {toggle, openWith, get open(){ return open; }, save: (t: CaptureType, text: string) => { type = t; return save(text); }};
 }

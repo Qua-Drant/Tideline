@@ -27,12 +27,14 @@ interface Spec<T extends Entity> {
 interface Snap { title: string | undefined; fm: string; body: string; fmObj: Frontmatter; bodyObj: BodyParts }
 /** capture() 的结果 */
 type Capture = Record<EntityKind, Map<string, Snap>> & {config: string; configObj: Frontmatter; quarter: string; quarterObj: {text: string} & Frontmatter};
-/** 任务、项目里引用别的条目的键（renameRefs 换 id 用） */
-type RefKey = 'projectId' | 'parentId' | 'peopleIds' | 'goalIds' | 'ideaIds' | 'literatureIds';
+/** 任务、项目、目标、想法、文献、书籍里引用别的条目的键（renameRefs 换 id 用） */
+type RefKey = 'projectId' | 'parentId' | 'peopleIds' | 'goalIds' | 'ideaIds' | 'literatureIds' | 'projectIds';
 /** 给属性块写链接的函数（按 id 找条目，写成 [[文件名]]） */
-type Links = (arr: Entity[], ids: string[] | undefined, k?: 'title' | 'name') => string[];
+type Links = (arr: Entity[], ids: string[] | undefined) => string[];
 
 const link = (t: string | null | undefined) => t ? `[[${t}]]` : null;
+/** 链接里写的名称：笔记实际的文件名（还没定路径的新条目退回标题或名字） */
+const fileName = (x: Entity | undefined): string | null => !x ? null : x.id.includes('/') ? baseOf(x.id) : x.title || x.name || null;
 // 里程碑写回：title/state 之外，这一站在笔记里手写的其余字段（extra，只来自笔记）原样带上；页面在内存里插值的参考日期（st.date）不写
 const milestoneOut = (s: ModelStation) => ({title: s.title, state: s.state, ...s.extra});
 /** 按差量写回的链接列表键：哪一类条目的哪个键，链接指向哪一类条目 */
@@ -60,24 +62,25 @@ export const setBody = (text: string, body: string): string => keepEol(text, s =
 
 // 每类实体：存在哪个文件夹、属性怎么从 d 里的条目算出来、正文的哪些部分归它
 function specs(d: Model): Record<EntityKind, Spec<Entity>>{
-  const title = (arr: Entity[], id: string | null | undefined, k: 'title' | 'name' = 'title') => arr.find(x => x.id === id)?.[k] || null;
-  // 链接写文件名（和标题一样，除了 Zotero 导进来的文献：文件名是 citekey）
-  const links: Links = (arr, ids, k = 'title') => (ids || []).map(id => { const x = arr.find(y => y.id === id); return link(x?.source === 'zotero' && String(id).includes('/') ? baseOf(id) : title(arr, id, k)); }).filter(Boolean) as string[];
+  const file = (arr: Entity[], id: string | null | undefined) => fileName(arr.find(x => x.id === id));
+  const links: Links = (arr, ids) => (ids || []).map(id => link(file(arr, id))).filter(Boolean) as string[];
+  // 想法的来源记的是名字：是哪个项目、目标的标题就写它的文件名，别的照写
+  const origin = (t: string) => fileName(d.projects.find(x => x.title === t) || d.goals.find(x => x.title === t)) || t;
   return {
     // 0.8：目标（放在最前：新目标的笔记先建好，项目里的链接再指过去）（每周计划投入、状态、截止日期；正文不归插件管）
     goals: {folder: FOLDERS.goals, fm: (g: ModelGoal) => ({planned: g.planned || 0, status: g.status && g.status !== 'active' ? g.status : null, due: g.due || null,
       resume: g.status === 'paused' ? g.resumeDate || null : null, completed: g.status === 'done' ? g.completed || null : null}), body: () => ({})},
     // 0.9：人物（放在任务、项目之前：新人物的笔记先建好，链接再指过去）。initial 头像字、cadence 每隔几天联系；正文只管 ## 记录
     people: {folder: FOLDERS.people, nameKey: 'name', fm: (p: ModelPerson) => ({initial: p.initial, cadence: p.cadence || null}), body: (p: ModelPerson) => ({log: {'记录': (p.history || []).map(h => `- ${h.date ? h.date + ' ' : ''}${h.text}`)}})},
-    tasks: {folder: FOLDERS.tasks, fm: (t: ModelTask) => ({status: t.status, scheduled: t.date || null, project: t.projectId ? link(title(d.projects, t.projectId)) : null, list: t.listId || null,
-      people: links(d.people, t.peopleIds, 'name'), priority: t.priority || 'medium', discuss: t.discuss || null, repeat: t.repeat || null, focus: t.focus || null, completed: t.status === 'done' ? t.completed || null : null,
-      order: Number.isFinite(t.order) ? t.order : null, parent: t.parentId ? link(title(d.tasks, t.parentId)) : null, pinned: t.pinned ? true : null,
+    tasks: {folder: FOLDERS.tasks, fm: (t: ModelTask) => ({status: t.status, scheduled: t.date || null, project: t.projectId ? link(file(d.projects, t.projectId)) : null, list: t.listId || null,
+      people: links(d.people, t.peopleIds), priority: t.priority || 'medium', discuss: t.discuss || null, repeat: t.repeat || null, focus: t.focus || null, completed: t.status === 'done' ? t.completed || null : null,
+      order: Number.isFinite(t.order) ? t.order : null, parent: t.parentId ? link(file(d.tasks, t.parentId)) : null, pinned: t.pinned ? true : null,
       tags: t.example ? [...new Set(['example', ...(t.tags || [])])] : (t.tags || []), time: t.time || null, remind: t.time && t.remind ? t.remind : null, mode: t.mode === 'checklist' ? 'checklist' : null, comments: t.comments || []}),
       body: (t: ModelTask) => ({all: t.markdown ?? t.description ?? ''})},
-    projects: {folder: FOLDERS.projects, fm: (p: ModelProject) => ({status: p.status, due: p.due || null, resume: p.resume || null, completed: p.completed || null, goals: links(d.goals, p.goalIds), people: links(d.people, p.peopleIds, 'name'),
+    projects: {folder: FOLDERS.projects, fm: (p: ModelProject) => ({status: p.status, due: p.due || null, resume: p.resume || null, completed: p.completed || null, goals: links(d.goals, p.goalIds), people: links(d.people, p.peopleIds),
       ideas: links(d.ideas, p.ideaIds), literature: links(d.literature, p.literatureIds), milestones: (p.stations || []).map(milestoneOut)}),
       body: (p: ModelProject) => ({lead: p.description || ''})},
-    ideas: {folder: FOLDERS.ideas, fm: (i: ModelIdea) => ({stage: i.stage, review: i.review || null, tags: i.tags?.length ? [...new Set([i.tag, ...i.tags].filter(Boolean))] : i.tag ? [i.tag] : [], source: i.source ? link(i.source) : null, created: i.created || null, untitled: i.untitled || null, pinned: i.pinned || null}),
+    ideas: {folder: FOLDERS.ideas, fm: (i: ModelIdea) => ({stage: i.stage, review: i.review || null, tags: i.tags?.length ? [...new Set([i.tag, ...i.tags].filter(Boolean))] : i.tag ? [i.tag] : [], source: i.source ? link(origin(i.source)) : null, created: i.created || null, untitled: i.untitled || null, pinned: i.pinned || null}),
       body: (i: ModelIdea) => ({all: i.body || ''})},
     literature: {folder: FOLDERS.literature, fm: (x: ModelLibraryItem) => libFm(d, 'literature', x, links), body: (x: ModelLibraryItem) => libBody(d, 'literature', x)},
     books: {folder: FOLDERS.books, fm: (x: ModelLibraryItem) => libFm(d, 'book', x, links), body: (x: ModelLibraryItem) => libBody(d, 'book', x)},
@@ -116,17 +119,15 @@ export function mergeLinks(cur: unknown, want: string[], had: string[], {names =
 
 // Z1：LINK_KEYS 里的链接列表（项目的目标、人物、想法、文献，任务的人物，文献与书籍的项目）不整表重写，只增删这次变了的那几条链接。
 // 笔记里解析不到的链接（改过名的、指向别处的、已删掉的、没加引号成了嵌套数组的）、纯文本、别名与路径写法、原有顺序都原样留着；单个字符串的值只在真有增删时才变成数组。
-// 认一条原值是不是指向某个条目：按链接里的名称（去掉 [[ ]]、别名、标题锚点、路径）比对这个条目的标题和文件名（Zotero 文献的文件名是 citekey）。
+// 认一条原值是不是指向某个条目：按链接里的名称（去掉 [[ ]]、别名、标题锚点、路径）比对这个条目的文件名（Zotero 文献的文件名是 citekey，也认标题）。
 // 删掉的原值记下原写法（spelled），5 秒撤销加回来时按原写法、原位置放回。
 // keep：调用方要求原样留着的原值，既不当成某个条目的链接，也不删（MCP 用它护住没有返回给调用方的链接）。
 function linkMerges(d: Model, kind: EntityKind, path: string, spelled: Map<string, string>, keep?: KeepLink): Record<string, Merge>{
   const keys = LINK_KEYS[kind] || {}, out: Record<string, Merge> = {};
   for (const [key, target] of Object.entries(keys)) {
-    const arr = (d[target] || []) as Entity[], nameKey = target === 'people' ? 'name' : 'title', memo = path + '\0' + key + '\0';
-    // 指向同一条目的所有名称：链接本身的名称，加上生成这条链接的条目的标题与文件名
-    const names = (l: string) => { const n = linkName(l) || '', s = new Set([n]);
-      for (const x of arr) { const own = x.source === 'zotero' && x.id.includes('/') ? baseOf(x.id) : x[nameKey]; if (own === n) { if (x[nameKey]) s.add(x[nameKey]); if (x.id.includes('/')) s.add(baseOf(x.id)); } }
-      return s; };
+    const arr = (d[target] || []) as Entity[], memo = path + '\0' + key + '\0';
+    // 指向同一条目的所有名称：链接本身的名称（就是文件名），Zotero 文献另有标题。别的条目只认文件名：刚新建的和原来那篇同名时，标题一样，是两条
+    const names = (l: string) => { const n = linkName(l) || '', s = new Set([n]); for (const x of arr) if (x.source === 'zotero' && x.title && baseOf(x.id) === n) s.add(x.title); return s; };
     out[key] = (cur, want, had) => mergeLinks(cur, want, had, {names, keep: r => !!keep?.(path, key, r), spelled, memo});
   }
   return out;
@@ -224,18 +225,32 @@ export function createPersist(writer: Writer, {keep, ...news}: IdeaNews & {keep?
       if (!last) { last = capture(d); return 0; }
       for (const path of safe.left()) await safe.mend(path, d.people.some(x => x.id === path) && !last.people.has(path)).catch(() => undefined); // 上次其实写成了的，先记进旧快照，下面就不再写
       for (const x of d.people) if (x.id.includes('/') && !last.people.has(x.id) && safe.taken(x.id)) another(d, x); // 上次那篇不能接着用的新人物，先换好名字，别处的链接才指向新的这篇
-      const previous = last, now = capture(d), S = specs(d), jobs: Job[] = [], trash = d.trash ??= new Set(), trashed = new Set<string>(), kept = new Set<string>();
+      const previous = last, S = specs(d), jobs: Job[] = [], trash = d.trash ??= new Set(), trashed = new Set<string>(), kept = new Set<string>();
+      // 先定下这次新建与改名的实际路径，再建快照并比较：引用它们的笔记直接按最终文件名写出链接
+      const claimed = new Set<string>(), created = new Set<Entity>(), moved = new Map<Entity, string>(), movedFrom = new Set<string>();
       for (const [kind, s] of Object.entries(S) as [EntityKind, Spec<Entity>][]) {
-        const before = last[kind], after = now[kind];
+        const before = previous[kind], nameKey = s.nameKey || 'title';
         for (const x of (d[kind] || []) as Entity[]) {
-          const id = x.id, a = after.get(id)!, b = before.get(id);
-          if (!b) { // 新条目：建笔记，id 换成路径（界面状态里引用旧 id 的地方一并换掉）
+          const id = x.id, title = x[nameKey], b = before.get(id);
+          if (!b) { // 新条目：先定路径，id 换成路径（界面状态里引用旧 id 的地方一并换掉）
             // 想法另外要避开：模型里别的想法占着的路径，和上次撞了名的；自己留下半份的地方可以接着用
-            const idea = kind === 'ideas', taken = (p: string) => jobs.some(j => j.path === p) || (idea ? (p !== id && after.has(p)) || unmade.get(p)?.why === CLASH || (unmade.get(p)?.left === undefined && !!writer.exists?.(p)) : kind === 'people' ? safe.taken(p) : !!writer.exists?.(p));
-            let path = id.includes('/') ? id : `${s.folder}/${clean(a.title)}.md`, n = 2;
-            if (!id.includes('/') || idea) while (taken(path)) path = `${s.folder}/${clean(a.title)} ${n++}.md`;
-            renameRefs(d, id, path); x.id = path; if (idea && id !== path) news.moved?.(id, path); // 在动笔之前就说：正在写、没写成的时候，页面上的按钮也要认得
-            if (idea) { const left = unmade.get(path)?.left; unmade.set(path, {why: ''}); jobs.push({path, run: () => makeIdea(path, a, () => { previous.ideas.set(path, a); news.made?.(path); }, left)}); continue; } // 写成的记进旧快照：这次别的笔记失败，下次也不会再写它
+            const idea = kind === 'ideas', taken = (p: string) => claimed.has(p) || (idea ? d.ideas.some(y => y !== x && y.id === p) || unmade.get(p)?.why === CLASH || (unmade.get(p)?.left === undefined && !!writer.exists?.(p)) : kind === 'people' ? safe.taken(p) : !!writer.exists?.(p));
+            let path = id.includes('/') ? id : `${s.folder}/${clean(title)}.md`, n = 2;
+            if (!id.includes('/') || idea) while (taken(path)) path = `${s.folder}/${clean(title)} ${n++}.md`;
+            claimed.add(path); created.add(x); renameRefs(d, id, path); x.id = path; if (idea && id !== path) news.moved?.(id, path); // 在动笔之前就说：正在写、没写成的时候，页面上的按钮也要认得
+            continue;
+          }
+          // Zotero 导进来的文献不改文件名（Zotero Integration 按 citekey 找回这篇笔记）；没有标题的想法，文件名不跟着内容变
+          if (title !== b.title && id.includes('/') && x.source !== 'zotero' && !x.untitled) { const to = `${s.folder}/${clean(title)}.md`; if (!claimed.has(to) && !writer.exists?.(to)) { claimed.add(to); moved.set(x, id); movedFrom.add(id); renameRefs(d, id, to); x.id = to; if (kind === 'ideas') news.moved?.(id, to); } }
+        }
+      }
+      const now = capture(d);
+      for (const [kind] of Object.entries(S) as [EntityKind, Spec<Entity>][]) {
+        const before = previous[kind], after = now[kind];
+        for (const x of (d[kind] || []) as Entity[]) {
+          const path = x.id, a = after.get(path)!;
+          if (created.has(x)) {
+            if (kind === 'ideas') { const left = unmade.get(path)?.left; unmade.set(path, {why: ''}); jobs.push({path, run: () => makeIdea(path, a, () => { previous.ideas.set(path, a); news.made?.(path); }, left)}); continue; } // 写成的记进旧快照：这次别的笔记失败，下次也不会再写它
             if (kind === 'people') { const made = (at: Capture) => { at.people.set(path, {...a, body: snap({}), bodyObj: {}}); }; jobs.push({path, run: async () => {
               try { await safe.make(path, '---\n---\n', fm => applyFm(fm, a.fmObj, {}, linkMerges(d, kind, path, spelled, keep)), () => made(last!), true); }
               catch (e) { const was = renamed.get(path); if (was && !writer.exists?.(path)) { renameRefs(d, path, was.id); x.id = was.id; x.name = was.name; renamed.delete(path); } throw e; }
@@ -244,10 +259,9 @@ export function createPersist(writer: Writer, {keep, ...news}: IdeaNews & {keep?
             jobs.push({path, run: () => writer.create(path, '---\n---\n').then(() => writer.frontmatter(path, fm => applyFm(fm, a.fmObj, {}, linkMerges(d, kind, path, spelled, keep))).then(() => writeBody(writer, path, a.bodyObj, null)))});
             continue;
           }
+          const from = moved.get(x), b = before.get(from ?? path)!;
           const wrote = (part: Partial<Snap>, at = previous) => { if (kind === 'people') at.people.set(x.id, {...at.people.get(x.id)!, ...part}); };
-          // Zotero 导进来的文献不改文件名（Zotero Integration 按 citekey 找回这篇笔记）；没有标题的想法，文件名不跟着内容变
-          if (a.title !== b.title && id.includes('/') && x.source !== 'zotero' && !x.untitled) { const to = `${s.folder}/${clean(a.title)}.md`; if (!writer.exists?.(to)) { jobs.push({path: id, run: () => kind === 'people' ? movePerson(d, x, id, to, previous) : writer.rename(id, to)}); renameRefs(d, id, to); x.id = to; if (kind === 'ideas') news.moved?.(id, to); } }
-          const path = x.id;
+          if (from) jobs.push({path: from, run: () => kind === 'people' ? movePerson(d, x, from, path, previous) : writer.rename(from, path)});
           // 改名没成的人物编号退回去了（movePerson），所以动笔时再看 x.id
           if (a.fm !== b.fm) jobs.push({path, run: async () => { const fn = (fm: Frontmatter) => applyFm(fm, a.fmObj, b.fmObj, linkMerges(d, kind, path, spelled, keep)); const part = {fm: a.fm, fmObj: a.fmObj};
             // 写没写进去说不准的那几个属性，旧快照里当作不知道，下次照模型再写一遍（改回原样的也写）
@@ -257,7 +271,7 @@ export function createPersist(writer: Writer, {keep, ...news}: IdeaNews & {keep?
         }
         // P2-10：只删显式登记过的（d.trash，见 trash.ts），且不在撤销期（hold）里。只是从数组里消失、没登记的不删笔记，快照里也留着
         if (kind === 'tasks' || kind === 'goals' || kind === 'people') for (const id of before.keys()) {
-          if (after.has(id)) continue;
+          if (after.has(id) || movedFrom.has(id)) continue;
           if (id.includes('/') && trash.has(id) && !hold?.has(id)) { trashed.add(id); jobs.push({path: id, run: () => writer.trash(id)}); }
           else kept.add(id);
         }
@@ -273,7 +287,7 @@ export function createPersist(writer: Writer, {keep, ...news}: IdeaNews & {keep?
       if (now.quarter !== last.quarter) { const q = `${FOLDERS.quarters}/${d.clock.date.slice(0, 4)}-Q${Math.floor((Number(d.clock.date.slice(5, 7)) - 1) / 3) + 1}.md`, {text, ...fmA} = now.quarterObj, {text: textB, ...fmB} = last.quarterObj;
         jobs.push({path: q, run: async () => { await writer.frontmatter(q, fm => applyFm(fm, fmA, fmB)); if (text !== textB) await writer.body(q, s => setLead(s, text)); }}); }
       if (!jobs.length) { last = keepHeld(now); return 0; }
-      last = keepHeld(capture(d));
+      last = keepHeld(now);
       const failed: string[] = [];
       for (const j of jobs) { try { await j.run(); } catch (e) { failed.push(j.path); console.error('[潮线] 写回失败', j.path, e); } }
       if (failed.length) { last = previous; throw new Error('写回失败：' + failed.join('、')); } // 删除失败的仍留在队列里，下次重试
@@ -314,12 +328,12 @@ function editLogLF(text: string, title: string, before: string[], after: string[
 }
 function renameRefs(d: Model, from: string, to: string){
   for (const [k, v] of Object.entries(d.ui)) { if (v === from) d.ui[k] = to; else if (v && typeof v === 'object' && (v as {id?: unknown}).id === from) (v as {id?: unknown}).id = to; }
-  // 任务、项目里引用别的条目的键（单个 id 或 id 数组）
-  for (const arr of [d.tasks, d.projects] as Partial<Record<RefKey, string | string[] | null>>[][]) for (const x of arr || []) for (const key of ['projectId', 'parentId', 'peopleIds', 'goalIds', 'ideaIds', 'literatureIds'] as const) {
+  // 任务、项目、目标、想法、文献、书籍里引用别的条目的键（单个 id 或 id 数组）
+  for (const arr of [d.tasks, d.projects, d.goals, d.ideas, d.literature, d.books] as Partial<Record<RefKey, string | string[] | null>>[][]) for (const x of arr || []) for (const key of ['projectId', 'parentId', 'peopleIds', 'goalIds', 'ideaIds', 'literatureIds', 'projectIds'] as const) {
     if (x[key] === from) x[key] = to; else if (Array.isArray(x[key])) x[key] = x[key].map(y => y === from ? to : y); }
   for (const v of d.savedViews || []) if (v.filter?.id === from) v.filter.id = to;
 }
 function filterOut(d: Model, f: SavedViewFilter){
-  const t = (arr: Entity[], k: 'title' | 'name' = 'title') => link(arr.find(x => x.id === f.id)?.[k]);
-  return f.kind === 'project' ? {kind: 'project', project: t(d.projects)} : f.kind === 'person' ? {kind: 'person', person: t(d.people, 'name')} : f.kind === 'list' ? {kind: 'list', list: f.id} : {kind: f.kind};
+  const t = (arr: Entity[]) => link(fileName(arr.find(x => x.id === f.id)));
+  return f.kind === 'project' ? {kind: 'project', project: t(d.projects)} : f.kind === 'person' ? {kind: 'person', person: t(d.people)} : f.kind === 'list' ? {kind: 'list', list: f.id} : {kind: f.kind};
 }

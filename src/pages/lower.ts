@@ -12,6 +12,7 @@ import {createThought} from './thought.ts';
 import {createAI} from './ai.ts';
 import {buildModel} from '../data/model.ts';
 import {createPersist} from '../data/persist.ts';
+import {doubtText} from '../data/safe-write.ts';
 import {FOLDERS} from '../data/index.ts';
 import {completeTask, reopenTask} from '../data/complete.ts';
 import {dropTasks} from '../data/trash.ts';
@@ -93,9 +94,10 @@ export function createLower(view: CompassView){
     writing = persist.commit(d, {hold}).then(n => {
       if (started === revision) dirty = false;
       if (n) view.perf.writes = (view.perf.writes || 0) + n;
+      const doubt = doubtText(persist.doubts(true)); if (doubt) view.frame.feedback(doubt);
       return n;
     }).catch((error: Error) => {
-      view.frame.feedback(error.message + '，下次操作时重试');
+      const doubt = doubtText(persist.doubts()); view.frame.feedback(error.message + '，下次操作时重试' + (doubt && '。' + doubt));
       throw error;
     }).finally(() => {
       writing = null;

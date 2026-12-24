@@ -68,8 +68,8 @@ export function aiProviders(plugin: CompassPlugin){
   return out;
 }
 export const providerName = (plugin: CompassPlugin, id: string): string => id === 'custom' ? (plugin.settings.ai?.providers?.custom?.name || '').trim() || PRESETS.custom.name : PRESETS[id]?.name || id;
-// 接入程序的版本提醒（ai/versions.ts）：按最近一次握手报的版本。设置的供应商卡和指引页都用；点了“知道了”，这一版两处都不再提
-export const versionNoticeOf = (plugin: CompassPlugin, id: string): VersionNotice | null => { const st = plugin.ai?.status?.[id]; return st?.ok ? versionNotice(plugin.aiProviderInfo(id), providerName(plugin, id), st.version, plugin.settings.ai?.providers?.[id]) : null; };
+// 接入程序的版本提醒（ai/versions.ts）：按最近一次握手报的版本。设置的供应商卡和指引页都用；点了“知道了”，这一版两处都不再提。关着的那家不提
+export const versionNoticeOf = (plugin: CompassPlugin, id: string): VersionNotice | null => { const st = plugin.ai?.status?.[id], conf = plugin.settings.ai?.providers?.[id]; return st?.ok && conf?.on ? versionNotice(plugin.aiProviderInfo(id), providerName(plugin, id), st.version, conf) : null; };
 export function dismissVersionNotice(plugin: CompassPlugin, id: string): boolean{
   const n = versionNoticeOf(plugin, id), conf = plugin.settings.ai?.providers?.[id]; if (!n || !conf) return false;
   conf.versionSeen = [...(Array.isArray(conf.versionSeen) ? conf.versionSeen : []), n.key]; return true;

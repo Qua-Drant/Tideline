@@ -13,7 +13,7 @@
 //   读取和搜索由插件按当时的名单判断，不碰“读取前先问”的位置就直接放行，不出卡片；不读写文件也不运行命令的工具按名字决定（policy.ts 的 decideClaude）。
 // 只在电脑上用（插件本身 isDesktopOnly）。测试工具里换成 harness/fake-claude.js。
 import {decide, decideClaude, folder, locate, ownHelper, readSpots, targets} from './policy.ts';
-import {claimOf, commandOf, editorClaim, given, merge, toolOf} from './tool-files.ts';
+import {claimOf, commandsOf, editorClaim, given, merge, toolOf} from './tool-files.ts';
 import {FOLDERS} from '../data/index.ts';
 import type {OwnHelper} from './policy.ts';
 import type {PolicyLists} from '../data/types.ts';
@@ -38,7 +38,7 @@ interface ChildProcessModule {
   spawn(command: string, args: string[], options: {cwd?: string; env?: NodeEnv; shell?: boolean; windowsHide: boolean; stdio: ['pipe', 'pipe', 'pipe'] | 'ignore'}): NodeChildProcess;
   execFileSync(file: string, args: string[], options: {encoding: 'utf8'; timeout: number; windowsHide: boolean}): string;
 }
-interface FsModule { existsSync(path: string): boolean; readFileSync(path: string, encoding: 'utf8'): string; readdirSync(path: string, options: {withFileTypes: true}): {name: string; isDirectory(): boolean; isSymbolicLink(): boolean}[]; lstatSync: (path: string) => unknown; realpathSync: {(path: string): string; native(path: string): string} }
+interface FsModule { existsSync(path: string): boolean; readFileSync(path: string, encoding: 'utf8'): string; openSync(path: string, flags: 'r'): number; readSync(fd: number, into: Uint8Array, offset: number, length: number, position: null): number; closeSync(fd: number): void; statSync(path: string): {isDirectory(): boolean}; readdirSync(path: string, options: {withFileTypes: true}): {name: string; isDirectory(): boolean; isSymbolicLink(): boolean}[]; lstatSync: (path: string) => unknown; realpathSync: {(path: string): string; native(path: string): string} }
 interface PathModule { join(...parts: string[]): string }
 interface OsModule { homedir(): string }
 declare const process: {platform: string; env: NodeEnv};
@@ -52,9 +52,9 @@ const npm = (pkg: string, ...tested: string[]) => ({install: `npm install -g ${p
 // 各家的预设：启动命令、安装与登录办法、测过的版本、API 密钥用的环境变量
 export const PRESETS: Record<string, ProviderPreset> = {
   claude: {name: 'Claude Agent', vendor: 'Anthropic', command: 'claude-agent-acp', args: [], ...npm('@agentclientprotocol/claude-agent-acp', '0.94.0', '0.119.2'), login: 'claude auth login', keyEnv: 'ANTHROPIC_API_KEY', claudeRules: true, askMode: 'default'},
-  codex: {name: 'Codex', vendor: 'OpenAI', command: 'codex-acp', args: [], ...npm('@agentclientprotocol/codex-acp', '2.2.2'), login: 'codex login', keyEnv: 'OPENAI_API_KEY', askMode: 'read-only'},
-  antigravity: {name: 'Antigravity', vendor: 'Google', command: 'agy', args: ['acp'], install: 'curl -fsSL https://antigravity.google/cli/install.sh | bash', installWin: 'irm https://antigravity.google/cli/install.ps1 | iex', tested: ['1.6.1', '1.6.4'], latestOnly: true, login: 'agy acp --login', keyEnv: 'GEMINI_API_KEY', keyAuthMethod: 'gemini-api-key', askMode: 'default'},
-  codebuddy: {name: 'CodeBuddy', vendor: '腾讯云', command: 'codebuddy', args: ['--acp'], ...npm('@tencent-ai/codebuddy-code', '2.191.6'), login: 'codebuddy', keyEnv: 'CODEBUDDY_API_KEY', askMode: 'default'},
+  codex: {name: 'Codex', vendor: 'OpenAI', command: 'codex-acp', args: [], ...npm('@agentclientprotocol/codex-acp', '2.2.2'), connectOnly: true, login: 'codex login', keyEnv: 'OPENAI_API_KEY', askMode: 'read-only'},
+  antigravity: {name: 'Antigravity', vendor: 'Google', command: 'agy', args: ['acp'], install: 'curl -fsSL https://antigravity.google/cli/install.sh | bash', installWin: 'irm https://antigravity.google/cli/install.ps1 | iex', tested: ['1.6.1', '1.6.4'], connectOnly: true, latestOnly: true, login: 'agy acp --login', keyEnv: 'GEMINI_API_KEY', keyAuthMethod: 'gemini-api-key', askMode: 'default'},
+  codebuddy: {name: 'CodeBuddy', vendor: '腾讯云', command: 'codebuddy', args: ['--acp'], ...npm('@tencent-ai/codebuddy-code', '2.191.6'), connectOnly: true, login: 'codebuddy', keyEnv: 'CODEBUDDY_API_KEY', askMode: 'default'},
   // DeepSeek Harness：官方 README 没写安装命令、也没写 API 密钥的环境变量名。不给可复制的安装命令；
   // 密钥变量名按惯例填 DEEPSEEK_API_KEY，但标明未验证（unverified 里的话会显示在设置的供应商卡上）
   deepseek: {name: 'DeepSeek Harness', vendor: 'DeepSeek', command: 'dsh', args: ['--profile', 'acp'], install: '', login: '', keyEnv: 'DEEPSEEK_API_KEY',
@@ -334,13 +334,23 @@ function claudeNote(cwd: string): string{
     '- 交给子代理做这些事时，把上面几条写进给它的说明里。',
     '有的位置读之前会先问使用者；没有同意的，不要换别的办法去读。'].join('\n');
 }
-// 使用者自己写的子代理：仓库和它上面各级文件夹的 .claude/agents，以及 Claude 配置文件夹的 agents，连子文件夹。读不出来时为 null
+// 使用者自己写的子代理：仓库和它上面各级文件夹的 .claude/agents，以及 Claude 配置文件夹的 agents，连子文件夹。读不出来时为 null。
+// 这里是同步读，不能卡住界面：每份只读开头 HELPER_BYTES 字节，一共只看 HELPER_ITEMS 项（文件、文件夹都算）。到了上限还没看完，也是读不出来
+const HELPER_BYTES = 16384, HELPER_ITEMS = 1000;
 function ownHelpers(cwd: string): OwnHelper[] | null{
-  const io = fs(), join = (...parts: string[]) => pathm().join(...parts), out: OwnHelper[] = [], dirs = new Set([join(process.env.CLAUDE_CONFIG_DIR || join(os().homedir(), '.claude'), 'agents')]);
+  const io = fs(), join = (...parts: string[]) => pathm().join(...parts), out: OwnHelper[] = [], seen = new Set<string>(), dirs = new Set([join(process.env.CLAUDE_CONFIG_DIR || join(os().homedir(), '.claude'), 'agents')]);
+  let items = 0;
+  // 没有这个文件夹，或链接指着的东西已经没有了：当作没有。其余的错误都算读不出来
+  const unlessGone = <T>(f: () => T): T | null => { try { return f(); } catch (e) { if (['ENOENT', 'ENOTDIR'].includes((e as ConnError).code || '')) return null; throw e; } };
+  const read = (at: string): OwnHelper | null => { const fd = io.openSync(at, 'r'), bytes = new Uint8Array(HELPER_BYTES); let n = 0;
+    try { for (let got = 1; got && n < bytes.length; n += got) got = io.readSync(fd, bytes, n, bytes.length - n, null); } finally { io.closeSync(fd); }
+    return ownHelper(new TextDecoder().decode(bytes.subarray(0, n)), n === bytes.length); };
   const walk = (dir: string, deeper: number): void => {
-    let inside: ReturnType<FsModule['readdirSync']>; try { inside = io.readdirSync(dir, {withFileTypes: true}); } catch (e) { if (['ENOENT', 'ENOTDIR'].includes((e as ConnError).code || '')) return; throw e; }
-    for (const x of inside) { const at = join(dir, x.name), file = /\.md$/i.test(x.name) && !x.isDirectory();
-      if (file) { const one = ownHelper(io.readFileSync(at, 'utf8')); if (one) out.push(one); } else if (x.isDirectory() || x.isSymbolicLink()) { if (!deeper) throw new Error('文件夹套得太深：' + at); walk(at, deeper - 1); } }
+    // 按实际位置记下看过的文件夹：链接绕回来的、几个链接指着同一处的，只看一次
+    const real = unlessGone(() => io.realpathSync(dir)); if (real === null || seen.has(real)) return; seen.add(real);
+    for (const x of unlessGone(() => io.readdirSync(dir, {withFileTypes: true})) || []) { if (++items > HELPER_ITEMS) throw new Error('要看的太多：' + dir);
+      const at = join(dir, x.name), folder = x.isSymbolicLink() ? unlessGone(() => io.statSync(at).isDirectory()) : x.isDirectory();
+      if (folder) { if (!deeper) throw new Error('文件夹套得太深：' + at); walk(at, deeper - 1); } else if (folder === false && /\.md$/i.test(x.name)) { const one = unlessGone(() => read(at)); if (one) out.push(one); } }
   };
   try {
     for (const root of new Set([cwd, io.realpathSync(cwd)])) for (let at = root.replace(/\\/g, '/').replace(/\/+$/, ''), was = ''; at && at !== was && !/^\/\/[^/]*$/.test(at); was = at, at = at.replace(/\/[^/]*$/, '')) dirs.add(join(at + '/', '.claude', 'agents'));
@@ -361,7 +371,7 @@ function canonical<T extends AcpToolCall | AcpSessionUpdate>(tc: T, name: string
 export function asTool(tc: AcpToolCall | AcpSessionUpdate): NormalizedTool{
   const raw = tc.rawInput || {}, name = tc._meta?.claudeCode?.toolName || tc.name || '', loc = tc.locations?.[0]?.path, diff = ((tc.content || []) as AcpContentItem[]).find(c => c.type === 'diff');
   const file = [raw.file_path, raw.path, raw.notebook_path, diff?.path, loc, raw.Path, raw.filePath, raw.TargetFile, raw.target_file, raw.AbsolutePath].find(given);
-  if (tc.kind === 'execute' || /^(Bash|PowerShell|shell|exec)/i.test(name) || /^(run_command|execute_command)$/i.test(name)) return {tool: 'Bash', input: {command: commandOf(raw) || tc.title || ''}};
+  if (tc.kind === 'execute' || /^(Bash|PowerShell|shell|exec)/i.test(name) || /^(run_command|execute_command)$/i.test(name)) return {tool: 'Bash', input: {command: commandsOf(raw)[0] || tc.title || ''}};
   if (tc.kind === 'edit' || tc.kind === 'delete' || tc.kind === 'move' || /^(Write|Edit|MultiEdit|NotebookEdit)$/.test(name) || /^(write_file|write_to_file|edit_file|replace_file_content|multi_replace_file_content)$/i.test(name)) return {tool: /^(Write|Edit|MultiEdit|NotebookEdit)$/.test(name) ? name : 'Write', input: {...raw, file_path: file, ...(raw.content === undefined && raw.Content !== undefined ? {content: raw.Content} : {})}, diff};
   if (tc.kind === 'search' || /^(Grep|Glob|LS)$/.test(name) || /^(grep_search|find_by_name|list_dir|search_files)$/i.test(name)) return {tool: /^(Grep|Glob|LS)$/.test(name) ? name : 'Grep', input: {...raw, path: [raw.path, loc, raw.SearchPath, raw.DirectoryPath, raw.directory, raw.dir, raw.Path].find(given) ?? ''}};
   if (tc.kind === 'read' || name === 'Read' || /^(read_file|view_file)$/i.test(name)) return {tool: 'Read', input: {file_path: file}};
@@ -546,21 +556,23 @@ export function createAcpSession({provider, cwd, model, effort, mode, lists, cur
       for (const p of new Set([...(search ? [] : own), ...paths])) if (!done.has(p)) more(kind === 'write' ? 'Write' : kind === 'search' ? 'LS' : 'Read', kind === 'search' ? {path: p} : {file_path: p}, kind !== main);
     }
     for (const d of diffs) (given(d.path) ? at.get(d.path) : files[0])?.changes.push(d);
-    if (all.claims.includes('shell')) ps.push(judge('Bash', {command: all.command || ''}).p);
+    if (all.claims.includes('shell')) ps.push(judge('Bash', {command: all.commands.join('\n')}).p);
     if (all.claims.includes('mcp')) ps.push({decision: 'ask', reason: '使用外部工具（MCP）', kind: first.p.kind}); else if (main === 'write' && !own.length && !paths.length) ps.push({decision: 'deny', reason: '没有写明要改哪个文件', kind: 'write'});
     if (all.gap || (all.loose && paths.length > 1)) ps.push({decision: main === 'write' ? 'deny' : 'ask', reason: '有一处没有写明是哪个文件', kind: first.p.kind});
     const top = Math.max(...ps.map(x => RANK[x.decision])), worst = ps.filter(x => RANK[x.decision] === top), folders = [...new Set(ps.flatMap(x => x.folders || []))];
-    // 说法互相矛盾的，照改文件出卡片，不给“这次对话都允许”
-    const p = {...worst[0], ...(kinds.length > 1 ? {kind: first.p.kind, folders: undefined} : ps.length > 1 && folders.length ? {folders} : {})};
-    return {p: files.length < 2 ? p : {...p, reason: [...new Set(worst.map(x => x.reason).filter(Boolean))].join('；'), paths: files.map(f => f.path)}, input: first.input, spots, files, moved: first.moved};
+    // 说法互相矛盾的，照改文件出卡片。矛盾的，还要运行命令或用外部工具的，都不给“这次对话都允许”
+    const outside = all.claims.includes('mcp'), once = kinds.length > 1 || outside || all.claims.includes('shell');
+    const p = {...worst[0], ...(kinds.length > 1 ? {kind: first.p.kind} : {}), ...(once ? {folders: undefined} : ps.length > 1 && folders.length ? {folders} : {})};
+    return {p: files.length < 2 && !outside ? p : {...p, reason: [...new Set(worst.map(x => x.reason).filter(Boolean))].join('；'), ...(files.length < 2 ? {} : {paths: files.map(f => f.path)})}, input: first.input, spots, files, moved: first.moved};
   }
 
   const unsaid = (now: SearchClaim[], said: SearchClaim[]) => now.filter(s => !said.some(x => x.tool === s.tool && x.pattern === s.pattern && x.path === s.path));
-  // 等回答的这段时间里，同一个编号又来了通知，说了新的类别，或（按文件判断的）没判断过的文件。改了搜索条件的，按新条件再判断：范围不在判断过的位置里就算
+  // 等回答的这段时间里，同一个编号又来了通知，说了新的类别、没写在卡片上的命令，或（按文件判断的）没判断过的文件。改了搜索条件的，按新条件再判断：范围不在判断过的位置里就算
   // before 是出卡片时并起来的，now 是现在的；later 是出卡片以后的通知里新说的搜索条件
   function grown(before: ToolRecord, now: ToolRecord, spots: (Spot | null)[], later: SearchClaim[]): boolean{
-    if (now.claims.some(c => !before.claims.includes(c)) || (now.gap && !before.gap)) return true;
+    if (now.claims.some(c => !before.claims.includes(c)) || now.commands.some(c => !before.commands.includes(c)) || (now.gap && !before.gap)) return true;
     const known = new Set(spots.map(s => s?.id)), searched = unsaid([...now.searches, ...later], before.searches);
+    if (searched.length && before.claims.includes('shell')) return true;
     if (searched.some(({tool, pattern, path}) => { const as = SEARCH_TOOLS.has(tool) ? tool : 'Grep', input = {pattern, path}, j = judge(as, input); return !readSpots(as, input, cwd) || !j.spots.length || j.spots.some(s => !s?.id || !known.has(s.id)); })) return true;
     const fresh = spots.length ? now.paths.filter(p => !before.paths.includes(p)) : []; if (!fresh.length) return false;
     try { const disk = places(cwd); return fresh.some(p => { const loc = locate(disk.own(p), cwd); return !loc || !known.has(disk.follow(loc).id); }); } catch { return true; }
@@ -574,7 +586,7 @@ export function createAcpSession({provider, cwd, model, effort, mode, lists, cur
     const all = merge(before, toolCall), plainly = !!name && !toolOf(name) && all.claims.every(c => c === 'read' || c === 'search'), own: NormalizedTool = plainly ? {tool: name, input: toolCall.rawInput || {}, other: true} : asTool(name ? {...toolCall, name} : toolCall), title = toolCall.title || all.title, asks = own.tool === 'Bash' || /^mcp__/.test(own.tool);
     // 请求和同一个编号的通知里，有一处说要改文件就按改文件判断。只有参数像在改的：写明了文件，或说的是读、搜索，才算；命令和 MCP 工具每次都问，不看参数
     const edits = all.claims.includes('write') || (!asks && !all.claims.includes('mcp') && all.writes && (all.clear || SEES.has(own.tool) || all.claims.some(c => c === 'read' || c === 'search'))), found = own.other ? edits && !/^mcp__/.test(all.name || '') ? asWrite(all) : plainly ? null : identify(all) : null;
-    const tc = found ?? (edits && SEES.has(own.tool) ? asWrite(all) : own), apart = asks || !!tc.other, j = apart ? null : judgeAll(tc, name, all), also = apart && edits ? judgeAll(asWrite(all), undefined, all) : null; let p = j ? j.p : plainly ? decideClaude(tc.tool, tc.input, perm, /^(Agent|Task)$/.test(tc.tool) ? helpersNow() : []) : judge(tc.tool, tc.input).p;
+    const said = found ?? (edits && SEES.has(own.tool) ? asWrite(all) : own), tc = said.tool === 'Bash' && all.commands.length ? {...said, input: {command: all.commands.join('\n')}} : said, apart = asks || !!tc.other, j = apart ? null : judgeAll(tc, name, all), also = apart && edits ? judgeAll(asWrite(all), undefined, all) : null; let p = j ? j.p : plainly ? decideClaude(tc.tool, tc.input, perm, /^(Agent|Task)$/.test(tc.tool) ? helpersNow() : []) : judge(tc.tool, tc.input).p;
     if (also) p = also.p.decision === 'deny' ? also.p : {...p, ...(p.decision === 'deny' ? {} : {decision: 'ask' as const}), ...(also.files.length ? {reason: '还要改：' + also.files.map(f => f.path || '整个仓库').join('、')} : {})};
     // 请求自己没写明、靠通知补齐的：只能让决定更严。本来要出的卡片照出，也不给“这次对话都允许”（这家的下一次请求仍会来问）
     if ((found || (j?.files.length && !targets(own.tool, own.input, cwd).length)) && p.decision !== 'deny') p = {...p, decision: 'ask', folders: undefined};
@@ -588,15 +600,15 @@ export function createAcpSession({provider, cwd, model, effort, mode, lists, cur
     const raw = toolCall.rawInput || {}, bare = !Object.keys(raw).length, listed = tc.other && (bare || all.paths.length > 1 || JSON.stringify(raw).length > 400) ? all.paths : [];
     const files = j ? j.files : listed.map((path): AskFile => ({path: locate(path, cwd)?.rel ?? path, changes: []})), unnamed = !!tc.other && !before && !all.paths.length && !all.name && !all.kind && !all.title;
     const change = files.length === 1 ? files[0].changes[0] : undefined, diff = change && j?.moved ? {...change, path: j.input.file_path || change.path} : change, many = files.length > 1 || (files.length > 0 && (!j || !!found || files[0].changes.length > 1));
-    // 同一次请求里说过要运行命令的：命令写在卡片上，也可能是之前的通知里说的
-    const command = commandOf(toolCall.rawInput) || all.command || '', shell = p.kind === 'shell' && !tc.input.command ? {command} : {}, aside = p.kind !== 'shell' && all.claims.includes('shell') ? {command} : {};
+    // 说过要运行命令的：写明过的命令都写在卡片上，请求里的、之前的通知里的都算。标题只是代理的说法，不当成命令；一条命令也没有时，卡片上写明，等回答时标题也不能变
+    const runs = p.kind === 'shell' || all.claims.includes('shell'), shell = p.kind === 'shell' ? {command: all.commands.join('\n')} : {};
     const token: {cancelled?: boolean} = {}; pendingPerm.add(token);
     try {
-      const answer = await ask({tool: tc.tool, input: {...(j ? j.input : tc.other && bare ? all.raw ?? {} : tc.input), ...shell}, policy: p.kind === 'other' || tc.other ? {...p, kind: 'other'} : p, reason: unnamed ? '代理没有说明是哪个文件' : p.reason || title || '', diff, title, ...aside, ...(many || (p.kind === 'shell' && files.length) ? {files} : {})});
+      const answer = await ask({tool: tc.tool, input: {...(j ? j.input : tc.other && bare ? all.raw ?? {} : tc.input), ...shell}, policy: p.kind === 'other' || tc.other ? {...p, kind: 'other'} : p, reason: unnamed ? '代理没有说明是哪个文件' : p.reason || title || '', diff, title, ...(runs ? {commands: all.commands} : {}), ...(many || (p.kind === 'shell' && files.length) ? {files} : {})});
       // 卡片开着时模式变了：切回了才算数
       if (!await steady() || token.cancelled) return {outcome: {outcome: 'cancelled'}};
       // 判断过的位置有一个换了就不算数；写法定不下位置的，读取没有可核对的
-      const spots = [...(j?.spots ?? []), ...(also?.spots ?? [])], since = records.get(toolCall.toolCallId || ''), kept = spots.every(s => s ? settled(s) : p.kind !== 'write') && !grown(all, merge(since, toolCall), spots, unsaid(since?.searches ?? [], before?.searches ?? []));
+      const spots = [...(j?.spots ?? []), ...(also?.spots ?? [])], since = records.get(toolCall.toolCallId || ''), renamed = runs && !all.commands.length && ![undefined, before?.title, all.title].includes(since?.title), turned = since?.kind === 'execute' && ![before?.kind, toolCall.kind].includes('execute'), kept = !renamed && !turned && spots.every(s => s ? settled(s) : p.kind !== 'write') && !grown(all, merge(since, toolCall), spots, unsaid(since?.searches ?? [], before?.searches ?? []));
       if (answer === 'deny' || !kept) return reject();
       if (answer === 'session') grant(p);
       return allow(false);

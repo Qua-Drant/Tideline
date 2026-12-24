@@ -320,8 +320,39 @@ await ok('通知说要运行命令，请求说的是读文件：卡片写出那�
     assert.deepEqual([q.policy.kind, q.input.command, q.files?.map(f => f.path)], ['shell', want, ['想法/a.md']], `${id} ${JSON.stringify(rawInput)}`); s.session.close(); }
 });
 await ok('通知说要运行命令，请求说的是改文件：照改文件出卡片，另外写出那条命令', async () => {
-  for (const id of IDS) { const s = await open(id), seen = [{kind: 'execute', title: '运行', rawInput: {command: 'del 想法'}}]; assert.equal((await s.use({seen, request: {kind: 'edit', rawInput: {file_path: abs('想法/a.md')}, content: [diff('想法/a.md')]}})).card.command, 'del 想法', id);
-    assert.equal((await s.use({request: {kind: 'edit', rawInput: {file_path: abs('想法/a.md')}, content: [diff('想法/a.md')]}})).card.command, undefined, id); s.session.close(); }
+  for (const id of IDS) { const s = await open(id), seen = [{kind: 'execute', title: '运行', rawInput: {command: 'del 想法'}}]; assert.equal((await s.use({seen, request: {kind: 'edit', rawInput: {file_path: abs('想法/a.md')}, content: [diff('想法/a.md')]}})).card.commands.join(), 'del 想法', id);
+    assert.equal((await s.use({request: {kind: 'edit', rawInput: {file_path: abs('想法/a.md')}, content: [diff('想法/a.md')]}})).card.commands, undefined, id); s.session.close(); }
+});
+const run = (rawInput, title = '运行') => ({kind: 'execute', title, rawInput}), LS = 'ls 想法', RM = 'rm -rf 想法';
+await ok('卡片上的命令以写明的为准：请求里只有标题时用通知里的命令；一条命令也没有时写明没有，标题只当标题', async () => {
+  for (const id of IDS) { const s = await open(id), of = async shape => { const {got, card} = await s.use(shape); assert.equal(got, 'ask'); return [card.policy.kind, card.input.command, card.commands, card.title]; };
+    for (const raw of [{command: RM}, {cmd: RM}, {argv: ['rm', '-rf', '想法']}, {CommandLine: RM}]) for (const request of [run({}, '查看列表'), run(undefined, '查看列表')]) assert.deepEqual(await of({seen: [run(raw)], request}), ['shell', RM, [RM], '查看列表'], `${id} ${JSON.stringify(raw)}`);
+    for (const shape of [{request: run({}, '查看列表')}, {seen: [run({command: ' '})], request: run({command: ''}, '查看列表')}]) assert.deepEqual(await of(shape), ['shell', '', [], '查看列表'], id); s.session.close(); }
+});
+await ok('同一个编号先后写过不同的命令：全部写在卡片上，按先后；写法一样的只写一次；原因按全部命令算', async () => {
+  for (const id of IDS) { const s = await open(id); for (const [shape, want] of [
+    [{seen: [run({command: LS})], request: run({command: RM})}, [LS, RM]], [{seen: [run({command: RM}), run({command: LS})], request: run({}, LS)}, [RM, LS]], [{seen: [run({command: LS}), run({cmd: LS})], request: run({argv: ['ls', '想法']})}, [LS]], [{request: run({command: LS, CommandLine: RM})}, [LS, RM]]]) {
+    const {card} = await s.use(shape); assert.deepEqual([card.commands, card.input.command], [want, want.join('\n')], `${id} ${JSON.stringify(shape)}`); }
+    assert.match((await s.use({seen: [run({command: 'cat 日记/a.md'})], request: run({command: LS})})).card.reason, /受保护的位置：日记/, id);
+    const w = (await s.use({seen: [run({command: LS}), run({command: RM})], request: {kind: 'edit', rawInput: {file_path: abs(G)}, content: [diff(G)]}})).card; assert.deepEqual([w.policy.kind, w.commands], ['write', [LS, RM]], id); s.session.close(); }
+});
+await ok('等确认的时候命令变了：点了允许也不算数，哪种卡片都一样；只是又说了一遍的照常', async () => {
+  const wrong = [], write = {kind: 'edit', rawInput: {file_path: abs(G)}, content: [diff(G)]}, read = {kind: 'read', title: '读', rawInput: {file_path: abs('想法/a.md')}};
+  for (const id of IDS) for (const [what, shape, later, passed] of [
+    ['没变', {request: run({command: LS})}, run({command: LS}), true], ['换了参数名，命令没变', {request: run({command: LS})}, run({cmd: LS}), true], ['只说了做完', {request: run({command: LS})}, {status: 'in_progress'}, true],
+    ['换成别的', {request: run({command: LS})}, run({command: RM}), false], ['换成别的，换了参数名', {request: run({command: LS})}, run({argv: ['rm', '-rf', '想法']}), false], ['加了一段', {request: run({command: LS})}, run({command: LS + '; ' + RM}), false], ['通知里没有类别', {request: run({command: LS})}, {rawInput: {command: RM}}, false],
+    ['卡片上没有命令，这时才写明', {request: run({}, '查看列表')}, run({command: RM}), false], ['卡片上只有标题，标题变了', {request: run({}, '查看列表')}, run({}, '删掉想法'), false], ['卡片上只有标题，标题没变', {request: run({}, '查看列表')}, run({}, '查看列表'), true], ['有命令的，只是标题变了', {request: run({command: LS}, '查看列表')}, run({command: LS}, '看看想法'), true],
+    ['改文件的卡片上另有命令，命令变了', {seen: [run({command: LS})], request: write}, run({command: RM}), false], ['读文件，另有命令，命令变了', {seen: [run({command: LS})], request: read}, run({command: RM}), false],
+    ['从工具名看出是命令，这时才写明类别', {request: {name: 'exec_command', title: 'x', rawInput: {cmd: LS}}}, run({command: LS}), false], ['先说搜整个仓库，又说运行命令', {seen: [{kind: 'search', name: 'Glob', title: '搜', rawInput: {pattern: '**/*.md'}}], request: {name: 'run_shell_command', title: 'x', rawInput: {command: RM}}}, {rawInput: {command: RM}}, false],
+  ]) { const s = await open(id); s.during = () => s.tell(later); const r = await s.use(shape, 'once'); if (r.got !== 'ask' || r.passed !== passed) wrong.push(`${id}·${what}：${r.got} ${r.passed}`); s.session.close(); }
+  assert.deepEqual(wrong, []);
+});
+await ok('同一次请求还要运行命令或用外部工具：不给“这次对话都允许”，也不会记下放行的文件夹；单独读的照给', async () => {
+  const diary = {kind: 'read', title: '读', rawInput: {file_path: abs('日记/a.md')}}, find = {kind: 'search', name: 'Grep', title: '搜', rawInput: {pattern: 'x', path: abs('日记')}};
+  for (const id of IDS) for (const request of [diary, find]) { const s = await open(id);
+    for (const seen of [[run({command: RM})], [run({})], [{name: 'exec_command', title: 'x', rawInput: {cmd: RM}}], [{name: 'run_shell_command', title: 'x', rawInput: {command: RM}}], [{name: 'mcp__x__y', title: 'x', rawInput: {}}]]) {
+      const what = `${id} ${request.kind} ${JSON.stringify(seen)}`, {got, card} = await s.use({seen, request}, 'session'); assert.equal(got, 'ask', what); assert.ok(!card.policy.folders?.length, what); if (/mcp__/.test(seen[0].name)) assert.match(card.reason, /外部工具/, what); else assert.ok(card.commands, what); }
+    const {got, card} = await s.use({request}, 'session'); assert.equal(got, 'ask', `${id}：上面点的不能放行后面的`); assert.deepEqual([card.policy.folders, card.commands], [['日记/'], undefined], id); assert.equal((await s.use({request})).card?.policy.folders, undefined, `${id}：单独点的才放行`); s.session.close(); }
 });
 
 console.log(bad ? `✗ 失败 ${bad} / ${n} 项` : `✓ ${n} 项全部通过`); process.exitCode = bad ? 1 : 0;

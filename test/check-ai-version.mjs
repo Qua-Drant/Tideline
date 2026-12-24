@@ -30,7 +30,7 @@ await ok('比较版本：按数字比，预发布的比正式版旧，认不出�
 });
 await ok('提醒：旧的给写明版本的更新命令，新的说还没测过；一样、认不出、没报、没测过的家不提；知道了的不再提', () => {
   const claude = resolveProvider('claude'), of = (v, conf, p = claude) => versionNotice(p, p.name, v, conf), old = of('0.94.0'), newer = of('0.130.0');
-  assert.equal(old.kind, 'older'); assert.match(old.text, /有测过的新版 0\.119\.2.*0\.94\.0/); assert.equal(old.command, claude.install); assert.match(old.text, /退出 Obsidian/);
+  assert.equal(old.kind, 'older'); assert.match(old.text, /有潮线测过的新版 0\.119\.2.*0\.94\.0/); assert.equal(old.command, claude.install); assert.match(old.text, /退出 Obsidian/);
   assert.equal(newer.kind, 'newer'); assert.match(newer.text, /还没测过.*0\.130\.0.*0\.119\.2/); assert.equal(newer.command, '');
   for (const v of ['0.119.2', 'v0.119.2', '', undefined, 'dev']) assert.equal(of(v), null, String(v));
   for (const id of ['deepseek', 'custom']) assert.equal(of('0.0.1', {}, resolveProvider(id)), null, id);
@@ -81,7 +81,7 @@ async function pages(providers, ai){
 }
 await ok('比测过的旧：两处都提一次，命令写明版本、可以复制；在指引页点“知道了”，两处都收起，重开也不再提', async () => {
   agents.claude = {version: '0.94.0', models: ['a']}; const t = await pages({claude: {}}), cmd = PRESETS.claude.install; try {
-    assert.equal(t.guide().hidden, false); assert.match(t.guide().textContent, /Claude Agent 有测过的新版 0\.119\.2/); assert.ok(t.guide().textContent.includes(cmd)); await t.tap('[data-ai-notice="copy"]'); assert.deepEqual(t.copied, [cmd]);
+    assert.equal(t.guide().hidden, false); assert.match(t.guide().textContent, /Claude Agent 有潮线测过的新版 0\.119\.2/); assert.ok(t.guide().textContent.includes(cmd)); await t.tap('[data-ai-notice="copy"]'); assert.deepEqual(t.copied, [cmd]);
     await t.settings(); assert.ok(t.card('claude').textContent.includes(cmd)); await t.tap(t.card('claude').querySelectorAll('[data-settings-act]').find(b => b.dataset.settingsAct === 'copy|' + cmd)); assert.deepEqual(t.copied, [cmd, cmd]);
     await t.tap('[data-ai-notice="version"]'); assert.equal(t.guide().hidden, true); await t.settings(); assert.equal(t.card('claude'), null); assert.deepEqual(t.p.kept('claude').versionSeen, ['older:0.119.2']); await t.p.detectAI(true); await t.show(); assert.equal(t.guide().hidden, true);
   } finally { await t.close(); }
@@ -107,9 +107,23 @@ await ok('关了 Obsidian 才换程序的不用等：开对话时的握手报了
     assert.equal(t.guide().hidden, true); assert.equal(t.p.ai.status.claude.version, '0.119.2'); await sleep(20); assert.equal(t.p.kept('claude').modelsFrom, '0.119.2'); assert.equal(t.p.kept('claude').models.length, 2);
   } finally { await t.close(); }
 });
+// Claude Agent 完整测过，写“测过”；另外三家只试过连接和切换模式，写“试连过”。改一处（预设里的 connectOnly）就换回来
+await ok('只试过连接的三家：提醒写“试连过”，不写“测过”；去掉预设里的 connectOnly 就写“测过”', () => {
+  assert.deepEqual(Object.entries(PRESETS).filter(([, p]) => p.connectOnly).map(([id]) => id), ['codex', 'antigravity', 'codebuddy']);
+  for (const id of ['codex', 'antigravity', 'codebuddy']) { const p = resolveProvider(id), v = p.tested.at(-1); for (const [now, said] of [['0.0.1', `有潮线试连过的新版 ${v}`], ['99.0.0', `潮线还没试连过 ${p.name} 的这一版（99.0.0），试连过的是 ${v}`]]) {
+    const {text} = versionNotice(p, p.name, now); assert.ok(text.includes(said), text); assert.doesNotMatch(text, /测过/); assert.equal(versionNotice({...p, connectOnly: undefined}, p.name, now).text, text.replaceAll('试连过', '测过')); } }
+  for (const now of ['0.94.0', '0.130.0']) assert.doesNotMatch(versionNotice(resolveProvider('claude'), 'Claude Agent', now).text, /试连/);
+});
+await ok('开关关掉的那家：供应商卡也不提；再打开照样提', async () => {
+  agents.claude = {version: '0.94.0', models: ['a']}; agents.codex = {version: '2.0.0', models: ['a']}; const t = await pages({claude: {}, codex: {}}), on = async (id, v) => { t.p.settings.ai.providers[id].on = v; await t.settings(); await t.show(); }; try {
+    await t.settings(); assert.ok(t.card('claude') && t.card('codex')); await on('claude', false); assert.ok(!t.card('claude'), 'Claude 关了还在提'); assert.ok(t.card('codex')); assert.match(t.guide().textContent, /Codex/); assert.doesNotMatch(t.guide().textContent, /Claude/);
+    await on('codex', false); assert.ok(!t.card('codex'), 'Codex 关了还在提'); assert.equal(t.guide().hidden, true); await on('claude', true); assert.ok(t.card('claude')); assert.equal(t.guide().hidden, false);
+  } finally { await t.close(); }
+});
 await ok('安装一栏写明是测过的哪一版；不能指定版本的、没有报版本号的，照实写', async () => {
-  agents.codebuddy = {models: ['a']}; agents.antigravity = {version: '1.6.4', models: ['a']}; const t = await pages({claude: {on: false}, codebuddy: {}, antigravity: {}}, {provider: 'codebuddy'}); try {
-    await t.settings(); await t.tap('[data-settings-act="card|codebuddy"]'); assert.match(t.$('.settings-view').textContent, /2\.191\.6 是潮线测过的版本。它没有报自己的版本号/); await t.tap('[data-settings-act="card|antigravity"]'); assert.match(t.$('.settings-view').textContent, /不能指定版本；潮线测过的是 1\.6\.4/);
+  agents.codebuddy = {models: ['a']}; agents.antigravity = {version: '1.6.4', models: ['a']}; const t = await pages({claude: {on: false}, codebuddy: {}, antigravity: {}}, {provider: 'codebuddy'}), ONLY = '，只试过连接和切换模式，没有试过完整对话'; try {
+    await t.settings(); await t.tap('[data-settings-act="card|codebuddy"]'); assert.ok(t.$('.settings-view').textContent.includes(`2.191.6 是潮线试连过的版本${ONLY}。它没有报自己的版本号`)); await t.tap('[data-settings-act="card|antigravity"]'); assert.ok(t.$('.settings-view').textContent.includes(`不能指定版本；潮线试连过的是 1.6.4${ONLY}`));
+    await t.tap('[data-settings-act="card|claude"]'); const own = t.$('.settings-view').textContent; assert.ok(own.includes('0.119.2 是潮线测过的版本')); assert.ok(!own.includes('没有试过完整对话'));
   } finally { await t.close(); }
 });
 await ok('提醒只用握手报的版本：源码里不联网、不运行安装命令', () => {

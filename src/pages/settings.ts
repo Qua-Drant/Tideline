@@ -11,6 +11,7 @@
 // 重画仍是“整张设置纸换成新的一张”（refresh：replaceWithNodes），保留滚动位置、is-still、密钥框、手绘框的重画与输入框聚焦，和原来一样。
 // 第 4b 期：pages/ai.js 转成 ai.ts，模型清单与默认模型有了类型，去掉这里的类型断言和自写的 ModelOption（已用不着）。
 import {PRESETS, PROVIDERS, dismissGeminiRemovedNotice} from '../ai/acp.ts';
+import {triedWord} from '../ai/versions.ts';
 import {providerName, modelsOf, defaultModelOf, versionNoticeOf, dismissVersionNotice} from './ai.ts';
 import {SecretComponent} from 'obsidian';
 import {inkEl, circleEl, iconEl} from '../draw/ink.ts';
@@ -89,7 +90,8 @@ export function createSettingsPage({view, plugin}: {view: CompassView; plugin: C
   // 安装命令旁边：写的是哪一版；它不报版本号的，说明看不出新旧
   function installNote(id: string): Child{
     const info = plugin.aiProviderInfo(id), st = plugin.ai.status?.[id], v = info.tested?.at(-1); if (!v) return null;
-    return note((info.latestOnly ? `这条命令装的总是最新版，不能指定版本；潮线测过的是 ${v}` : `${v} 是潮线测过的版本`) + (st?.ok && !st.version ? '。它没有报自己的版本号，看不出现在是不是这一版' : ''));
+    const tried = triedWord(info), only = info.connectOnly ? '，只试过连接和切换模式，没有试过完整对话' : '';
+    return note((info.latestOnly ? `这条命令装的总是最新版，不能指定版本；潮线${tried}的是 ${v}` : `${v} 是潮线${tried}的版本`) + only + (st?.ok && !st.version ? '。它没有报自己的版本号，看不出现在是不是这一版' : ''));
   }
   function versionRow(id: string): Child{
     const n = versionNoticeOf(plugin, id); if (!n) return null;

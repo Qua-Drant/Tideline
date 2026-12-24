@@ -213,9 +213,9 @@ const SRC = path.resolve('src'), hits = [];
 const walk = d => { for (const e of readdirSync(d, {withFileTypes: true})) { const f = path.join(d, e.name); if (e.isDirectory()) walk(f); else if (/\.(ts|js|mjs)$/.test(e.name)) readFileSync(f, 'utf8').split('\n').forEach((line, i) => { if (/\b(readFileSync|readFile|createReadStream|openSync|readSync)\b|['"](node:)?fs\/promises['"]/.test(line)) hits.push({file: slash(path.relative('.', f)), line: i + 1, text: line}); }); } };
 walk(SRC);
 await ok('读文件的 Node 接口只有登记过的两处', () => {
-  const HELPER = "ownHelper(io.readFileSync(at, 'utf8'))", stray = hits.filter(h => !(h.file === 'src/ai/acp.ts' && (/^interface FsModule\b/.test(h.text) || h.text.includes("fs().readFileSync(loc.at, 'utf8')") || h.text.includes(HELPER))));
+  const HELPER = ["io.openSync(at, 'r')", 'io.readSync(fd, bytes, n, bytes.length - n, null)'], stray = hits.filter(h => !(h.file === 'src/ai/acp.ts' && (/^interface FsModule\b/.test(h.text) || h.text.includes("fs().readFileSync(loc.at, 'utf8')") || HELPER.some(x => h.text.includes(x)))));
   assert.deepEqual(stray.map(h => `${h.file}:${h.line}`), [], '新加的读文件调用要先经 policy.ts 的 locate 解析并登记到这里');
-  assert.equal(hits.filter(h => h.text.includes("fs().readFileSync(loc.at, 'utf8')")).length, 1); assert.equal(hits.filter(h => h.text.includes(HELPER)).length, 1);
+  assert.equal(hits.filter(h => h.text.includes("fs().readFileSync(loc.at, 'utf8')")).length, 1); assert.deepEqual(HELPER.map(x => hits.filter(h => h.text.includes(x)).length), [1, 1]);
 });
 await ok('fsRead 只解析一次：定不下来就不读；授权、确认、两个入口都用这一个结果', () => {
   const acp = readFileSync('src/ai/acp.ts', 'utf8'), body = acp.slice(acp.indexOf('async function fsRead'), acp.indexOf('async function fsWrite'));

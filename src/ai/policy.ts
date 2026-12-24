@@ -150,14 +150,17 @@ export function decide({tool, input = {}, root, lists = DEFAULT_LISTS, mode = 'c
 const OWN = new Set(['TodoWrite', 'TaskCreate', 'TaskGet', 'TaskList', 'TaskUpdate', 'TaskOutput', 'TaskStop', 'BashOutput', 'KillShell', 'ToolSearch', 'ListAgents', 'ReportFindings', 'CronList', 'WaitForMcpServers', 'RefreshMcpTools', 'SubagentHandback', 'StructuredOutput']);
 // 子代理用的每个工具照样逐个来问；只有自带的几种、参数都认得的才直接开始。自己写的（包括和自带的同名的）可能另有设置，先问
 const HELPERS = new Set(['general-purpose', 'Explore', 'Plan', 'claude', 'fork']), HELPER_ARGS = new Set(['description', 'prompt', 'subagent_type', 'model', 'effort', 'run_in_background', 'name']);
-/** 自己写的一个子代理：名字（认不出写法的是 '*'）与它要不要在另外的环境里运行（isolation，没有为空） */
+/** 自己写的一个子代理：名字（认不出写法的是 '*'）与它要不要在另外的环境里运行（isolation）：没有写为空，写了但认不出的按 'worktree' */
 export interface OwnHelper { name: string; isolation: string }
-/** 读一份子代理定义（.claude/agents 里的 .md）。Claude 只认开头属性里的 name，没有的不当子代理，返回 null */
-export function ownHelper(text: string): OwnHelper | null{
-  const head = /^\ufeff?---[^\S\n]*\n([^]*?)\n---/.exec(text.replace(/\r\n?/g, '\n'))?.[1]; if (head === undefined) return null;
+/** 读一份子代理定义（.claude/agents 里的 .md）。Claude 只认开头属性里的 name，没有的不当子代理，返回 null。cut：text 只是文件的开头一段；开头属性到这里还没完时抛错 */
+export function ownHelper(text: string, cut = false): OwnHelper | null{
+  const head = /^\ufeff?---[^\S\n]*\n([^]*?)\n---/.exec(text.replace(/\r\n?/g, '\n'))?.[1]; if (head === undefined) { if (cut && /^\ufeff?---/.test(text)) throw new Error('开头属性没有读完'); return null; }
   const said = (key: string) => [...head.matchAll(new RegExp(`^["']?${key}["']?[^\\S\\n]*:(.*)$`, 'gm'))].map(m => m[1].replace(/(^|\s)#.*$/, '').trim().replace(/^(["'])(.*)\1$/, '$2').trim()), [name, twice] = said('name');
   if (name === undefined && !/name|[\\{]/i.test(head)) return null;
-  return {name: !name || twice !== undefined || /^[|>&*!"'[{]|\\/.test(name) ? '*' : name, isolation: said('isolation')[0] ?? (/^\s+["']?isolation["']?\s*:/m.test(head) ? 'worktree' : '')};
+  // isolation 这个键写在哪里都算（缩进的、{} 里的、带引号的），键名里有转义、认不出是不是它的也算。只写了一次、那一行写明 remote 的照它说的；空的、分行的、写了几次的、别的值，都按会复制仓库算
+  const keys = head.replace(/^[^\S\n]*#.*$/gm, '').match(/(?:^|[\s{,?])["']?isolation["']?\s*:|(?:^|[{,?])\s*"[^"\n]*\\[^"\n]*"\s*:/gm)?.length ?? 0;
+  const remote = keys === 1 && said('isolation')[0] === 'remote' && !/^["']?isolation\b.*\n(?:[^\S\n]*\n)*[^\S\n]+\S/m.test(head);
+  return {name: !name || twice !== undefined || /^[|>&*!"'[{]|\\/.test(name) ? '*' : name, isolation: !keys ? '' : remote ? 'remote' : 'worktree'};
 }
 // 会在仓库里留下东西：只读时拒绝
 const COPY = '会在 .claude/worktrees/ 另外复制一份仓库，副本不在当前保护范围内', LEAVES = new Map([['EnterWorktree', COPY], ['ExitWorktree', '会离开复制出来的那份仓库，可能把它删掉'], ['CronCreate', '会建一个定时任务，可能写进仓库的 .claude/'], ['CronDelete', '会删掉一个定时任务，可能改仓库的 .claude/']]);

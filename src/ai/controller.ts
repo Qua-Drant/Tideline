@@ -41,11 +41,11 @@ interface AnswerItem { role: 'ai'; model: string; text: string; tools: ToolRow[]
 interface CardItem {
   role: 'card'; id: number; kind: 'write' | 'read' | 'shell' | 'other'; title: string;
   tool?: string; input?: ToolInput; reason?: string; answer?: string; doneText?: string; resolve?: (a: AskAnswer) => void;
-  isNew?: boolean; diff?: Diff; path?: string; paths?: (string | null)[]; folders?: string[]; command?: string;
+  isNew?: boolean; diff?: Diff; path?: string; paths?: (string | null)[]; folders?: string[];
   /** 不止一个文件时逐个列出；没有 diff 的是看不到改动内容。patch：改动只写在补丁文本里 */
   files?: CardFile[]; patch?: string;
-  /** 同一次请求里还说了要运行的命令（卡片问的是别的） */
-  aside?: string;
+  /** 要运行的命令，写明过的都在；空的是一条也没有写明。卡片问的是别的、但同一次请求还要运行命令时也有。said 是代理写的标题 */
+  commands?: string[]; said?: string;
 }
 interface CardFile { path: string; isNew?: boolean; diff?: Diff }
 type Diff = {rows: DiffRow[]; added: number; removed: number};
@@ -185,6 +185,8 @@ export function createAIController({view, plugin, provider, connected}: {view: C
   const unaskedEl = (name: string) => h('div', {class: 'ai-unasked', role: 'alert'}, h('strong', null, T(`${name} 改笔记或运行命令前，可能不会先问你。`)), h('small', null, T(`没能确认它在“改动先问”的模式里，对话照常进行。可以更新 ${name} 的程序，或者换一家。`)));
   // 认不出的工具：照样写出它的参数，太长时截断并写明；文件名另外全部列出
   const otherText = (c: CardItem) => { const s = JSON.stringify(c.input, null, 1); return s === '{}' ? '' : s.length > 600 ? s.slice(0, 600) + '…（后面还有）' : s; };
+  // 几条命令各占一框；一条也没有写明时不留空框，写一句话
+  const runsEl = (all: string[], one: string, many: string, none: string): Child => [all.length ? all.length > 1 ? h('small', null, many) : one ? h('small', null, one) : null : h('small', null, T(none)), all.map(x => h('pre', {class: 'ai-command'}, preText(x)))];
   function cardEl(c: CardItem){
     if (c.answer) return doneEl(c.doneText);
     const b = (a: string, label: string, primary?: boolean) => h('button', {class: primary ? 'outline' : 'text-button', 'data-ai-card': c.id, 'data-answer': a}, label);
@@ -207,12 +209,11 @@ export function createAIController({view, plugin, provider, connected}: {view: C
       body = [h('ul', {class: 'ai-paths'}, paths.map(p => h('li', null, T(p || '整个仓库')))), more.length ? h('small', null, '选“这次对话都允许”会放行：', T(more.join('、'))) : null];
       buttons = [b('once', '允许这一次', true), c.folders?.length ? b('session', '这次对话都允许') : null, b('deny', '拒绝')];
     } else if (c.kind === 'shell') {
-      // 说法矛盾的请求可能没写命令：不留一个空框
-      body = [c.command?.trim() ? h('pre', {class: 'ai-command'}, preText(c.command)) : h('small', null, '代理没有写明要运行什么命令'), c.files?.length ? [h('small', null, '同一次请求还提到这些位置：'), h('ul', {class: 'ai-paths'}, c.files.map(f => h('li', null, T(f.path || '整个仓库'))))] : null]; buttons = [b('once', '运行', true), b('deny', '不运行')]; }
+      body = [runsEl(c.commands || [], '', '同一次请求先后写了几条不同的命令，实际运行的可能是其中任何一条：', '代理没有写明要运行什么命令' + (c.said ? `，只写了标题：“${c.said}”` : '')), c.files?.length ? [h('small', null, '同一次请求还提到这些位置：'), h('ul', {class: 'ai-paths'}, c.files.map(f => h('li', null, T(f.path || '整个仓库'))))] : null]; buttons = [b('once', '运行', true), b('deny', '不运行')]; }
     else { const text = otherText(c); body = [c.files ? h('ul', {class: 'ai-paths'}, c.files.map(f => h('li', null, T(f.path || '整个仓库')))) : null, text ? h('pre', {class: 'ai-command'}, preText(text)) : null]; buttons = [b('once', '允许', true), b('deny', '拒绝')]; }
     return h('div', {class: 'ai-card', 'data-card': c.id},
       h('div', {class: 'ai-card-head'}, h('strong', null, T(c.title)), c.reason ? h('small', null, T(c.reason)) : null),
-      body, c.aside !== undefined ? [h('small', null, c.aside.trim() ? '同一次请求还要运行命令：' : '同一次请求还要运行命令，但没有写明是什么命令'), c.aside.trim() ? h('pre', {class: 'ai-command'}, preText(c.aside)) : null] : null, h('div', {class: 'ai-card-actions'}, buttons));
+      body, c.kind !== 'shell' && c.commands ? runsEl(c.commands, '同一次请求还要运行命令：', '同一次请求还要运行命令，先后写了几条不同的，实际运行的可能是其中任何一条：', '同一次请求还要运行命令，但没有写明是什么命令') : null, h('div', {class: 'ai-card-actions'}, buttons));
   }
   function rewindEl(r: RewindItem, rels: string[]){
     const body: Child = r.checking ? h('small', null, '正在查这之后改过哪些文件…') : r.error ? h('small', null, T(r.error))
@@ -228,7 +229,7 @@ export function createAIController({view, plugin, provider, connected}: {view: C
     switch (m.role) {
       case 'user': return ['user', i, !busy && rewindable, m.text, m.mentions ? [...m.mentions] : null];
       case 'ai': return ['ai', m.cont, m.model, m.text, m.meta, m.tools.map(t => [t.state, t.detail, t.label])];
-      case 'card': return m.answer ? ['done', m.doneText] : ['card', m.id, m.kind, m.title, m.reason, m.diff, m.isNew, m.paths ? [...m.paths] : null, m.folders ? [...m.folders] : null, m.command, m.kind === 'other' ? otherText(m) : null, m.files, m.patch, m.aside];
+      case 'card': return m.answer ? ['done', m.doneText] : ['card', m.id, m.kind, m.title, m.reason, m.diff, m.isNew, m.paths ? [...m.paths] : null, m.folders ? [...m.folders] : null, m.commands ? [...m.commands] : null, m.said, m.kind === 'other' ? otherText(m) : null, m.files, m.patch];
       case 'rewind': return ['rewind', m.at, m.text, m.checking, m.error, (m.files || []).map(rel), m.stats ? [m.stats.insertions, m.stats.deletions] : null];
       case 'note': return ['note', m.text];
       case 'error': return ['error', m.text, m.command];
@@ -396,8 +397,8 @@ export function createAIController({view, plugin, provider, connected}: {view: C
     return (TOOL_LABEL[name] || KIND_LABEL[name] || name) + (what ? ' ' + String(what).slice(0, 80) : ''); };
 
   // —— 要你确认的事 ——
-  async function askUser(c: Conv, {tool, input, policy, reason, diff, files, title, command: aside}: AskRequest): Promise<AskAnswer>{
-    const id = ++cardSeq, p = policy, base = {role: 'card' as const, id, tool, input, reason, aside}, I = input as EditInput;
+  async function askUser(c: Conv, {tool, input, policy, reason, diff, files, title, commands}: AskRequest): Promise<AskAnswer>{
+    const id = ++cardSeq, p = policy, base = {role: 'card' as const, id, tool, input, reason, commands: (commands ?? (p.kind === 'shell' ? [String(input.command || '')] : undefined))?.filter(x => x.trim())}, I = input as EditInput;
     let cardData: CardItem;
     // 从参数算出改后的样子；参数里没有改动内容时返回 null
     const applied = (before: string): string | null => {
@@ -416,12 +417,12 @@ export function createAIController({view, plugin, provider, connected}: {view: C
       cardData = list.length > 1 || !f.diff ? {...base, kind: 'write', title: list.length > 1 ? `改 ${list.length} 个文件` : '改 ' + f.path, files: list, patch: list.some(x => x.diff) ? undefined : [input.input, input.patch].find((x): x is string => typeof x === 'string')}
         : {...base, kind: 'write', title: (f.isNew ? '新建 ' : '改 ') + f.path, isNew: f.isNew, diff: f.diff, path: f.path};
     } else if (p.kind === 'read') cardData = {...base, kind: 'read', title: files && files.length > 1 ? `要读 ${files.length} 处位置` : files ? '要读这个位置' : '要读受保护的位置', paths: files ? files.map(f => f.path) : p.paths || [], folders: p.folders || []};
-    else if (p.kind === 'shell') cardData = {...base, kind: 'shell', title: '运行命令', command: String(input.command || ''), files: files?.map(({path}) => ({path}))};
+    else if (p.kind === 'shell') cardData = {...base, kind: 'shell', title: '运行命令', said: title, files: files?.map(({path}) => ({path}))};
     else cardData = {...base, kind: 'other', title: title || TOOL_LABEL[tool] || tool, files: files?.map(({path}) => ({path}))};
     c.current = null; c.items.push(cardData); refresh();
     const ans = await new Promise<AskAnswer>(res => { cardData.resolve = res; });
     cardData.answer = ans;
-    cardData.doneText = ans === 'deny' ? `没有同意：${cardData.title}` : cardData.kind === 'write' ? `已同意：${cardData.title}${(cardData.files?.length ?? 0) > 1 ? '：' + cardData.files!.map(f => f.path).join('、') : ''}` : cardData.kind === 'shell' ? `已运行：${(cardData.command ?? '').slice(0, 60)}` : `已允许${ans === 'session' ? '（这次对话）' : ''}：${(cardData.paths || []).join('、') || cardData.title}`;
+    cardData.doneText = ans === 'deny' ? `没有同意：${cardData.title}` : cardData.kind === 'write' ? `已同意：${cardData.title}${(cardData.files?.length ?? 0) > 1 ? '：' + cardData.files!.map(f => f.path).join('、') : ''}` : cardData.kind === 'shell' ? `已运行：${(cardData.commands?.join('；') || '没有写明的命令').slice(0, 60)}` : `已允许${ans === 'session' ? '（这次对话）' : ''}：${(cardData.paths || []).join('、') || cardData.title}`;
     refresh(); return ans;
   }
 

@@ -35,6 +35,8 @@ export interface ProviderPreset {
   install: string; installWin?: string; login: string;
   /** 这一版潮线实际测过的程序版本，从旧到新；安装命令写明最后一个。没测过的家不写 */
   tested?: string[];
+  /** tested 里的版本只试过连接和切换模式，没有试过完整对话：界面上写“试连过”。完整测过以后去掉这一项，就写“测过” */
+  connectOnly?: boolean;
   /** 官方的安装办法不能指定版本，装的总是最新版 */
   latestOnly?: boolean;
   /** API 密钥交给代理时用的环境变量名；需要显式调 ACP authenticate 切换密钥认证时写 keyAuthMethod */
@@ -137,8 +139,8 @@ export interface ToolRecord {
   claims: ToolClaim[];
   /** 搜索的范围：写了 path 的、没写的（空串）都照原样留着。steady 是到现在为止参数只补全过：没有改、没有少，没有换工具，也没有做完过 */
   searches: SearchClaim[]; steady: boolean;
-  /** 最后一次写明的命令 */
-  command?: string;
+  /** 各条通知与请求写明过的命令，按先后，不重复 */
+  commands: string[];
   /** 参数里有改动内容；clear 是有明确写成文件的位置，或带着补丁 */
   writes: boolean; clear: boolean;
   /** 有一项没写明是哪个文件；loose 是有一段 diff 没写（只有一个文件时就是它的） */
@@ -176,8 +178,9 @@ export interface AskRequest {
   diff?: AcpContentItem;
   /** 不止一个文件，或一个文件改几段时：全部文件 */
   files?: AskFile[];
-  /** 要的不是运行命令，但同一次请求也说了要运行的命令 */
-  command?: string;
+  /** 要运行命令，或者要的是别的、但同一次请求也说了要运行命令：写明过的全部命令，先后不同的都在。空的是一条也没有写明 */
+  commands?: string[];
+  /** 代理给这次请求写的标题：只是它的说法，不能当成命令 */
   title?: string;
 }
 /** 使用者的回答：只这一次、这次对话都允许、拒绝 */

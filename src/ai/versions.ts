@@ -1,6 +1,9 @@
 // 接入程序的版本：连上后它报的版本，和这一版潮线实际测过的（acp.ts 的 PRESETS 里的 tested）比一比。
 // 只提醒，不联网、不安装、不更新；换不换由使用者决定。纯函数，设置页和指引页共用。
-import type {ProviderConf, ResolvedProvider} from './types.ts';
+import type {ProviderConf, ProviderPreset, ResolvedProvider} from './types.ts';
+
+/** 界面上怎么说 tested 里的版本：完整测过的是“测过”，只试过连接和切换模式的是“试连过” */
+export const triedWord = (p: Pick<ProviderPreset, 'connectOnly'>): string => p.connectOnly ? '试连过' : '测过';
 
 // 1.2.3、v1.2.3-rc.1；认不出的返回 null
 function parse(v: string): {core: number[]; pre: string[]} | null{
@@ -24,8 +27,8 @@ export interface VersionNotice { kind: 'older' | 'newer'; key: string; text: str
 /** version 是它报的版本。没测过的家、没报版本的、认不出的、一样的、已经知道了的，都是 null */
 export function versionNotice(p: ResolvedProvider, name: string, version: string | undefined, conf: Partial<ProviderConf> = {}): VersionNotice | null{
   const tested = p.tested?.at(-1), d = tested && version ? compareVersions(version, tested) : 0; if (!tested || !version || !d) return null;
-  const kind = d < 0 ? 'older' : 'newer', key = `${kind}:${d < 0 ? tested : version}`; if (Array.isArray(conf.versionSeen) && conf.versionSeen.includes(key)) return null;
-  if (kind === 'newer') return {kind, key, text: `潮线还没测过 ${name} 的这一版（${version}），测过的是 ${tested}。`, command: ''};
+  const tried = triedWord(p), kind = d < 0 ? 'older' : 'newer', key = `${kind}:${d < 0 ? tested : version}`; if (Array.isArray(conf.versionSeen) && conf.versionSeen.includes(key)) return null;
+  if (kind === 'newer') return {kind, key, text: `潮线还没${tried} ${name} 的这一版（${version}），${tried}的是 ${tested}。`, command: ''};
   const how = (typeof conf.command === 'string' && conf.command.trim() ? '启动命令是你自己填的，请按原来的安装办法更新；用 npm 或官方脚本装的，' : '要更新的话，') + `先退出 Obsidian，再在终端里运行${p.latestOnly ? '（这条命令装的总是最新版，不能指定版本）' : ''}：`;
-  return {kind, key, text: `${name} 有测过的新版 ${tested}，现在用的是 ${version}。${how}`, command: p.install};
+  return {kind, key, text: `${name} 有潮线${tried}的新版 ${tested}，现在用的是 ${version}。${how}`, command: p.install};
 }

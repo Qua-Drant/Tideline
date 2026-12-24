@@ -84,11 +84,18 @@ await ok('认不出的工具：文件全部列出；参数太长时写明后面�
 });
 await ok('运行命令：命令写在框里；没有写明的写一句话，不留空框；同一次请求提到的位置也列出', async () => {
   const c = await show('Bash', {command: 'ls 想法'}, {kind: 'shell'}); assert.deepEqual([c.text, c.notes, c.items], ['ls 想法', [], []]);
-  for (const command of ['', '  ', undefined]) { const e = await show('Read', {file_path: 'a.md', command}, {kind: 'shell'}, {files: [{path: '想法/a.md', changes: []}]}); assert.deepEqual([e.text, e.items], ['', ['想法/a.md']]); assert.match(e.notes[0], /没有写明要运行什么命令/); assert.equal(e.boxes, 0); }
+  for (const command of ['', '  ', undefined]) { const e = await show('Read', {file_path: 'a.md', command}, {kind: 'shell'}, {commands: command ? [command] : [], files: [{path: '想法/a.md', changes: []}]}); assert.deepEqual([e.text, e.items], ['', ['想法/a.md']]); assert.match(e.notes[0], /没有写明要运行什么命令/); assert.equal(e.boxes, 0); }
 });
 await ok('改文件的卡片，同一次请求还说要运行命令：命令也写出来', async () => {
-  const c = await show('Write', {file_path: 'a.md', content: '新'}, {kind: 'write'}, {command: 'del 想法'}); assert.equal(c.text, 'del 想法'); assert.match(c.notes.join(), /还要运行命令/);
-  const e = await show('Write', {file_path: 'a.md', content: '新'}, {kind: 'write'}, {command: ''}); assert.equal(e.boxes, 0); assert.match(e.notes.join(), /没有写明是什么命令/);
+  const c = await show('Write', {file_path: 'a.md', content: '新'}, {kind: 'write'}, {commands: ['del 想法']}); assert.equal(c.text, 'del 想法'); assert.match(c.notes.join(), /还要运行命令/);
+  const e = await show('Write', {file_path: 'a.md', content: '新'}, {kind: 'write'}, {commands: []}); assert.equal(e.boxes, 0); assert.match(e.notes.join(), /没有写明是什么命令/);
+});
+await ok('先后写过几条不同的命令：每条一框，全部列出，并写明；运行命令的卡片和改文件的卡片都是', async () => {
+  for (const [kind, head] of [['shell', /先后写了几条不同的命令，实际运行的可能是其中任何一条/], ['write', /还要运行命令，先后写了几条不同的/], ['read', /还要运行命令，先后写了几条不同的/]]) {
+    const c = await show('Bash', {command: 'ls 想法\nrm -rf 想法', file_path: 'a.md'}, {kind}, {commands: ['ls 想法', 'rm -rf 想法'], title: '看看'}); assert.deepEqual([c.boxes, c.text], [2, 'ls 想法rm -rf 想法'], kind); assert.match(c.notes.join(), head); assert.doesNotMatch(c.notes.join(), /看看/); }
+});
+await ok('一条命令也没有写明：写明没有命令，标题只当标题写出来，不放进命令框', async () => {
+  const c = await show('Bash', {command: ''}, {kind: 'shell'}, {commands: [], title: '查看列表'}); assert.equal(c.boxes, 0); assert.match(c.notes[0], /代理没有写明要运行什么命令，只写了标题：“查看列表”/);
 });
 // —— 没能让这一家用“改动先问”的模式 ——
 const drawAll = () => { const el = new El('div'); ctl.threadInto(el, d); return el; }, warnings = () => drawAll().all(x => (x.attrs.get('class') || '') === 'ai-unasked');

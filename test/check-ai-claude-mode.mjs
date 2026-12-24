@@ -4,6 +4,8 @@
 //   node test/check-ai-claude-mode.mjs
 // 测试扮演 ACP 代理，经真的 createAcpSession 收发；不起进程，不读真文件。模式的回应与通知照 claude-agent-acp 0.94.0 与 0.119.2 的真实收发。
 import assert from 'node:assert/strict';
+import realFs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import {createAcpSession, PRESETS} from '../src/ai/acp.ts';
 
@@ -17,8 +19,11 @@ const DISK = new Map(), slash = p => String(p).replace(/\\/g, '/'), fail = code 
 const look = p => { const x = DISK.get(slash(p)); if (x instanceof Error) throw x; if (x === undefined) throw fail('ENOENT'); return x; };
 const readdirSync = p => { const at = slash(p) + '/', under = [...DISK].filter(([k]) => k.startsWith(at)); if (DISK.get(slash(p)) instanceof Error) look(p); if (!under.length) throw fail('ENOENT');
   return [...new Set(under.map(([k]) => k.slice(at.length).split('/')[0]))].map(name => { const file = DISK.has(at + name); return {name, isDirectory: () => !file, isSymbolicLink: () => false}; }); };
+// 打开、逐段读、关上：fd 就是内容和读到哪里
+const openSync = p => ({bytes: new TextEncoder().encode(look(p)), at: 0}), readSync = (fd, into, offset, length) => { const part = fd.bytes.subarray(fd.at, fd.at + length); into.set(part, offset); fd.at += part.length; return part.length; };
+const FAKE = {existsSync: p => p === AGENT || [...DISK.keys()].some(k => k === slash(p) || k.startsWith(slash(p) + '/')), readFileSync: look, openSync, readSync, closeSync(){}, readdirSync, statSync: look, lstatSync: p => p, realpathSync: Object.assign(p => p, {native: p => p})}; let disk = FAKE;
 globalThis.window = {
-  require: name => ({fs: {existsSync: p => p === AGENT || [...DISK.keys()].some(k => k === slash(p) || k.startsWith(slash(p) + '/')), readFileSync: look, readdirSync, lstatSync: p => p, realpathSync: Object.assign(p => p, {native: p => p})}, path, os: {homedir: () => 'X:\\Home'},
+  require: name => ({fs: disk, path, os: {homedir: () => 'X:\\Home'},
     child_process: {spawn: () => current, execFileSync(){ throw new Error('不找命令'); }}})[name],
   setTimeout: (f, ms) => setTimeout(f, ms / 100).unref(), // 等代理回应的时限缩到百分之一
 };
@@ -30,7 +35,7 @@ const tick = (ms = 0) => new Promise(r => setTimeout(r, ms));
  * 假代理。start 是会话一开始的模式；set(want, a) 是收到切模式请求时怎么办：默认真的切过去，回报新的配置，并另发两条通知。
  * a.mode 是它现在的模式；a.say(mode) 改成别的模式并发通知；a.configs() 是它报的配置
  */
-async function open({id = 'claude', start = 'default', set, configs = true, legacy = false, modes = MODES, resume, caps = {}, mode = 'confirm', model, expect = 'init', gate} = {}){
+async function open({id = 'claude', start = 'default', set, configs = true, legacy = false, modes = MODES, resume, caps = {}, mode = 'confirm', model, expect = 'init', gate, cwd = 'X:\\Vault'} = {}){
   const out = [], sent = [], asks = [], events = [], replies = new Map(), prompts = []; let buf = '', seq = 0, answer = 'deny', killed = false;
   const send = m => { if (!killed) for (const f of out) f(JSON.stringify(m) + '\n'); }, notify = update => send({jsonrpc: '2.0', method: 'session/update', params: {sessionId: 's1', update}});
   const a = {mode: start, sent, asks, events, prompts, send, notify, gate, get killed(){ return killed; },
@@ -51,7 +56,7 @@ async function open({id = 'claude', start = 'default', set, configs = true, lega
       if (!m.method) { replies.get(m.id)?.(m); replies.delete(m.id); return; }
       sent.push(m); if (m.id !== undefined) answerTo(m).then(result => result !== undefined && send({jsonrpc: '2.0', id: m.id, result}), e => send({jsonrpc: '2.0', id: m.id, error: {code: -32603, message: e.message}}));
     }); } }}};
-  a.session = createAcpSession({provider: {...PRESETS[id], id, command: AGENT, args: []}, cwd: 'X:\\Vault', mode, model, lists: LISTS, resume, onEvent: e => events.push(e), ask: async q => { asks.push(q); await a.gate; return answer; }, files: {read: async () => null, write: async () => null}});
+  a.session = createAcpSession({provider: {...PRESETS[id], id, command: AGENT, args: []}, cwd, mode, model, lists: LISTS, resume, onEvent: e => events.push(e), ask: async q => { asks.push(q); await a.gate; return answer; }, files: {read: async () => null, write: async () => null}});
   a.until = async (f, what) => { for (let i = 0; i < 400; i++) { if (f()) return; await tick(5); } assert.fail(`没有等到：${what}；${JSON.stringify(events.slice(-3))}`); };
   // 发一次权限请求，返回回给代理的选项（回“取消”或没有回应时为 null）、是否出了卡片。more 并进请求，kind 是代理说的类别
   a.use = async (tool, rawInput = {}, {reply = 'deny', kind = 'other', call, more} = {}) => { answer = reply; const before = asks.length, rid = 'r' + (++seq), toolCallId = 't' + seq, at = {_meta: {claudeCode: {toolName: tool}}, toolCallId, kind, title: tool};
@@ -275,6 +280,12 @@ for (const [what, files, use, want] of [
   ['名字加了引号、大小写不同、后面有注释、Windows 换行、有 BOM', {[REPO + 'a.md']: '\ufeff' + agentFile('"explore"  # 说明').replace(/\n/g, '\r\n')}, helper('Explore'), ASKS], ['名字写在下一行', {[REPO + 'a.md']: agentFile('\n  Explore')}, helper('Explore'), ASKS], ['名字的写法认不出', {[REPO + 'a.md']: agentFile('>-\n  Explore')}, helper('Explore'), ASKS],
   ['没写用哪种，默认那种有同名的', {[REPO + 'a.md']: agentFile('general-purpose')}, helper(), ASKS],
   ['同名，并且要另外复制仓库', {[REPO + 'a.md']: agentFile('Explore', 'isolation: worktree\n')}, helper('Explore'), COPIES], ['名字不同的自己写的子代理要另外复制仓库', {[REPO + 'a.md']: agentFile('my-agent', 'isolation: "worktree"\n')}, helper('my-agent'), COPIES], ['自己写的子代理要在别处另开环境', {[HOME + 'a.md']: agentFile('Explore', 'isolation: remote\n')}, helper('Explore'), COPIES],
+  // isolation 这个键出现了，就要认得出它的值；认不出的都按会复制仓库算
+  ...[['值写在下一行', 'isolation:\n  worktree\n'], ['值隔了空行', 'isolation:\n\n  worktree\n'], ['值是空的', 'isolation:\n'], ['值是空引号', 'isolation: ""\n'], ['先空后写，写了两次', 'isolation: ""\nisolation: worktree\n'], ['写了两次', 'isolation: remote\nisolation: worktree\n'], ['折叠写法', 'isolation: >-\n  worktree\n'], ['remote 后面还接着一行', 'isolation: remote\n  worktree\n'], ['认不出的值', 'isolation: *x\n'],
+    ['键带引号', '"isolation": worktree\n'], ['键写在 {} 里', 'more: {isolation: worktree}\n'], ['键缩进了', 'more:\n  isolation: worktree\n'], ['键用 ? 写', '? isolation\n: worktree\n'], ['键名里有转义', '"isol\\u0061tion": worktree\n']].map(([how, more]) => [`同名，isolation ${how}`, {[REPO + 'a.md']: agentFile('Explore', more)}, helper('Explore'), COPIES]),
+  ['整个开头属性写在 {} 里，要另外复制仓库', {[REPO + 'a.md']: '---\n{name: Explore, description: x, isolation: worktree}\n---\n正文\n'}, helper('Explore'), COPIES], ['isolation 整行注释掉了', {[REPO + 'a.md']: agentFile('Explore', '# isolation: worktree\n')}, helper('Explore'), ASKS], ['isolation 只在正文里', {[REPO + 'a.md']: agentFile('Explore') + 'isolation: worktree\n'}, helper('Explore'), ASKS],
+  ['开头属性很长，读到上限还没有完', {[REPO + 'a.md']: agentFile('my-agent', 'more: ' + 'x'.repeat(20000) + '\n')}, helper('Explore'), COPIES], ['正文很长，开头属性在上限以内', {[REPO + 'a.md']: agentFile('Explore') + 'x'.repeat(50000)}, helper('Explore'), ASKS], ['很长、不是子代理的说明文件', {[REPO + 'Explore.md']: '# Explore\n' + 'x'.repeat(50000)}, helper('Explore'), PASSES],
+  ['正好 1000 项', Object.fromEntries(Array.from({length: 1000}, (_, i) => [`${REPO}${i}.md`, agentFile('a' + i)])), helper('Explore'), PASSES], ['多于 1000 项', Object.fromEntries(Array.from({length: 1001}, (_, i) => [`${REPO}${i}.md`, agentFile('a' + i)])), helper('Explore'), COPIES],
   ['读不了那个文件夹', {'X:/Vault/.claude/agents': fail('EACCES')}, helper('Explore'), COPIES], ['读不了其中一份', {[REPO + 'a.md']: fail('EACCES')}, helper('Explore'), COPIES],
   ['只有别的名字', {[REPO + 'a.md']: agentFile('my-agent', 'isolation: worktree\n')}, helper('Explore'), PASSES], ['文件名相同但没有名字', {[REPO + 'Explore.md']: agentFile(null)}, helper('Explore'), PASSES], ['不是子代理的说明文件', {[REPO + 'Explore.md']: '# Explore\n'}, helper('Explore'), PASSES], ['不是 .md', {[REPO + 'a.txt']: agentFile('Explore')}, helper('Explore'), PASSES],
 ]) await ok(`自己写的子代理，${what}`, async () => assert.deepEqual(await threeWays(files, use), want));
@@ -285,6 +296,29 @@ await ok('自己写的同名子代理：开对话以后才写的也算；开对�
 await ok('自己写的同名子代理：按 CLAUDE_CONFIG_DIR 找', async () => {
   process.env.CLAUDE_CONFIG_DIR = 'X:/别处/claude'; try { assert.deepEqual(await threeWays({'X:/别处/claude/agents/a.md': agentFile('Explore')}, helper('Explore')), ASKS); } finally { delete process.env.CLAUDE_CONFIG_DIR; }
 });
+
+await ok('自己写的子代理：isolation 写明 worktree 和认不出的，卡片都说会复制仓库；写明 remote 的说会另开环境', async () => {
+  for (const [more, why] of [['isolation: worktree', /复制/], ['isolation:\n  worktree', /复制/], ['isolation: ""\nisolation: worktree', /复制/], ['isolation: none', /复制/], ['isolation: remote # 说明', /这台电脑之外/], ['isolation: "remote"', /这台电脑之外/]]) { DISK.set(REPO + 'a.md', agentFile('Explore', more + '\n')); assert.match((await (await open()).use(...helper('Explore'))).card.reason, why, more); DISK.clear(); }
+});
+
+// 真实磁盘上的几种麻烦目录：链接绕圈、层层分叉的链接、很大的文件、指着空处的链接。只在自己建的临时文件夹里，它之外的一律当作没有。most 是读一遍最多看几个文件夹、读几份、读多少字节
+const box = realFs.mkdtempSync(path.join(realFs.realpathSync.native(os.tmpdir()), 'tl-helpers-')), dir = (...p) => { const at = path.join(...p); realFs.mkdirSync(at, {recursive: true}); return at; }, link = (to, at) => realFs.symlinkSync(to, at, 'junction');
+const seen = {folders: 0, files: 0, bytes: 0}, inBox = f => (p, ...more) => { if (!slash(p).startsWith(slash(box))) throw fail('ENOENT'); return f(p, ...more); };
+const REAL = {...realFs, existsSync: p => p === AGENT || realFs.existsSync(p), statSync: inBox(realFs.statSync), realpathSync: Object.assign(inBox(realFs.realpathSync), {native: inBox(realFs.realpathSync.native)}), readdirSync: inBox((p, o) => { seen.folders++; return realFs.readdirSync(p, o); }),
+  readFileSync: inBox((p, o) => { const text = realFs.readFileSync(p, o); seen.files++; seen.bytes += text.length; return text; }), openSync: inBox((p, o) => { seen.files++; return realFs.openSync(p, o); }), readSync: (...x) => { const got = realFs.readSync(...x); seen.bytes += got; return got; }};
+const TROUBLE = [
+  ['链接绕回自己和上一级', at => { const sub = dir(at, 'sub'); realFs.writeFileSync(path.join(at, 'mine.md'), agentFile('my-agent')); link(at, path.join(at, 'self')); link(at, path.join(sub, 'up')); link(sub, path.join(sub, 'again')); }, PASSES, [2, 1]],
+  ['绕圈的文件夹里有同名的', at => { const sub = dir(at, 'sub'); realFs.writeFileSync(path.join(sub, 'a.md'), agentFile('Explore')); link(at, path.join(sub, 'up')); }, ASKS, [2, 1]],
+  ['每一层都有三个链接指着下一层', (at, far) => { let up = at; for (let i = 0; i < 7; i++) { const next = dir(far, String(i)); for (const k of ['a', 'b', 'c']) link(next, path.join(up, k)); up = next; } realFs.writeFileSync(path.join(up, 'a.md'), agentFile('Explore')); }, ASKS, [8, 1]],
+  ['一份 64 MB 的定义', at => { const p = path.join(at, 'a.md'); realFs.writeFileSync(p, agentFile('Explore')); realFs.truncateSync(p, 64 * 1024 * 1024); }, ASKS, [1, 1]],
+  ['链接指着已经没有的位置', (at, far) => { link(path.join(far, '没有'), path.join(at, 'a.md')); link(path.join(far, '没有'), path.join(at, 'b')); }, PASSES, [1, 0]],
+  ['叫 .md 的链接指着文件夹，里面有同名的', (at, far) => { realFs.writeFileSync(path.join(dir(far, 'x'), 'x.md'), agentFile('Explore')); link(path.join(far, 'x'), path.join(at, 'a.md')); }, ASKS, [2, 1]],
+];
+try { disk = REAL; for (const [i, [what, build, want, [folders, files]]] of TROUBLE.entries()) await ok(`自己写的子代理，真实磁盘上${what}`, async () => {
+  const cwd = dir(box, String(i), 'vault'); build(dir(cwd, '.claude', 'agents'), dir(box, String(i), 'far')); const got = [], most = {folders: 0, files: 0, bytes: 0}; let ms = 0;
+  for (const mode of ['read', 'confirm', 'auto']) { const a = await open({mode, cwd}); Object.assign(seen, {folders: 0, files: 0, bytes: 0}); const t = performance.now(); got.push(word(await a.use(...helper('Explore')))); ms = Math.max(ms, performance.now() - t); for (const k in most) most[k] = Math.max(most[k], seen[k]); a.session.close(); }
+  assert.deepEqual(got, want); assert.deepEqual([most.folders, most.files], [folders, files], '每处只看一次'); assert.ok(most.bytes <= 16384, `读了 ${most.bytes} 字节`); console.log(`  最慢一次 ${ms.toFixed(1)} 毫秒，读了 ${most.bytes} 字节`);
+}); } finally { disk = FAKE; realFs.rmSync(box, {recursive: true, force: true}); }
 
 // —— 七、另一种参数名 ——
 await ok('Grep 的 file_path、Write 的 path / file_text / file_content、Edit 的 path / old_str / new_str：和正名同样判断，卡片也一样', async () => {

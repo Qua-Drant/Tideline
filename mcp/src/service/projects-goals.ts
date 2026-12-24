@@ -19,6 +19,7 @@ import {
   summarizeTask,
   toWikiLink,
 } from './shared.ts';
+import {dropHiddenLinks, isHiddenLink, visibleLinks} from './links.ts';
 import type {LinkPatchInput, MilestoneOp, ServiceBase} from './shared.ts';
 
 export async function listProjects(ctx: ServiceBase, params: {status?: string; goal?: string; query?: string} = {}) {
@@ -38,7 +39,7 @@ export async function listProjects(ctx: ServiceBase, params: {status?: string; g
       return true;
     })
     .sort((a, b) => a.title.localeCompare(b.title, 'zh'))
-    .map(p => summarizeProject(p, ctx.vault.index.tasks.values()));
+    .map(p => summarizeProject(ctx, p));
 
   return {count: projects.length, projects};
 }
@@ -49,10 +50,10 @@ export async function getProject(ctx: ServiceBase, params: {id: string}) {
   const project = ctx.resolveProject(params.id);
   const linkedTasks = [...ctx.vault.index.tasks.values()]
     .filter(t => t.project === project.title)
-    .map(summarizeTask);
+    .map(t => summarizeTask(ctx, t));
 
   return {
-    ...summarizeProject(project, ctx.vault.index.tasks.values()),
+    ...summarizeProject(ctx, project),
     milestones: project.milestones.map(m => ({
       title: m.title,
       state: m.state,
@@ -87,7 +88,7 @@ export async function createProject(ctx: ServiceBase, params: {
 
   if (existed) {
     const existing = ctx.vault.index.projects.get(targetPath);
-    const summary = existing ? summarizeProject(existing, ctx.vault.index.tasks.values()) : {id: targetPath, path: targetPath, title};
+    const summary = existing ? summarizeProject(ctx, existing) : {id: targetPath, path: targetPath, title};
     return {
       changed: false,
       existed: true,
@@ -128,7 +129,7 @@ export async function createProject(ctx: ServiceBase, params: {
     path: targetPath,
     before: null,
     after: {
-      ...summarizeProject(created, ctx.vault.index.tasks.values()),
+      ...summarizeProject(ctx, created),
       milestones: created.milestones,
     },
     ...collectMetaFromOutcomes([outcome]),
@@ -162,14 +163,15 @@ export async function updateProject(ctx: ServiceBase, params: {
     const project = ctx.resolveProject(params.id);
     assertCanWrite(project.path, ctx.vault.policy, ctx.vault.options);
     const before = {
-      ...summarizeProject(project, ctx.vault.index.tasks.values()),
+      ...summarizeProject(ctx, project),
       milestones: project.milestones.map(m => ({title: m.title, state: m.state, ...(m.extra ? {extra: m.extra} : {})})),
     };
 
     // Inject virtual name-only stubs for people so 人物/ is never read/written
     const virtualIndex = indexWithVirtualPeople(ctx.vault.index, params.people || []);
     const model = buildModel(virtualIndex, {date: today, time: clock.time}, null);
-    const persist = createPersist(writer);
+    dropHiddenLinks(ctx, model);
+    const persist = createPersist(writer, {keep: (_path, field, raw) => isHiddenLink(ctx, field, raw)});
     persist.reset(model);
 
     const mp = model.projects.find(p => p.id === project.id);
@@ -240,9 +242,19 @@ export async function updateProject(ctx: ServiceBase, params: {
       }
     }
 
+    // A whole list may repeat names it was given for links without a note; they stay in the note as they are
+    const withNote = (field: 'goals' | 'ideas' | 'literature', refs: string[], known: (name: string) => boolean): string[] => {
+      const {names} = visibleLinks(ctx, project.path, field);
+      return refs.filter(r => {
+        const name = linkName(r) || r.trim();
+        return known(name) || !names.includes(name);
+      });
+    };
+
     // Goals & people
     if (params.goals !== undefined) {
-      mp.goalIds = params.goals.map(g => ctx.resolveGoalId(model, g));
+      const refs = withNote('goals', params.goals, n => model.goals.some(g => g.title === n));
+      mp.goalIds = [...new Set(refs.map(g => ctx.resolveGoalId(model, g)))];
     }
     if (params.people !== undefined) {
       mp.peopleIds = params.people
@@ -256,7 +268,8 @@ export async function updateProject(ctx: ServiceBase, params: {
     // Ideas: ONE-WAY project -> ideas delta sync via createPersist (NEVER writes 想法/ notes)
     if (params.ideas !== undefined) {
       if (Array.isArray(params.ideas)) {
-        mp.ideaIds = [...new Set(params.ideas.map(r => ctx.resolveIdeaId(model, r)))];
+        const refs = withNote('ideas', params.ideas, n => model.ideas.some(i => i.title === n));
+        mp.ideaIds = [...new Set(refs.map(r => ctx.resolveIdeaId(model, r)))];
       } else {
         const next = new Set(mp.ideaIds);
         for (const r of params.ideas.add || []) next.add(ctx.resolveIdeaId(model, r));
@@ -271,7 +284,8 @@ export async function updateProject(ctx: ServiceBase, params: {
       const prevLitIds = new Set(mp.literatureIds);
       let nextLitIds: Set<string>;
       if (Array.isArray(params.literature)) {
-        nextLitIds = new Set(params.literature.map(r => ctx.resolveLiteratureItem(model, r).id));
+        const refs = withNote('literature', params.literature, n => model.literature.some(l => [l.title, l.citekey, l.id.split('/').pop()!.replace(/\.md$/, '')].includes(n)));
+        nextLitIds = new Set(refs.map(r => ctx.resolveLiteratureItem(model, r).id));
       } else {
         nextLitIds = new Set(mp.literatureIds);
         for (const r of params.literature.add || []) nextLitIds.add(ctx.resolveLiteratureItem(model, r).id);
@@ -312,7 +326,7 @@ export async function updateProject(ctx: ServiceBase, params: {
 
   const afterProject = ctx.vault.index.projects.get(result.projectPath)!;
   const after = {
-    ...summarizeProject(afterProject, ctx.vault.index.tasks.values()),
+    ...summarizeProject(ctx, afterProject),
     milestones: afterProject.milestones.map((m: Milestone) => ({
       title: m.title,
       state: m.state,
@@ -579,7 +593,7 @@ export async function upsertGoal(ctx: ServiceBase, params: UpsertGoalParams) {
     for (const [list, op] of [[addProjects, 'add'], [removeProjects, 'remove']] as const) {
       for (const p of list) {
         await stage.text(p.path, cur => {
-          const res = updateFrontmatterLinkListAst(cur, 'goals', op === 'add' ? {add: [goalTitle]} : {remove: [goalTitle]}, linkName);
+          const res = updateFrontmatterLinkListAst(cur, 'goals', op === 'add' ? {add: [goalTitle]} : {remove: [goalTitle]}, v => (isHiddenLink(ctx, 'goals', v) ? null : linkName(v)));
           linkChanges.push({path: p.path, added: res.added.length > 0, removed: res.removed.length > 0});
           return res.text;
         });

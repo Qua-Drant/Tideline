@@ -186,7 +186,7 @@ await ok('findCommand POSIX：which 失败时命中 ~/.local/bin/agy', () => {
   const existing = new Set(['/home/u/.local/bin/agy']);
   globalThis.window = {
     require: name => ({
-      fs: {existsSync: p => existing.has(p), readFileSync() { throw new Error('不读文件'); }},
+      fs: {existsSync: p => existing.has(p), readFileSync() { throw new Error('不读文件'); }, lstatSync: () => ({}), realpathSync: Object.assign(p => p, {native: p => p})},
       path: path.posix,
       os: {homedir: () => '/home/u'},
       child_process: {execFileSync() { throw new Error('which failed'); }},
@@ -332,7 +332,7 @@ function makeFakeEnv(cfg = {}) {
 
   globalThis.window = {
     require: name => ({
-      fs: {existsSync: p => exist.has(p), readFileSync: p => 'mock:' + p},
+      fs: {existsSync: p => exist.has(p), readFileSync: p => 'mock:' + p, lstatSync: () => ({}), realpathSync: Object.assign(p => p, {native: p => p})},
       path: path.win32,
       os: {homedir: () => 'X:\\Users\\u'},
       child_process: {

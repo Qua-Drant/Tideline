@@ -23,8 +23,8 @@ interface Spec<T extends Entity> {
   fm(x: T): Frontmatter;
   body(x: T): BodyParts;
 }
-/** 快照里的一条：标题、属性与正文（JSON 字符串用来比较，对象用来写） */
-interface Snap { title: string | undefined; fm: string; body: string; fmObj: Frontmatter; bodyObj: BodyParts }
+/** 快照里的一条：标题、属性与正文（JSON 字符串用来比较，对象用来写）；想法另记原 source 用来判断它有没有改过 */
+interface Snap { title: string | undefined; fm: string; body: string; fmObj: Frontmatter; bodyObj: BodyParts; source?: string }
 /** capture() 的结果 */
 type Capture = Record<EntityKind, Map<string, Snap>> & {config: string; configObj: Frontmatter; quarter: string; quarterObj: {text: string} & Frontmatter};
 /** 任务、项目、目标、想法、文献、书籍里引用别的条目的键（renameRefs 换 id 用） */
@@ -61,11 +61,18 @@ const setLead =(text: string, para: string): string => keepEol(text, s => {
 export const setBody = (text: string, body: string): string => keepEol(text, s => splitFm(s).fm + (body ? lf(body).replace(/\n*$/, '\n') : ''));
 
 // 每类实体：存在哪个文件夹、属性怎么从 d 里的条目算出来、正文的哪些部分归它
-function specs(d: Model): Record<EntityKind, Spec<Entity>>{
+function specs(d: Model, prev?: Map<string, Snap>, moved?: Map<Entity, string>): Record<EntityKind, Spec<Entity>>{
   const file = (arr: Entity[], id: string | null | undefined) => fileName(arr.find(x => x.id === id));
   const links: Links = (arr, ids) => (ids || []).map(id => link(file(arr, id))).filter(Boolean) as string[];
-  // 想法的来源记的是名字：是哪个项目、目标的标题就写它的文件名，别的照写
-  const origin = (t: string) => fileName(d.projects.find(x => x.title === t) || d.goals.find(x => x.title === t)) || t;
+  // 想法的来源记的是名字：只在新建或来源本身改动时按活跃项目/目标解析成文件名（优先保留活跃精确文件名），未改动的既有想法不动
+  const live = [...d.projects.filter(p => p.status !== 'archived'), ...d.goals.filter(g => g.status !== 'done')];
+  const origin = (t: string) => live.some(x => x.id.includes('/') && baseOf(x.id) === t) ? t : fileName(live.find(x => x.title === t)) || t;
+  const ideaSource = (i: ModelIdea) => {
+    if (!prev) return i.source ? link(i.source) : null;
+    const was = prev.get(moved?.get(i) ?? i.id);
+    if (was && (i.source || undefined) === was.source) return was.fmObj.source ?? null;
+    return i.source ? link(origin(i.source)) : null;
+  };
   return {
     // 0.8：目标（放在最前：新目标的笔记先建好，项目里的链接再指过去）（每周计划投入、状态、截止日期；正文不归插件管）
     goals: {folder: FOLDERS.goals, fm: (g: ModelGoal) => ({planned: g.planned || 0, status: g.status && g.status !== 'active' ? g.status : null, due: g.due || null,
@@ -80,7 +87,7 @@ function specs(d: Model): Record<EntityKind, Spec<Entity>>{
     projects: {folder: FOLDERS.projects, fm: (p: ModelProject) => ({status: p.status, due: p.due || null, resume: p.resume || null, completed: p.completed || null, goals: links(d.goals, p.goalIds), people: links(d.people, p.peopleIds),
       ideas: links(d.ideas, p.ideaIds), literature: links(d.literature, p.literatureIds), milestones: (p.stations || []).map(milestoneOut)}),
       body: (p: ModelProject) => ({lead: p.description || ''})},
-    ideas: {folder: FOLDERS.ideas, fm: (i: ModelIdea) => ({stage: i.stage, review: i.review || null, tags: i.tags?.length ? [...new Set([i.tag, ...i.tags].filter(Boolean))] : i.tag ? [i.tag] : [], source: i.source ? link(origin(i.source)) : null, created: i.created || null, untitled: i.untitled || null, pinned: i.pinned || null}),
+    ideas: {folder: FOLDERS.ideas, fm: (i: ModelIdea) => ({stage: i.stage, review: i.review || null, tags: i.tags?.length ? [...new Set([i.tag, ...i.tags].filter(Boolean))] : i.tag ? [i.tag] : [], source: ideaSource(i), created: i.created || null, untitled: i.untitled || null, pinned: i.pinned || null}),
       body: (i: ModelIdea) => ({all: i.body || ''})},
     literature: {folder: FOLDERS.literature, fm: (x: ModelLibraryItem) => libFm(d, 'literature', x, links), body: (x: ModelLibraryItem) => libBody(d, 'literature', x)},
     books: {folder: FOLDERS.books, fm: (x: ModelLibraryItem) => libFm(d, 'book', x, links), body: (x: ModelLibraryItem) => libBody(d, 'book', x)},
@@ -185,8 +192,8 @@ export function createPersist(writer: Writer, {keep, ...news}: IdeaNews & {keep?
     const was = renamed.get(x.id) ?? {id: x.id, name: x.name as string}, {id} = x, base = was.id.replace(/\.md$/, ''); let n = 2; while (safe.taken(`${base} ${n}.md`) || d.people.some(p => p.id === `${base} ${n}.md`)) n++;
     const to = `${base} ${n}.md`; renameRefs(d, id, to); x.id = to; x.name = baseOf(to); renamed.delete(id); renamed.set(to, was);
   }
-  function capture(d: Model): Capture{ const S = specs(d), out = {} as Capture;
-    for (const [kind, s] of Object.entries(S) as [EntityKind, Spec<Entity>][]) { out[kind] = new Map(); for (const x of (d[kind] || []) as Entity[]) { const fmObj = s.fm(x), bodyObj = s.body(x); out[kind].set(x.id, {title: x[s.nameKey || 'title'], fm: snap(fmObj), body: snap(bodyObj), fmObj, bodyObj}); } }
+  function capture(d: Model, prev?: Capture, moved?: Map<Entity, string>): Capture{ const S = specs(d, prev?.ideas, moved), out = {} as Capture;
+    for (const [kind, s] of Object.entries(S) as [EntityKind, Spec<Entity>][]) { out[kind] = new Map(); for (const x of (d[kind] || []) as Entity[]) { const fmObj = s.fm(x), bodyObj = s.body(x); out[kind].set(x.id, {title: x[s.nameKey || 'title'], fm: snap(fmObj), body: snap(bodyObj), fmObj, bodyObj, ...(kind === 'ideas' ? {source: x.source || undefined} : null)}); } }
     out.config = snap(configOf(d)); out.configObj = configOf(d); out.quarter = snap(quarterOf(d)); out.quarterObj = quarterOf(d);
     return out; }
   const configOf = (d: Model) => ({lists: d.lists.map(l => ({title: l.title, archived: !!l.archived})), views: d.savedViews.map(v => ({title: v.title, filter: filterOut(d, v.filter)})), ideaTags: ownIdeaTags(d)});
@@ -203,7 +210,7 @@ export function createPersist(writer: Writer, {keep, ...news}: IdeaNews & {keep?
     // hold：撤销期内删掉的条目（快照里留着、模型里已经拿掉）不算改动
     pending(d: Model, {hold}: {hold?: Set<string>} = {}): boolean{
       if (!last) return false;
-      const now = capture(d);
+      const now = capture(d, last);
       if (now.config !== last.config || now.quarter !== last.quarter) return true;
       for (const kind of Object.keys(specs(d)) as EntityKind[]) {
         const a = now[kind], b = last[kind];
@@ -241,10 +248,10 @@ export function createPersist(writer: Writer, {keep, ...news}: IdeaNews & {keep?
             continue;
           }
           // Zotero 导进来的文献不改文件名（Zotero Integration 按 citekey 找回这篇笔记）；没有标题的想法，文件名不跟着内容变
-          if (title !== b.title && id.includes('/') && x.source !== 'zotero' && !x.untitled) { const to = `${s.folder}/${clean(title)}.md`; if (!claimed.has(to) && !writer.exists?.(to)) { claimed.add(to); moved.set(x, id); movedFrom.add(id); renameRefs(d, id, to); x.id = to; if (kind === 'ideas') news.moved?.(id, to); } }
+          if (title !== b.title && id.includes('/') && x.source !== 'zotero' && !x.untitled) { const to = `${s.folder}/${clean(title)}.md`; if (to !== id && !claimed.has(to) && !writer.exists?.(to)) { claimed.add(to); moved.set(x, id); movedFrom.add(id); renameRefs(d, id, to); x.id = to; if (kind === 'ideas') news.moved?.(id, to); } }
         }
       }
-      const now = capture(d);
+      const now = capture(d, previous, moved);
       for (const [kind] of Object.entries(S) as [EntityKind, Spec<Entity>][]) {
         const before = previous[kind], after = now[kind];
         for (const x of (d[kind] || []) as Entity[]) {
@@ -327,11 +334,13 @@ function editLogLF(text: string, title: string, before: string[], after: string[
   return fm + body.slice(0, start) + lines.join('\n') + tail;
 }
 function renameRefs(d: Model, from: string, to: string){
+  if (from === to) return;
   for (const [k, v] of Object.entries(d.ui)) { if (v === from) d.ui[k] = to; else if (v && typeof v === 'object' && (v as {id?: unknown}).id === from) (v as {id?: unknown}).id = to; }
   // 任务、项目、目标、想法、文献、书籍里引用别的条目的键（单个 id 或 id 数组）
   for (const arr of [d.tasks, d.projects, d.goals, d.ideas, d.literature, d.books] as Partial<Record<RefKey, string | string[] | null>>[][]) for (const x of arr || []) for (const key of ['projectId', 'parentId', 'peopleIds', 'goalIds', 'ideaIds', 'literatureIds', 'projectIds'] as const) {
     if (x[key] === from) x[key] = to; else if (Array.isArray(x[key])) x[key] = x[key].map(y => y === from ? to : y); }
   for (const v of d.savedViews || []) if (v.filter?.id === from) v.filter.id = to;
+  if (d.libraryMeta) for (const kind of ['literature', 'book']) { const k = kind + '|' + from; if (k in d.libraryMeta) { d.libraryMeta[kind + '|' + to] = d.libraryMeta[k]; delete d.libraryMeta[k]; } }
 }
 function filterOut(d: Model, f: SavedViewFilter){
   const t = (arr: Entity[]) => link(fileName(arr.find(x => x.id === f.id)));

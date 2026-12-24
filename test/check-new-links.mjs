@@ -126,4 +126,74 @@ await check('已有的笔记：不相干的改动不碰链接，手写的别名�
   assert.deepEqual(raw(s, x, 'goals'), ['[[没有笔记]]', '纯文本备注', '[[甲|别名]]', '[[目标/乙]]'], '全部清空后撤销仍保留别名与路径原写法');
 });
 
+await check('想法的来源：未改动想法的纯文本来源，不因新建同名含特殊字符项目而被改写', async () => {
+  const ideaPath = `${FOLDERS.ideas}/已有想法.md`, orig = '---\nstage: seed\nsource: "甲:乙"\n---\n想法正文。\n';
+  const s = await start([[ideaPath, orig]]);
+  await named(s, 'projects', '甲:乙');
+  await s.p.commit(s.d);
+  assert.equal(s.v.files.get(ideaPath), orig, '未改动想法逐字节不变');
+  assert.equal(s.v.writes.some(([, p]) => p === ideaPath), false, '不应写回未改动想法');
+  // 只改这条想法的别的属性，也不得改动原纯文本来源
+  s.d.ideas.find(i => i.id === ideaPath).stage = 'growing';
+  await s.p.commit(s.d);
+  assert.equal(s.v.source.frontmatter(ideaPath).source, '甲:乙');
+});
+
+await check('想法的来源：项目改名被已存在笔记挡下时，未改动想法的链接与别名写法不被篡改', async () => {
+  const i1 = `${FOLDERS.ideas}/想法一.md`, r1 = '---\nstage: seed\nsource: "[[乙]]"\n---\n一。\n';
+  const i2 = `${FOLDERS.ideas}/想法二.md`, r2 = '---\nstage: seed\nsource: "[[项目/乙|乙的别名]]"\n---\n二。\n';
+  const s = await start([[`${FOLDERS.projects}/甲.md`, '---\nstatus: active\n---\n'], [`${FOLDERS.projects}/乙.md`, '---\nstatus: active\n---\n'], [i1, r1], [i2, r2]]);
+  s.d.projects.find(p => p.id === `${FOLDERS.projects}/甲.md`).title = '乙';
+  s.v.writes.length = 0;
+  await s.p.commit(s.d);
+  assert.deepEqual(s.v.writes, [], '改名被阻时不触发任何写回');
+  assert.equal(s.v.files.get(i1), r1, '想法一逐字节不变');
+  assert.equal(s.v.files.get(i2), r2, '想法二（含路径与别名）逐字节不变');
+  // 新建想法选来源「乙」时也应优先命中活跃精确文件名 [[乙]]，而非改名失败的甲
+  const i3 = await named(s, 'ideas', '新选乙'); i3.source = '乙';
+  await s.p.commit(s.d);
+  assert.deepEqual(raw(s, i3, 'source'), ['[[乙]]']);
+});
+
+await check('想法的来源：已归档项目与新建同名活跃项目并存时，新设来源指向活跃项目文件名', async () => {
+  const s = await start([[`${FOLDERS.projects}/已经有了.md`, '---\nstatus: archived\n---\n'], [`${FOLDERS.ideas}/旧想法.md`, '---\nstage: seed\nsource: "[[已经有了]]"\n---\n']]);
+  const oldRaw = s.v.files.get(`${FOLDERS.ideas}/旧想法.md`);
+  const pNew = await named(s, 'projects', '已经有了'); await s.p.commit(s.d);
+  assert.equal(pNew.id, `${FOLDERS.projects}/已经有了 2.md`);
+  assert.equal(s.v.files.get(`${FOLDERS.ideas}/旧想法.md`), oldRaw, '原有指向归档项目的想法不动');
+  const i = await named(s, 'ideas', '选活跃同名'); i.source = '已经有了';
+  await s.p.commit(s.d);
+  assert.deepEqual(raw(s, i, 'source'), ['[[已经有了 2]]']);
+  assert.equal((await fresh(s)).ideas.find(y => y.id === i.id).source, '已经有了 2');
+});
+
+await check('文献与书籍改名及带元信息新建：同步搬迁 libraryMeta，保留 favorite/progress/keywords 与 ## 笔记', async () => {
+  const bookOld = `${FOLDERS.books}/旧书名.md`, bookNew = `${FOLDERS.books}/新书名.md`;
+  const bookRaw = '---\nstage: reading\nfavorite: true\nprogress: 65\nkeywords:\n  - 方法\n  - 测绘\n---\n书本结论。\n\n## 笔记\n我的读书摘录与思考。\n';
+  const litOld = `${FOLDERS.literature}/旧论文.md`, litNew = `${FOLDERS.literature}/新论文.md`;
+  const litRaw = '---\nstage: to-deep\nfavorite: true\nprogress: 40\nkeywords:\n  - 遥感\n---\n论文结论。\n\n## 笔记\n关键公式推导与批注。\n';
+  const s = await start([[bookOld, bookRaw], [litOld, litRaw]]);
+  s.d.books.find(b => b.id === bookOld).title = '新书名';
+  s.d.literature.find(l => l.id === litOld).title = '新论文';
+  s.d.books.push({id: 'book-new-1', title: '带笔记的新书', stage: 'reading', conclusion: '新书结论。', projectIds: []});
+  s.d.libraryMeta['book|book-new-1'] = {authors: '', year: null, type: '', added: '', keywords: ['精读'], fav: true, progress: 25, started: '', note: '新书首条笔记。', abstract: '', points: [], marks: []};
+  await s.p.commit(s.d);
+  assert.equal(await s.p.commit(s.d), 0);
+  assert.equal(s.v.files.get(bookNew), bookRaw, '书籍改名后元信息与 ## 笔记完整保留');
+  assert.equal(s.v.files.get(litNew), litRaw, '非 Zotero 文献改名后元信息与 ## 笔记完整保留');
+  const createdBook = `${FOLDERS.books}/带笔记的新书.md`;
+  assert.deepEqual(s.v.source.frontmatter(createdBook), {stage: 'reading', favorite: true, progress: 25, keywords: ['精读']});
+  assert.match(s.v.files.get(createdBook), /## 笔记\n新书首条笔记。\n$/);
+});
+
+await check('无 exists 写入器时，标题仅改清理字符但文件名不变不触发自改名', async () => {
+  const projPath = `${FOLDERS.projects}/甲 乙.md`, s = await start([[projPath, '---\nstatus: active\n---\n']]);
+  const renames = [];
+  const noExistsWriter = {create: s.v.writer.create, frontmatter: s.v.writer.frontmatter, body: s.v.writer.body, trash: s.v.writer.trash, rename: async (a, b) => { renames.push([a, b]); await s.v.writer.rename(a, b); }};
+  const p = createPersist(noExistsWriter); p.reset(s.d);
+  s.d.projects.find(x => x.id === projPath).title = '甲/乙';
+  await p.commit(s.d);
+  assert.deepEqual(renames, [], '目标路径与原路径相同时不得调用 rename');
+});
+
 if (failed) { console.error(`\n✗ ${failed} 项失败，${passed} 项通过`); process.exitCode = 1; } else console.log(`\n✓ 新建和改名的条目，链接写的是文件名：${passed} 项全部通过`);

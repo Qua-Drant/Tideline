@@ -65,14 +65,24 @@ const PARTS = Object.fromEntries(Object.entries(TIMES).map(([when, run]) => [whe
 } console.log(`✓ ${when.replace('_', '，')}：${Object.keys(ENTRIES).length} 个入口都管用，最后只有一篇、没有剩下的草稿`); }]));
 
 PARTS.通知晚到转项目 = async () => {
-  // 新想法马上转成项目（写前就转、写后马上转），想法的通知晚到 20ms 与 250ms：项目笔记写文件名，重建后关联不断
+  // 新想法马上转成项目（写前就转、写后马上转），想法的通知真实晚到 20ms 与 250ms：项目笔记写文件名，重建后关联不断
+  const projOf = p => [...p.files.keys()].filter(k => /^项目\/.*新的一句/.test(k));
   for (const afterWrite of [false, true]) for (const lagMs of [20, 250]) {
     const p = await open({files: few(), live: true}), at = `${afterWrite ? '写后' : '写前'}转项目，通知晚到 ${lagMs}ms`;
     p.lags(k => k.startsWith('想法/')); write(p, T);
-    if (afterWrite) { await wrote(p); await sleep(10); }
-    expand(p); p.click(cardWith(p), '[data-convert="project"]');
-    await sleep(lagMs); await p.arrive(); await rebuilt(p);
-    const projs = [...p.files.keys()].filter(k => /^项目\/.*新的一句/.test(k));
+    if (afterWrite) {
+      await wrote(p); assert.equal(p.view.plugin.index.ideas.has(P), false, at + '：想法落盘后通知到达前索引未入库');
+      await sleep(10); expand(p); p.click(cardWith(p), '[data-convert="project"]');
+      await sleep(lagMs); if (lagMs >= 250) await until(() => projOf(p).length, at + '：项目笔记已落盘');
+    } else {
+      expand(p); p.click(cardWith(p), '[data-convert="project"]');
+      await wrote(p); await until(() => projOf(p).length, at + '：想法与项目均已落盘');
+      assert.equal(p.view.plugin.index.ideas.has(P), false, at + '：落盘后通知被拦截，索引尚未入库');
+      await sleep(lagMs);
+    }
+    assert.equal(p.view.plugin.index.ideas.has(P), false, at + '：通知晚到期间索引仍未入库');
+    await p.arrive(); await rebuilt(p);
+    const projs = projOf(p);
     assert.equal(projs.length, 1, at + '：只建一篇项目笔记');
     assert.deepEqual(p.v.source.frontmatter(projs[0]).ideas, ['[[新的一句 生活]]'], at + '：项目笔记里按文件名写链接');
     const proj = p.d.projects.find(x => x.id === projs[0]);

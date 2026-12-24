@@ -15,6 +15,7 @@ import {buildModel} from '../src/data/model.ts';
 import {createPersist} from '../src/data/persist.ts';
 import {bodyOf} from '../src/data/frontmatter.ts';
 import {bodyTags, editIdea, joinTail, splitTail, syncTags, undoEdit} from '../src/data/idea-edit.ts';
+import {createDoubts} from '../src/data/doubts.ts';
 import {createDrafts, DRAFTS_KEY} from '../src/data/idea-drafts.ts';
 import {stampOf} from '../src/data/dates.ts';
 import {syncList} from '../src/ui/keyed.ts';
@@ -141,7 +142,7 @@ const load = async files => { const v = memVault(files), index = new Index(v.sou
   // 没有标题的想法，在别处也用第一句话称呼；记一笔写的属性
   const {createMapSearch, mapShell, searchShell} = await import('../src/ui/map-search.ts'), {createCapture, captureShell} = await import('../src/ui/capture.ts'), {createProjectPlus} = await import('../src/ui/project-plus.ts'), {h} = await import('../src/draw/dom.ts');
   const U = '想法/flomo/2026/2026-01-02 030405 今天.md'; v.files.set(U, '---\nuntitled: true\ncreated: "2026-01-02 03:04:05"\n---\n今天晴得很好。后面还有\n'); await tell(U); lower.model();
-  const toggle = doc.createElement('button'); toggle.id = 'capture-toggle'; root.append(mapShell(), searchShell(), captureShell(), toggle); Object.assign(view, {lower, registerDocEvent() {}, ui: {}, registerDomEvent(el, type, fn, opts) { el.addEventListener(type, fn, opts); }}); const plugin = {...view.plugin, clock: () => ({date: TODAY, time: NOW, seconds: '07'})};
+  const toggle = doc.createElement('button'); toggle.id = 'capture-toggle'; root.append(mapShell(), searchShell(), captureShell(), toggle); Object.assign(view, {lower, registerDocEvent() {}, ui: {}, registerDomEvent(el, type, fn, opts) { el.addEventListener(type, fn, opts); }}); const plugin = {...view.plugin, doubts: createDoubts({load: () => null, save() {}}, writer), clock: () => ({date: TODAY, time: NOW, seconds: '07'})};
   createMapSearch({view, plugin}).showSearch(); const search = q => { const el = root.querySelector('#global-query'); el.value = q; el.dispatchEvent(new Event('input', {bubbles: true})); return root.querySelectorAll('.search-result').map(b => b.textContent); };
   assert.deepEqual(search('晴得'), ['今天晴得很好']); assert.deepEqual(search('030405'), [], '搜索里露出了文件名');
   createProjectPlus(view); const p = d.projects[0]; p.ideaIds = [U]; const chips = h('div', null, HOST.projectIdeaChips(p, d, (act, id, label, aria) => h('button', {'aria-label': aria}, label))); assert.match(chips.textContent, /“今天晴得很好”/); assert(!chips.textContent.includes('030405'));

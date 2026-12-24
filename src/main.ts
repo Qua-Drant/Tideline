@@ -1,10 +1,14 @@
 // 潮线：Obsidian 插件入口。注册视图、侧边栏按钮和命令；建索引（启动时一次，之后增量）。
-import {MarkdownView, Platform, Plugin, TFile} from 'obsidian';
+import {MarkdownView, parseYaml, Platform, Plugin, TFile} from 'obsidian';
 import type {WorkspaceLeaf} from 'obsidian';
 import {CompassView, VIEW_TYPE} from './view.ts';
 import {Index} from './data/index.ts';
 import {createDrafts} from './data/idea-drafts.ts';
 import type {IdeaDrafts} from './data/idea-drafts.ts';
+import {createDoubts} from './data/doubts.ts';
+import type {Doubts} from './data/doubts.ts';
+import {createUnwritten} from './data/unwritten.ts';
+import type {UnwrittenStore} from './data/unwritten.ts';
 import {obsidianMedia, obsidianSource, obsidianWriter} from './data/source-obsidian.ts';
 import {CompassSettingTab, DEFAULT_AI, DEFAULT_DEVICE} from './settings.ts';
 import {PROVIDERS, resolveProvider, probe, createAcpSession, migrateAISettings, copySafe} from './ai/acp.ts';
@@ -36,6 +40,10 @@ export default class CompassPlugin extends Plugin {
   declare mac: boolean;
   /** 没保存的想法修改（只在这台设备上） */
   declare drafts: IdeaDrafts;
+  /** 还没写成笔记的新条目（只在这台设备上） */
+  declare unwritten: UnwrittenStore;
+  /** 可能只写了一半、等使用者看一眼的笔记（只在这台设备上） */
+  declare doubts: Doubts;
   declare index: Index;
   declare calendars: ReturnType<typeof createCalendars>;
   /** 最近一个获得焦点的 Markdown 标签页 */
@@ -93,7 +101,9 @@ export default class CompassPlugin extends Plugin {
     this.media = obsidianMedia(this.app);
     this.mac = Platform.isMacOS;
     this.drafts = createDrafts(this.localStore);
-    this.registerEvent(this.app.vault.on('rename', (f, old) => { this.drafts.move(old, f.path); }));
+    this.unwritten = createUnwritten(this.localStore, this.writer, parseYaml);
+    this.doubts = createDoubts(this.localStore, this.writer);
+    this.registerEvent(this.app.vault.on('rename', (f, old) => { this.drafts.move(old, f.path); this.unwritten.move(old, f.path); this.doubts.move(old, f.path); }));
     this.index = new Index(obsidianSource(this.app, this));
     this.calendars = createCalendars(this);
     this.registerView(VIEW_TYPE, leaf => new CompassView(leaf, this));

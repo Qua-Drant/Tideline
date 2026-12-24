@@ -39,7 +39,7 @@ export function createSafeWrite(writer: Writer){
   async function mend(path: string, reuse = false){
     const half = halves.get(path); if (!half) return;
     if (half.left !== undefined) { if (!reuse) return restore(path, half); const cur = await peek(writer, path); half.unread = cur === undefined; if (!here(path) || (cur !== undefined && cur !== half.left)) halves.delete(path); return; }
-    if (here(path)) { const cur = await peek(writer, path); if (cur === undefined) return; if (cur !== half.from) { if (half.done && half.whole?.(cur)) half.done(); else { half.redo?.(); if (!half.told) unsure.add(path); } } }
+    if (here(path)) { const cur = await peek(writer, path); if (cur === undefined) { half.redo?.(); return; } if (cur !== half.from) { if (half.done && half.whole?.(cur)) half.done(); else { half.redo?.(); if (!half.told) unsure.add(path); } } }
     halves.delete(path);
   }
   function clash(path: string, e: unknown): never{ halves.delete(path); clashes.add(path); throw e; }
@@ -62,6 +62,14 @@ export function createSafeWrite(writer: Writer){
   return {
     /** 这个路径不能用来新建笔记：已经有了（自己留下、看到过的半份不算），或者上次报过同名 */
     taken(path: string): boolean{ const half = halves.get(path); return clashes.has(path) || (here(path) && (half?.left === undefined || !!half.unread)); },
+    /** 上次打开时留在这里的半份，那时看到的是 left：现在还是那样的话，可以接着写，也可以 mend 收走 */
+    own(path: string, left: string){ halves.set(path, {left}); },
+    /** now 是不是自己留在这里、看到过的那半份 */
+    holds: (path: string, now: string | undefined): boolean => now !== undefined && halves.get(path)?.left === now,
+    /** 说不准的一篇：看不出写全了没有 */
+    unclear: (path: string): boolean => unsure.has(path),
+    /** 笔记改了名，说不准的记录跟着走 */
+    moved(from: string, to: string){ if (unsure.delete(from)) unsure.add(to); const half = halves.get(from); if (half && halves.delete(from)) halves.set(to, half); },
     /** 当场没收拾好的那几篇 */
     left: (): string[] => [...halves.keys()],
     /** 可能留着半份、又说不准的那几篇；said 为真表示这次告诉使用者了，以后不再说 */

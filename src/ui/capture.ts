@@ -44,7 +44,7 @@ const typeButtons = (current: CaptureType) => TYPES.map(([t, ic, name]) => h('bu
 
 export function createCapture({view, plugin}: {view: CompassView; plugin: CompassPlugin}){
   const root = view.root, $ = <T extends HTMLElement = HTMLElement>(s: string) => root.querySelector<T>(s)!;
-  let open = false, type: CaptureType = 'task', saving = false, failed = '', tried: Entry[] = []; // failed：上次没写成的原因；字还在框里时一直留着。tried：没写成、还不知道留下了什么的那几条
+  let open = false, type: CaptureType = 'task', saving = false, failed = '', tried: Entry[] = []; // failed：上次没写成的原因；字还在框里时一直留着。tried：框里现在这一句写过、没写成的那几次；框里一动就作废，以后同一句照样写
   const safe = createSafeWrite(plugin.writer);
   function render(){
     setNodes($('#capture-types'), () => typeButtons(type));
@@ -53,8 +53,12 @@ export function createCapture({view, plugin}: {view: CompassView; plugin: Compas
     setNodes($('#capture-note'), () => failed ? `没有存上：${[failed, doubtText(safe.doubts())].filter(Boolean).join('。')}。你写的都还在这里，按回车再存一次。` : null);
     view.frames();
   }
+  /** 框里的字动过、换了类别、收起了，或者另存了别的：前几次不再算同一句 */
+  const renew = () => { tried = []; safe.disown(); };
+  /** 纸条上的说明看不到了，说不准的那一篇另外说一声 */
+  const warn = () => { const doubt = doubtText(safe.doubts()); if (doubt) view.frame.feedback(doubt); };
   function toggle(force?: boolean){
-    open = force ?? !open;
+    open = force ?? !open; if (!open && !saving) { renew(); if (failed) warn(); }
     if (open && !saving && !failed) type = view.page === 'thought' && view.lower?.data?.ui?.lamp === false ? 'idea' : 'task';
     render(); if (open) $('#capture-input').focus();
   }
@@ -106,11 +110,12 @@ export function createCapture({view, plugin}: {view: CompassView; plugin: Compas
   }
   async function save(raw: string){
     const text = raw.trim(); if (!text) return;
+    if (tried.some(x => x.type !== type || x.text !== text)) renew();
     for (const path of safe.left()) await safe.mend(path).catch(() => undefined);
-    const again = tried.find(x => x.written && x.type === type && x.text === text), e = again ?? entryOf(text); // 上次其实写全了：同一句不再写一遍
+    const again = tried.find(x => x.written), e = again ?? entryOf(text); // 上次其实写全了：同一句不再写一遍
     if (!again) { tried.push(e); await e.write(() => { e.written = true; }); }
     e.after?.();
-    const doubt = doubtText([...new Set([...safe.doubts(true), ...tried.filter(x => x.written && x !== e).map(x => x.path)])]); tried = tried.filter(x => !x.written && x !== e && safe.left().includes(x.path));
+    const doubt = doubtText([...new Set([...safe.doubts(true), ...tried.filter(x => x.written && x !== e).map(x => x.path)])]); renew();
     view.frame.feedback(e.label + (doubt && '。' + doubt), async () => { await e.undo(); }, 'check');
   }
   function tokens(){ const v = $<HTMLInputElement>('#capture-input').value; setNodes($('#capture-tokens'), () => (v.match(TOKENS) || []).map(t => h('span', null, t))); }
@@ -124,11 +129,11 @@ export function createCapture({view, plugin}: {view: CompassView; plugin: Compas
   view.registerDomEvent(root, 'click', e => {
     const b = (e.target as Element).closest<HTMLElement>('button'); if (!b) return;
     if (b.id === 'capture-toggle') { e.stopPropagation(); toggle(); return; }
-    if (b.dataset.captureType) { e.stopPropagation(); if (saving) return; type = b.dataset.captureType as CaptureType; render(); $('#capture-input').focus(); return; }
+    if (b.dataset.captureType) { e.stopPropagation(); if (saving) return; if (b.dataset.captureType !== type) renew(); type = b.dataset.captureType as CaptureType; render(); $('#capture-input').focus(); return; }
     if (b.dataset.action === 'capture-save') { e.stopPropagation(); void submit(); }
   }, {capture: true});
   view.registerDomEvent(root, 'submit', e => { if ((e.target as Element).id === 'capture-form') { e.preventDefault(); e.stopImmediatePropagation(); void submit(); } }, {capture: true});
-  view.registerDomEvent(root, 'input', e => { if ((e.target as Element).id !== 'capture-input') return; tokens(); if (failed && !$<HTMLInputElement>('#capture-input').value.trim()) { failed = ''; render(); } });
+  view.registerDomEvent(root, 'input', e => { if ((e.target as Element).id !== 'capture-input') return; tokens(); renew(); if (failed && !$<HTMLInputElement>('#capture-input').value.trim()) { failed = ''; render(); warn(); } });
   view.registerDomEvent(root, 'keydown', e => { if (e.key === 'Escape' && open) { e.stopPropagation(); toggle(false); } });
   render();
   // 0.9.3：思索规划里点空着那天的虚线 +，打开“记录”（任务）并带上那天的日期，光标放在最前面

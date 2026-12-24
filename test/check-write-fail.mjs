@@ -8,7 +8,7 @@ import {doc} from './mini-dom.mjs';
 import {Index, open, others, IDEAS, quiet, sleep} from './idea-page.mjs';
 import {buildModel} from '../src/data/model.ts';
 import {createPersist} from '../src/data/persist.ts';
-import {bodyOf} from '../src/data/frontmatter.ts';
+import {bodyOf, splitFm} from '../src/data/frontmatter.ts';
 
 const {createCapture, captureShell} = await import('../src/ui/capture.ts');
 const BLANK = '---\n---\n', DAY = `日记/${TODAY}.md`, HOW = ['没写', '写到一半', '写完才报错'], CUTS = [0, .35, .95], texts = v => Object.fromEntries([...v.files].sort(([a], [b]) => a < b ? -1 : 1));
@@ -26,11 +26,23 @@ const down = w => { const was = {...w}; for (const k of ['create', 'frontmatter'
 
 // —— 记一笔 ——
 async function page(files = []){
-  const p = await open({files: new Map([...others.filter(([k]) => /^(目标|潮线)/.test(k)), ...Object.entries(IDEAS), ...files])}), w = p.view.plugin.writer, toggle = doc.createElement('button'); toggle.id = 'capture-toggle'; p.root.append(captureShell(), toggle); p.view.ui = {};
-  const c = createCapture({view: p.view, plugin: p.view.plugin}), $ = p.$, input = () => $('#capture-input');
+  const p = await open({files: new Map([...others.filter(([k]) => /^(目标|潮线)/.test(k)), ...Object.entries(IDEAS), ...files])}), toggle = doc.createElement('button'); toggle.id = 'capture-toggle'; p.root.append(captureShell(), toggle); p.view.ui = {};
+  return hands(p, createCapture({view: p.view, plugin: p.view.plugin}));
+}
+/** 只搭纸条这一块，索引大家共用：情况有上千种时用，比开一整页快得多 */
+let shared = null;
+async function strip(files = []){
+  shared ??= (async () => { const ix = new Index(memVault(others.filter(([k]) => /^(目标|潮线)/.test(k))).source); await ix.build(); return ix; })();
+  const v = memVault(files), root = doc.createElement('div'), toggle = doc.createElement('button'), $ = s => root.querySelector(s), all = s => root.querySelectorAll(s), fire = (el, type, x = {}) => { const e = new Event(type, {bubbles: true, cancelable: true}); for (const [k, val] of Object.entries(x)) Object.defineProperty(e, k, {value: val, configurable: true}); return el.dispatchEvent(e); };
+  let said = ''; root.id = 'compass-test-root'; toggle.id = 'capture-toggle'; root.append(captureShell(), toggle); doc.body.replaceChildren(root); doc.activeElement = doc.body;
+  const view = {root, page: 'today', ui: {}, lower: null, plugin: {writer: {...v.writer}, index: await shared, clock: () => ({date: TODAY, time: NOW, seconds: '07'})}, frames() {}, frame: {feedback(m) { said = m; }}, registerDomEvent(el, type, fn, opts) { el.addEventListener(type, fn, opts); }};
+  return hands({v, files: v.files, view, root, $, all, fire, click: (el, s) => fire(s ? el.querySelector(s) : $(el), 'click'), key: (el, key) => fire(el, 'keydown', {key}), said: () => said, async close() { root.remove(); }}, createCapture({view, plugin: view.plugin}));
+}
+function hands(p, c){
+  const $ = p.$, w = p.view.plugin.writer, input = () => $('#capture-input');
   return Object.assign(p, {c, w, input, note: () => $('#capture-note').textContent, type: () => p.all('[data-capture-type]').filter(b => b.getAttribute('aria-pressed') === 'true').map(b => b.dataset.captureType),
     pick(t) { p.click(`[data-capture-type="${t}"]`); }, write(t, s) { if (!c.open) p.click('#capture-toggle'); this.pick(t); this.put(s); }, put(s) { input().value = s; p.fire(input(), 'input'); }, enter() { p.fire($('#capture-form'), 'submit'); },
-    async done() { for (let i = 0; i < 400 && input().readOnly; i++) await sleep(1); assert(!input().readOnly, '存完了'); }, async save(t, s) { p.write(t, s); p.enter(); await p.done(); }});
+    async done() { for (let i = 0; i < 1e4 && input().readOnly; i++) await new Promise(setImmediate); assert(!input().readOnly, '存完了'); }, async save(t, s) { p.write(t, s); p.enter(); await p.done(); }});
 }
 const OLD = '---\nmood: 好\n---\n早上的一段\n\n## 随手记\n- 08:00 起床\n\n## 成就\n- 跑步\n\n## 别的\n手写的\n';
 // 期望的内容是改动以前（main ad96028）写出来的，逐字节比
@@ -43,7 +55,7 @@ const CASES = [
 ];
 const mine = path => p => p === path;
 /** now 是在 was 上面只添不删：was 的每一行都还在，次序也一样 */
-const added = (was, now) => { let i = 0; const all = now.split(/\r?\n/); const kept = was.replace(/[\r\n]+$/, ''); return !kept || kept.split(/\r?\n/).every(l => { i = all.indexOf(l, i) + 1; return i > 0; }); };
+const added = (was, now) => { let i = 0; const all = now.split(/\r\n|\r|\n/); const kept = was.replace(/[\r\n]+$/, ''); return !kept || kept.split(/\r\n|\r|\n/).every(l => { i = all.indexOf(l, i) + 1; return i > 0; }); };
 async function capture(){
   let n = 0, more = 0;
   for (const [type, text, path, want, old] of CASES) {
@@ -103,7 +115,7 @@ const SCENES = {
   '已有人物改频率、加记录': m => { who(m).cadence = 14; log(who(m), '见面'); task(m, '跟进'); },
   '已有人物改名、加记录': m => { const p = who(m); p.name = '新名字'; p.initial = '新'; log(p, '见面'); task(m, '跟进', [X]); },
 };
-async function start(){ const v = memVault([...Object.entries(sandboxFiles()), [X, XT]]), ix = new Index(v.source); await ix.build(); const m = buildModel(ix, {date: TODAY, time: NOW}, null), per = createPersist(v.writer); per.reset(m); return {v, m, per}; }
+async function start(more = []){ const v = memVault([...Object.entries(sandboxFiles()), [X, XT], ...more]), ix = new Index(v.source); await ix.build(); const m = buildModel(ix, {date: TODAY, time: NOW}, null), per = createPersist(v.writer); per.reset(m); return {v, m, per}; }
 const ids = m => [m.people.map(p => [p.id, p.name, p.history.length]), m.tasks.map(t => [t.id, t.peopleIds])];
 async function people(){
   let n = 0, more = 0;
@@ -116,7 +128,7 @@ async function people(){
       const p = m.people.find(x => x.name === (what.startsWith('新人物') ? '新人物' : what.includes('改名') ? '新名字' : '老朋友')); if (then === '又添了一条') log(p, '后来添的'); await per.commit(m); assert.equal(await per.commit(m), 0, at + '：写成以后不再写');
       const got = texts(v); if (then === '又添了一条') { const file = Object.keys(got).find(k => got[k].includes('后来添的')); assert.equal(got[file].split('后来添的').length, 2, at); got[file] = got[file].replace(`- ${TODAY} 后来添的\n`, ''); if (what === '新人物没有记录') got[file] = got[file].replace('## 记录\n', ''); p.history = p.history.slice(0, -1); }
       // 盘掉线、当时没看到留下什么的：其实没写、写全了的和一次写成的一样；别的半份不动，新人物另写一篇，已有的接着写，并说明在哪一篇
-      if (then === '一直坏着' && path.startsWith('人物/') && op !== 'rename' && how !== '写完才报错' && left !== was || (then === '一直坏着' && path === X2 && ((op === 'create' && how === '写完才报错') || (op === 'frontmatter' && how === '没写')))) {
+      if (then === '一直坏着' && path.startsWith('人物/') && op !== 'rename' && (how !== '写完才报错' || (op === 'frontmatter' && path !== X2)) && left !== was || (then === '一直坏着' && path === X2 && ((op === 'create' && how === '写完才报错') || (op === 'frontmatter' && how === '没写')))) {
         more++; assert.deepEqual(per.doubts(true), [path], at);
         if (op === 'body' || path !== X2) { const end = p.history.at(-1); assert(added(bodyOf(left), got[path]), at + '：留下的一个字不少'); assert(!end || got[path].includes(`\n- ${end.date} ${end.text}\n`), at + '：记录写上了'); assert.deepEqual({...got, [path]: 0}, {...want, [path]: 0}, at); assert.deepEqual(ids(m), wantIds, at); }
         else { const two = '人物/新人物 2.md', {[X2]: note, ...rest} = want; assert.deepEqual(got, {...rest, [X2]: left, [two]: note, '任务/跟进.md': want['任务/跟进.md'].replace('[[新人物]]', '[[新人物 2]]')}, at); assert.deepEqual(ids(m), JSON.parse(JSON.stringify(wantIds).replaceAll(X2, two).replace('"新人物"', '"新人物 2"')), at); }
@@ -139,6 +151,8 @@ async function peopleUndo(){
 const X2 = '人物/新人物.md', BUY = '任务/买票.md', WHERE = path => new RegExp(`「${path}」可能只写了一半`);
 /** 对 path 做 op 时先跑 leave（留下点什么），同时盘就掉线；返回的函数让盘好起来 */
 function drop(w, op, path, leave){ const f = w[op]; let mend = null; w[op] = async (p, ...a) => { if (mend || p !== path) return f(p, ...a); await leave(f, p, ...a); mend = down(w); throw new Error('盘掉线了'); }; return () => { assert(mend, '确实掉过线'); mend(); w[op] = f; }; }
+/** 写全了，同时盘掉线、没看到；盘上其实是 left。返回的函数让盘好起来 */
+const lands = (w, files, op, path, left) => drop(w, op, path, async (f, q, ...a) => { await f(q, ...a); if (left !== undefined) files.set(q, left); });
 const newPerson = (m, name = '新人物') => { m.people.push({id: 'person-1', name, initial: '新', cadence: 7, history: [history('电话')]}); }, PERSON = `---\ninitial: 新\ncadence: 7\n---\n## 记录\n- ${TODAY} 电话\n`;
 async function careful(){
   const trashed = w => { const f = w.trash, out = []; w.trash = async p => { out.push(p); return f(p); }; return out; };
@@ -179,13 +193,83 @@ async function careful(){
   // 放回去的时候又写坏了（磁盘还是满的）：记得新留下的样子，磁盘好了照样放得回去；连新留下的也没看到，就不碰
   for (const seen of [true, false]) { const p = await page([[DAY, OLD]]), edit = p.w.edit; fault(p.w, p.files, 'body', mine(DAY), '写到一半'); let bad = true, blind = false; p.w.edit = async (q, fn) => { if (blind) throw new Error('读不出来'); if (!bad || q !== DAY) return edit(q, fn); fn(p.files.get(q)); p.files.set(q, '---\nmo'); bad = false; blind = !seen; throw new Error('磁盘满了'); };
     await p.save('gratitude', '甲'); assert.equal(p.files.get(DAY), '---\nmo'); blind = false; p.enter(); await p.done(); assert.equal(p.files.get(DAY), seen ? OLD + '\n## 感恩\n- 甲\n' : '---\nmo\n\n## 感恩\n- 甲\n'); (seen ? assert.doesNotMatch : assert.match)(p.said(), WHERE(DAY)); await p.close(); }
-  // 其实写全了、盘同时断了：过了午夜、过了几秒再存同一句，还是只有第一次那一份；改了字再存，两条都在，并说明上次那条在哪一篇
+  // 其实写全了、盘同时断了：框里没动过，过了午夜再按回车，还是只有第一次那一份；改了字再存，两条都在，并说明上次那条在哪一篇。
+  // 带时刻的任务，拼出来的全文和写入接口的写法不同（时刻加不加引号），证明不了写全，另写一篇并说明：宁可多一份
   for (const [type, text, op, path] of [['note', '喝水', 'body', DAY], ['idea', '忽然想到 #灵感', 'frontmatter', '想法/忽然想到.md'], ['task', '约看房 明天下午3点 !高 #搬家 @阿青 每周三 #出行', 'frontmatter', '任务/约看房.md']]) for (const next of [text, '别的一句']) {
     const p = await page([['人物/阿青.md', BLANK], ['项目/搬家.md', BLANK]]), clock = p.view.plugin.clock; if (type === 'task') await p.view.plugin.index.build(); const mend = drop(p.w, op, path, (f, ...a) => f(...a)); await p.save(type, text); mend(); const whole = p.files.get(path), size = p.files.size;
-    p.view.plugin.clock = () => ({...clock(), date: '2031-01-02', time: '00:01', now: new Date(2031, 0, 2, 0, 1, 9)}); p.put(next); p.enter(); await p.done(); assert.equal(p.files.get(path), whole, '第一次写的不动'); assert.equal(p.files.size, size + (next === text ? 0 : 1)); assert.equal(p.input().value, ''); (next === text ? assert.doesNotMatch : assert.match)(p.said(), WHERE(path)); if (next === text && type === 'task') for (const part of ['time: 15:00', '[[搬家]]', '[[阿青]]', '- 出行']) assert(whole.includes(part), part); await p.close(); }
+    p.view.plugin.clock = () => ({...clock(), date: '2031-01-02', time: '00:01', now: new Date(2031, 0, 2, 0, 1, 9)}); if (next !== text) p.put(next); p.enter(); await p.done(); const once = next === text && type !== 'task'; assert.equal(p.files.get(path), whole, '第一次写的不动'); assert.equal(p.files.size, size + +!once); assert.equal(p.input().value, ''); (once ? assert.doesNotMatch : assert.match)(p.said(), WHERE(path)); if (next === text && type === 'task') for (const part of ['time: 15:00', '[[搬家]]', '[[阿青]]', '- 出行']) assert(whole.includes(part), part); await p.close(); }
+  // 复审的反例 R2-F1、F2：清空最后一个属性时写成了 0 字节、只剩正文、原样但少了最后的换行；项目笔记多一个属性又没有结尾的换行。都不算写成
+  for (const [path, was, left, want] of [['人物/林.md', '---\ncadence: 7\n---\n', '', BLANK], ['人物/林.md', '---\ncadence: 7\n---\n重要背景\n', '重要背景\n', BLANK + '重要背景\n'], ['人物/林.md', '---\ninitial: 小\ncadence: 7\n---\n', '---\ninitial: 小\ncadence: 7\n---', '---\ninitial: 小\n---\n']]) { const {v, m, per} = await start([[path, was]]), mend = lands(v.writer, v.files, 'frontmatter', path, left); m.people.find(p => p.id === path).cadence = 0; await assert.rejects(per.commit(m)); mend(); assert.equal(await per.commit(m), 1); assert.equal(v.files.get(path), want); assert.deepEqual(per.doubts(true), [path]); }
+  { const left = '---\nstatus: planned\ndue: 2026-12-31\n---', p = await page(), mend = lands(p.w, p.files, 'frontmatter', '项目/搬家.md', left); await p.save('project', '搬家'); mend(); p.enter(); await p.done(); assert.equal(p.files.get('项目/搬家.md'), left); assert.equal(p.files.get('项目/搬家 2.md'), '---\nstatus: planned\n---\n'); assert.match(p.said(), WHERE('项目/搬家.md')); await p.close(); }
+  // 已有人物的属性其实写进去了、没看到，这时又改回原样或者再改：最后是使用者要的那个
+  for (const [to, line] of [[0, ''], [21, 'cadence: 21\n']]) { const {v, m, per} = await start(), mend = lands(v.writer, v.files, 'frontmatter', X); who(m).cadence = 14; await assert.rejects(per.commit(m)); mend(); who(m).cadence = to; await per.commit(m); assert.equal(v.files.get(X), XT.replace('initial: 老\n', 'initial: 老\n' + line)); assert.deepEqual(per.doubts(true), [X]); assert.equal(await per.commit(m), 0); }
+  // 上次没看到的日记，这次一开始还是看不了、写的时候又写得进：两条都在，照样说明在哪一篇；连着两次都没看到也一样
+  for (const twice of [false, true]) { const p = await page([[DAY, OLD]]), edit = p.w.edit, body = p.w.body; let bad = true; p.w.edit = async (...a) => { if (bad) throw new Error('读不出来'); return edit(...a); }; p.w.body = async (...a) => { await body(...a); if (bad) throw new Error('磁盘满了'); }; await p.save('gratitude', '甲'); p.put('乙'); if (twice) { p.enter(); await p.done(); bad = false; } else p.w.body = body; p.enter(); await p.done();
+    assert.equal(p.files.get(DAY), OLD + '\n## 感恩\n- 甲\n- 乙\n'); assert.match(p.said(), WHERE(DAY)); assert.equal(p.input().value, ''); await p.close(); }
   // 新人物的属性一直写不成：回收站里不会攒下一堆空笔记
   { const {v, m, per} = await start(), f = v.writer.frontmatter, gone = trashed(v.writer); v.writer.frontmatter = async (p, ...a) => { if (p === X2) throw new Error('磁盘满了'); return f(p, ...a); }; newPerson(m); for (let i = 0; i < 5; i++) await assert.rejects(per.commit(m)); assert.deepEqual(gone, []); v.writer.frontmatter = f; await per.commit(m); assert.equal(v.files.get(X2), PERSON); }
   console.log('✓ 说不准的笔记：没看到的、读不出来的、改过的都不移走也不盖掉，另写一篇并说明哪里可能留着半份；其实写全了的不再写一遍');
+}
+
+// —— 过后读到的，只有和要写的逐字节相同才算写成：每一种写入都在每个字节上截断一遍，再试少了、多了、换了样子的 ——
+/** 写全以后，盘上可能变成的样子：在每个字节上截断；只剩正文；少一行、多一个属性（结尾的换行在或不在）；换行换成另一种 */
+function shapes(full){
+  const bytes = Buffer.from(full), {fm, body} = splitFm(full), eol = full.includes('\r\n') ? '\r\n' : '\n', lines = fm.split(eol), more = lines.toSpliced(-2, 0, 'note: 我加的').join(eol);
+  return [...new Set([...Array.from({length: bytes.length}, (_, n) => bytes.subarray(0, n).toString()), body, ...lines.slice(1, -2).map((_, i) => lines.toSpliced(i + 1, 1).join(eol) + body), more + body, (more + body).trimEnd(), full.trimEnd(), full + eol, eol === '\n' ? full.replaceAll('\n', '\r\n') : full.replaceAll('\r\n', '\n')])].filter(x => x !== full).concat(full);
+}
+/** 一批情况全跑完再报：哪几种没通过、一共几种 */
+function tally(){ const bad = []; let n = 0; return {async run(at, f) { n++; await f(at).catch(e => { bad.push(`${at}：${e.message.split('\n')[0]}`); }); }, done() { assert(!bad.length, `${n} 种里 ${bad.length} 种没通过：\n${bad.slice(0, 40).join('\n')}`); return n; }}; }
+async function whole(){
+  const all = tally();
+  for (const [type, text, path, want, old] of CASES) {
+    const seed = old === undefined ? [] : [[path, old]], op = path === DAY ? 'body' : 'frontmatter', from = path === DAY ? old ?? BLANK : undefined, before = [...seed];
+    for (const left of shapes(want)) await all.run(`${type}${old === undefined ? '' : '（已有日记）'}，盘上是 ${JSON.stringify(left)}`, async at => { const p = await strip(before), size = p.files.size + +(old === undefined), mend = lands(p.w, p.files, op, path, left); await p.save(type, text); assert.equal(p.input().value, text, at); mend(); const writes = p.v.writes.length; p.enter(); await p.done(); assert.equal(p.input().value, '', at);
+      if (left === want) { assert.equal(p.files.get(path), want, at); assert(!p.v.writes.slice(writes).some(x => x[0] !== 'edit'), at + '：写全了的不再写'); }
+      else if (left === from) assert.equal(p.files.get(path), want, at); else if (op === 'body') { assert(added(left, p.files.get(path)) && p.files.get(path).replaceAll('\r\n', '\n').startsWith(left.replaceAll('\r\n', '\n').trimEnd().slice(0, 9)), at + '：只添不删'); assert(p.files.get(path).split(/\r?\n/).filter(l => l.endsWith(text)).length >= 1, at + '：这一行写上了'); assert(p.v.writes.slice(writes).some(x => x[0] === 'body'), at + '：又写了一次'); }
+      else { assert.equal(p.files.get(path), left, at + '：不碰'); assert.equal(p.files.get(path.replace('.md', ' 2.md')), want, at + '：另写一篇'); }
+      (left === want || left === from ? assert.doesNotMatch : assert.match)(p.said(), WHERE(path), at); assert.equal(p.files.size, size + +(op !== 'body' && left !== want), at); await p.close(); });
+  }
+  // 人物：新人物的属性、记录；已有人物改属性、加记录、清空最后一个属性。已有笔记的属性证明不了写全没有，一律再写一次，并说明在哪一篇
+  const ONE = '人物/林.md', PEOPLE = [['新人物的属性', X2, undefined, 'frontmatter', m => newPerson(m)], ['新人物的记录', X2, undefined, 'body', m => newPerson(m)], ['改频率', X, XT, 'frontmatter', m => { who(m).cadence = 14; }], ['改频率（CRLF）', X, XT.replaceAll('\n', '\r\n'), 'frontmatter', m => { who(m).cadence = 14; }], ['加记录', X, XT, 'body', m => log(who(m), '见面')], ['加记录（CRLF）', X, XT.replaceAll('\n', '\r\n'), 'body', m => log(who(m), '见面')],
+    ...['', '重要背景\n\n## 记录\n- 2026-01-01 电话\n'].map(b => ['清空最后一个属性', ONE, '---\ncadence: 7\n---\n' + b, 'frontmatter', m => { m.people.find(p => p.name === '林').cadence = 0; }]), ['清空一个属性，还剩一个', ONE, '---\ninitial: 小\ncadence: 7\n---\n', 'frontmatter', m => { m.people.find(p => p.name === '林').cadence = 0; }]];
+  for (const [what, path, old, op, change] of PEOPLE) {
+    const seed = old === undefined ? [] : [[path, old]], fresh = path === X2, full = await start(seed); let from = old; if (fresh) { const f = full.v.writer.body; full.v.writer.body = (q, ...a) => { from = full.v.files.get(q); return f(q, ...a); }; } change(full.m); await full.per.commit(full.m); const want = full.v.files.get(path), half = op === 'frontmatter' && fresh ? from : want; if (op === 'frontmatter' && fresh) from = undefined;
+    for (const left of shapes(half)) await all.run(`${what}，盘上是 ${JSON.stringify(left)}`, async at => { const {v, m, per} = await start(seed), size = v.files.size, mend = lands(v.writer, v.files, op, path, left); change(m); await assert.rejects(per.commit(m), /写回失败/); mend(); const writes = v.writes.length; await per.commit(m); const now = v.files.get(path), again = v.writes.slice(writes).some(x => x[0] === op && x[1] === path), doubts = per.doubts(true), proof = left === half && (fresh || op === 'body');
+      if (proof || left === from) { assert.equal(now, want, at); assert.deepEqual(doubts, [], at); assert.equal(again, !proof, at); }
+      else { assert.deepEqual(doubts, [path], at); if (fresh && op === 'frontmatter') { assert.equal(now, left, at + '：不碰'); assert.equal(v.files.get('人物/新人物 2.md'), want, at + '：另写一篇'); } else { assert(again, at + '：又写了一次'); if (left === half) assert.equal(now, want, at); } }
+      assert.equal(v.files.size, size + (fresh ? 1 + +(op === 'frontmatter' && !proof) : 0), at); assert.equal(await per.commit(m), 0, at); });
+  }
+  console.log(`✓ 过后读到的：六种记一笔、新日记和旧日记、新人物、已有人物改属性、加记录、清空属性，在每个字节上截断，再试少一行、多一个属性、只剩正文、换行不同，共 ${all.done()} 种，只有逐字节相同才算写成`);
+}
+
+// —— “同一句不再写一遍”只管框里没动过的那次重试 ——
+async function again(){
+  const lines = (p, text) => [...p.files.values()].join('\n').split(/\r?\n/).filter(l => l.endsWith(text)).length, copies = (p, path, text) => path === DAY ? lines(p, text) : [...p.files].filter(([k]) => k.startsWith(path.slice(0, -3))).length;
+  const HANDS = {
+    '接着按回车': null, '盘还没好，多按了几次': null,
+    '改了字又改回来': (p, t, s) => { p.put(s + '了'); p.put(s); }, '清空了重打': (p, t, s) => { p.put(''); p.put(s); }, '换了类别又换回来': (p, t) => { p.pick(t === 'idea' ? 'task' : 'idea'); p.pick(t); },
+    '收起纸条再打开': p => { p.key(p.input(), 'Escape'); p.click('#capture-toggle'); }, '点羽毛笔收起再打开': p => { p.click('#capture-toggle'); p.click('#capture-toggle'); },
+    '中间存成了别的': async (p, t, s) => { await p.save(t === 'project' ? 'idea' : 'project', '别的'); p.write(t, s); },
+    '中间存别的又没存上，关掉': async (p, t, s) => { fault(p.w, p.files, t === 'project' ? 'frontmatter' : 'create', q => /别的/.test(q), '没写'); await p.save(t === 'project' ? 'task' : 'project', '别的'); assert.match(p.note(), /磁盘满了/); p.put(''); p.key(p.input(), 'Escape'); p.write(t, s); },
+    '清空、关掉，再记': (p, t, s) => { p.put(''); p.key(p.input(), 'Escape'); p.write(t, s); },
+  };
+  const all = tally();
+  for (const [type, text, path] of CASES.slice(0, 6)) for (const [how, hand] of Object.entries(HANDS)) for (const [when, date, time] of [['马上', TODAY, NOW], ['一小时后', TODAY, '23:10'], ['第二天', '2031-01-02', '00:01']]) {
+    await all.run(`${type}，${how}，${when}`, async at => { const p = await strip(), clock = p.view.plugin.clock, mend = lands(p.w, p.files, path === DAY ? 'body' : 'frontmatter', path), told = []; const say = p.view.frame.feedback; p.view.frame.feedback = (...a) => { told.push(a[0]); say(...a); }; const hear = () => told.push(p.note());
+    await p.save(type, text); assert.equal(p.input().value, text, at); hear(); if (how === '盘还没好，多按了几次') for (let i = 0; i < 2; i++) { p.enter(); await p.done(); } mend(); const first = p.files.get(path); told.length = 0;
+    if (hand) { await hand(p, type, text); hear(); } p.view.plugin.clock = () => ({...clock(), date, time}); p.enter(); await p.done(); assert.equal(p.input().value, '', at);
+    assert.equal(copies(p, path, text), hand ? 2 : 1, at + (hand ? '：新写的一条要真的写进去' : '：同一次重试只有一份')); assert(path === DAY ? p.files.get(path).startsWith(first.trimEnd()) : p.files.get(path) === first, at + '：第一次写的还在');
+    if (hand && path === DAY && type === 'note') assert(p.files.get(`日记/${date}.md`).includes(`- ${time} ${text}\n`), at + '：记的是新的时刻');
+    (hand ? assert.match : assert.doesNotMatch)(told.join('\n'), WHERE(path), at + (hand ? '：说明上次那条在哪一篇' : '：不用说')); await p.close(); });
+  }
+  const n = all.done();
+  // 清空、关掉时，说不准的那一篇当场说一声，不等下一次
+  for (const hand of [p => p.put(''), p => p.key(p.input(), 'Escape'), p => p.click('#capture-toggle')]) { const p = await page(); lands(p.w, p.files, 'body', DAY, BLANK + '\n## 随'); await p.save('note', '喝水'); assert.match(p.note(), WHERE(DAY)); assert.equal(p.said(), ''); hand(p); assert.match(p.said(), WHERE(DAY)); await p.close(); }
+  // 人物：没写成的那次其实写全了；撤掉以后过一阵又记同一句、又建同名的人，都真的写进去
+  { const {v, m, per} = await start(), mend = lands(v.writer, v.files, 'body', X), p = who(m), was = p.history; log(p, '见面'); await assert.rejects(per.commit(m)); mend(); p.history = was; await per.commit(m); assert.equal(v.files.get(X), XT); log(p, '见面'); await per.commit(m); assert.equal(v.files.get(X).split('见面').length, 2); log(p, '见面'); await per.commit(m); assert.equal(v.files.get(X).split('见面').length, 3); }
+  { const {v, m, per} = await start(), mend = lands(v.writer, v.files, 'body', X), p = who(m); log(p, '见面'); await assert.rejects(per.commit(m)); mend(); log(p, '见面'); await per.commit(m); assert.equal(v.files.get(X).split('见面').length, 3, '重试以前又记了同一句：两条都在'); }
+  for (const op of ['frontmatter', 'body']) { const {v, m, per} = await start(), mend = lands(v.writer, v.files, op, X2); newPerson(m); await assert.rejects(per.commit(m)); mend(); const old = m.people.pop(); (m.trash ??= new Set()).add(old.id); newPerson(m); m.people.at(-1).id = 'person-2'; await per.commit(m); const left = [...v.files].filter(([k]) => k.startsWith('人物/新人物')); assert(left.some(([k, t]) => k === m.people.at(-1).id && t === PERSON), `撤掉又新建同名的：${op} ${JSON.stringify(left)}`); assert.equal(await per.commit(m), 0); }
+  console.log(`✓ 同一句：六种记一笔，${Object.keys(HANDS).length} 种做法，马上、一小时后、第二天，共 ${n} 种；框里没动过的重试只有一份，别的都真的写进去，并说明上次那条在哪一篇；人物的记录也对`);
 }
 
 // —— 想法页的两处小修 ——
@@ -199,6 +283,6 @@ async function ideas(){
 }
 
 // 一组一组排着跑太久：每组一个进程，照样全跑
-const PARTS = {capture, captureHands, people, peopleUndo, careful, ideas}, only = process.argv[2];
+const PARTS = {capture, captureHands, people, peopleUndo, careful, whole, again, ideas}, only = process.argv[2];
 if (only) await quiet(PARTS[only]);
 else { const bad = []; await Promise.all(Object.keys(PARTS).map(name => new Promise(done => { let out = ''; const c = spawn(process.execPath, [fileURLToPath(import.meta.url), name]); for (const s of [c.stdout, c.stderr]) s.on('data', x => { out += x; }); c.on('close', code => { if (code || !out.startsWith('✓')) bad.push(name); console.log(out.trimEnd()); done(); }); }))); assert.deepEqual(bad, [], '没通过的'); }

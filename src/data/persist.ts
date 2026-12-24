@@ -249,7 +249,10 @@ export function createPersist(writer: Writer, {keep, ...news}: IdeaNews & {keep?
           if (a.title !== b.title && id.includes('/') && x.source !== 'zotero' && !x.untitled) { const to = `${s.folder}/${clean(a.title)}.md`; if (!writer.exists?.(to)) { jobs.push({path: id, run: () => kind === 'people' ? movePerson(d, x, id, to, previous) : writer.rename(id, to)}); renameRefs(d, id, to); x.id = to; if (kind === 'ideas') news.moved?.(id, to); } }
           const path = x.id;
           // 改名没成的人物编号退回去了（movePerson），所以动笔时再看 x.id
-          if (a.fm !== b.fm) jobs.push({path, run: async () => { const fn = (fm: Frontmatter) => applyFm(fm, a.fmObj, b.fmObj, linkMerges(d, kind, path, spelled, keep)); const part = {fm: a.fm, fmObj: a.fmObj}; await (kind === 'people' ? safe.props(x.id, fn, () => wrote(part, last!)) : writer.frontmatter(x.id, fn)); wrote(part); }});
+          if (a.fm !== b.fm) jobs.push({path, run: async () => { const fn = (fm: Frontmatter) => applyFm(fm, a.fmObj, b.fmObj, linkMerges(d, kind, path, spelled, keep)); const part = {fm: a.fm, fmObj: a.fmObj};
+            // 写没写进去说不准的那几个属性，旧快照里当作不知道，下次照模型再写一遍（改回原样的也写）
+            const redo = () => { const was = last!.people.get(x.id); if (was) last!.people.set(x.id, {...was, fm: '', fmObj: {...was.fmObj, ...Object.fromEntries(Object.keys(a.fmObj).filter(k => snap(a.fmObj[k]) !== snap(b.fmObj[k])).map(k => [k, undefined]))}}); };
+            await (kind === 'people' ? safe.props(x.id, fn, redo) : writer.frontmatter(x.id, fn)); wrote(part); }});
           if (a.body !== b.body) jobs.push({path, run: async () => { const part = {body: a.body, bodyObj: a.bodyObj}; await writeBody(writer, x.id, a.bodyObj, b.bodyObj, (p, fn) => safe.body(p, fn, '', () => wrote(part, last!))); wrote(part); }});
         }
         // P2-10：只删显式登记过的（d.trash，见 trash.ts），且不在撤销期（hold）里。只是从数组里消失、没登记的不删笔记，快照里也留着

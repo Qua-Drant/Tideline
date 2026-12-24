@@ -17,7 +17,9 @@ import {completeTask, reopenTask} from '../data/complete.ts';
 import {dropTasks} from '../data/trash.ts';
 import {HOST} from '../host.ts';
 import type {CompassView} from '../view.ts';
-import type {Model} from '../data/types.ts';
+import type {Model, ModelIdea} from '../data/types.ts';
+import {editIdea, undoEdit} from '../data/idea-edit.ts';
+import type {EditResult, EditUndo} from '../data/idea-edit.ts';
 // 原型模块（paper-tasks.js 撤销“加任务”）经它拿掉任务并登记删除（P2-10，复制原型时的改写）
 HOST.dropTasks = dropTasks;
 
@@ -32,7 +34,9 @@ export function createLower(view: CompassView){
     art: {r12: ReturnType<typeof createR12Art>; r14: ReturnType<typeof maritimeArt>} | null = null, version = -1, timer = 0, dirty = false;
   let revision = 0, writing: Promise<number> | null = null, closed = false, syncTimer = 0, syncTries = 0, deferred = false;
   const hold = new Set<string>(); // 刚删掉、还能撤销的任务：纸条消失前不进回收站
-  const persist = createPersist(plugin.writer);
+  // 刚写成的想法，Obsidian 的改动通知还没到，索引里还没有：这期间按索引重建不能把它丢了
+  const late = new Map<string, ModelIdea>();
+  const persist = createPersist(plugin.writer, {moved: (from, to) => thought?.moved(from, to), made: path => { const i = d?.ideas.find(x => x.id === path); if (i && !plugin.index.ideas.has(path)) late.set(path, i); thought?.written(path); }});
   // 原型的页面模块在创建时就记住了 d 这个对象：之后只能原地更新它，不能换一个
   // 按索引重建模型的时机（修“先 render 后 touch”丢修改的竞态）：
   //   页面代码常是“改模型 → render() → touch()”，原型模块的键盘操作要到 keyup 才由下面的 commit 钩子置 dirty。若在这之间的 render 里
@@ -46,7 +50,9 @@ export function createLower(view: CompassView){
   function rebuild(){
     const clock = plugin.clock();
     const m = d!;
-    Object.assign(m, buildModel(plugin.index, clock, m)); version = plugin.index.version; persist.reset(m); syncTries = 0;
+    Object.assign(m, buildModel(plugin.index, clock, m)); version = plugin.index.version;
+    for (const [path, i] of late) if (plugin.index.ideas.has(path) || plugin.writer.exists?.(path) === false) late.delete(path); else m.ideas.unshift(i);
+    persist.reset(m); syncTries = 0;
     // 撤销期内删掉的任务：笔记还在（快照里也留着，纸条消失后照常进回收站），但不放回货单
     if (hold.size) { m.tasks = m.tasks.filter(t => !hold.has(t.id)); m.goals = m.goals.filter(g => !hold.has(g.id)); m.people = m.people.filter(x => !hold.has(x.id)); for (const p of m.projects) { p.goalIds = p.goalIds.filter(id => !hold.has(id)); p.peopleIds = p.peopleIds.filter(id => !hold.has(id)); } for (const t of m.tasks) if (t.peopleIds?.some(id => hold.has(id))) t.peopleIds = t.peopleIds.filter(id => !hold.has(id)); }
   }
@@ -99,6 +105,17 @@ export function createLower(view: CompassView){
     });
     return writing;
   }
+  // 改一条想法的正文：排在写回的队伍里，前面没写完的先写；写的时候别的写回等它
+  async function writeIdea(id: string, run: () => Promise<EditResult>): Promise<EditResult>{
+    const busy = () => writing, settled = async () => { while (busy()) await busy()!.catch(() => 0); };
+    await settled(); if (dirty) await flush().catch(() => 0); // 失败已提示过，不影响改这一条
+    while (busy()) await settled();
+    if (!d || closed) return {state: 'failed', error: new Error('页面已关闭')};
+    // 索引里那一份也先换成新的：Obsidian 的改动通知要过一会儿才到，其间别的笔记引起的重建不能把旧正文带回来
+    const job = run().then(r => { if (r.state === 'saved') { persist.adopt(d!, id, r); const x = plugin.index.ideas.get(id); if (x) Object.assign(x, {body: r.body}, r.tags ? {tags: r.tags} : null); } return r; });
+    writing = job.then(r => r.state === 'saved' ? 1 : 0).finally(() => { writing = null; if (closed) return; if (dirty) scheduleWrite(); else if (version !== plugin.index.version) view.render(true); });
+    await writing; return job;
+  }
   const editablePages = '#thought, #tasks, #projects, #review, #library';
   const commit = (event: Event) => {
     // 导航、搜索、罗盘等外壳操作不会改原型模型。撤销按钮仍可能改它。
@@ -139,9 +156,16 @@ export function createLower(view: CompassView){
     hold,
     // 插件自己改了模型（键盘、计时器、撤销纸条消失）之后调用：照常排一次写回
     touch(){ if (closed) return; dirty = true; revision++; scheduleWrite(); },
-    // 改完模型马上写回、等写完（今日页完成任务用：它的画面读索引，要等笔记写好）
-    async settle(){ if (closed) return; dirty = true; revision++; window.clearTimeout(timer);
-      for (let i = 0; i < 3 && (writing || dirty); i++) { try { await (writing || flush()); } catch { return; } } },
+    // 改完模型马上写回、等写完（今日页完成任务用：它的画面读索引，要等笔记写好）。返回这次没写成的错误（flush 里已经提示过）；
+    // 等到的是更早就开始的一次写回时，它失败了也接着写自己的
+    async settle(): Promise<Error | null>{ if (closed) return null; dirty = true; revision++; window.clearTimeout(timer);
+      for (let i = 0; i < 3 && (writing || dirty); i++) { const earlier = !!writing; try { await (writing || flush()); } catch (e) { if (!earlier) return e as Error; } }
+      return null; },
+    /** 这条想法还没有写成笔记时，返回没写成的原因（正在写时是空的）；写成了是 null */
+    unmade: (id: string): string | null => id.includes('/') ? persist.unmade(id)?.why ?? null : '',
+    get closed(){ return closed; },
+    editIdea: (id: string, before: string, after: string) => writeIdea(id, () => editIdea(plugin.writer, id, before, after)),
+    undoEdit: (id: string, undo: EditUndo) => writeIdea(id, () => undoEdit(plugin.writer, id, undo)),
     // nav：只有版式与模型仍有效时，才直接露出已经画好的页面。
     render(page: string, nav: boolean, width: number, height: number){
       const m = model(); p2 ??= createPhase2(core);
@@ -152,6 +176,7 @@ export function createLower(view: CompassView){
       ai ??= createAI({core, r12Art: art.r12, view}); // 规范收尾批：原来另传的 aiEnabled 没人读（createAI 不收它），删去
       m.ui.page = page;
       view.root.toggleAttribute('data-goal-paper', page === 'thought' && m.goals.some(g => g.id === m.ui.goal)); // 0.8：只有在规划里开着目标纸时，“还有 N 项”才让开
+      view.root.toggleAttribute('data-sky-low', page === 'thought' && !m.ui.lamp && !!m.ui.skyLow); // 收起的天空只影响想法流，别的页照常
       for (const id of PAGES) { const el = view.root.querySelector<HTMLElement>('#' + id); if (el) el.hidden = id !== page; }
       view.root.querySelector<HTMLElement>('#sky')!.hidden = page !== 'thought';
       const R = view.root, dataLayout = [plugin.index.version, m.clock.date, m.clock.time, R.dataset.theme, R.dataset.fontScale];
@@ -213,7 +238,8 @@ export function createLower(view: CompassView){
       closed = true; window.clearTimeout(timer); window.clearTimeout(syncTimer); ai?.close();
       if (hold.size) { hold.clear(); dirty = true; } // 关掉视图时，还在撤销期的删除照常进回收站
       try { if (writing) await writing; if (dirty) await flush(); } catch { /* 写回失败已在 flush 里提示过（feedback）；关闭视图时不再重试 */ }
+      thought?.close();
     },
-    hide(){ view.root.removeAttribute('data-goal-paper'); for (const id of PAGES) { const el = view.root.querySelector<HTMLElement>('#' + id); if (el) el.hidden = true; } const sky = view.root.querySelector<HTMLElement>('#sky'); if (sky) sky.hidden = true; },
+    hide(){ for (const a of ['data-goal-paper', 'data-sky-low']) view.root.removeAttribute(a); for (const id of PAGES) { const el = view.root.querySelector<HTMLElement>('#' + id); if (el) el.hidden = true; } const sky = view.root.querySelector<HTMLElement>('#sky'); if (sky) sky.hidden = true; },
   };
 }

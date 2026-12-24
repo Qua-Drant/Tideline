@@ -20,6 +20,11 @@ export function obsidianSource(app: App, plugin: Pick<Component, 'registerEvent'
   };
 }
 
+/** 正文里嵌的附件：按 Obsidian 的规则（完整路径或只有文件名）找到文件，给出能直接放进 img 的地址；仓库里没有时是 null */
+export function obsidianMedia(app: App): (path: string, note: string) => {path: string; src: string} | null{
+  return (path, note) => { const f = app.metadataCache.getFirstLinkpathDest(path, note); return f ? {path: f.path, src: app.vault.getResourcePath(f)} : null; };
+}
+
 // 写入：只通过 Obsidian 的接口改文件（processFrontMatter 改属性、vault.process 改正文），改完由 metadataCache 的 changed 回到索引。
 export function obsidianWriter(app: App): Required<Writer>{
   const get = (path: string) => app.vault.getAbstractFileByPath(path);
@@ -35,6 +40,7 @@ export function obsidianWriter(app: App): Required<Writer>{
     async trash(path){ const f = get(path); if (f) await app.fileManager.trashFile(f); },
     async frontmatter(path, fn, init = '---\n---\n'){ const f = await ensure(path, init); await app.fileManager.processFrontMatter(f, fn); },
     async body(path, fn, init = ''){ const f = await ensure(path, init); await app.vault.process(f, fn); },
+    async edit(path, fn){ const f = get(path); if (!(f instanceof TFile)) return false; await app.vault.process(f, fn); return true; },
     open(path){ const f = get(path); if (f instanceof TFile) void app.workspace.getLeaf('tab').openFile(f); },
     openPDF(path){
       const note = get(path);

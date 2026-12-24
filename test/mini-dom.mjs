@@ -21,6 +21,8 @@ class MiniNode {
     while (cur.parentNode) cur = cur.parentNode;
     return cur === this.ownerDocument?.body || cur.id === 'compass-test-root';
   }
+  get firstChild() { return this.childNodes[0] || null; }
+  get nextSibling() { const s = this.parentNode?.childNodes; return s ? s[s.indexOf(this) + 1] || null : null; }
   appendChild(child) {
     if (!child) return child;
     if (child.nodeType === 11) {

@@ -154,9 +154,9 @@ export class Index implements IndexLike {
     // 0.8：目标多了截止日期（due）与状态（status: paused / done，不写就是进行中；只写了 resume 的旧笔记也算暂停）
     if (kind === 'goal') { const status = fm.status === 'done' ? 'done' : fm.status === 'paused' || fm.resume ? 'paused' : 'active';
       this.goals.set(path, {path, id: path, title, planned: Number(fm.planned) || 0, resume: date(fm.resume), due: date(fm.due), status, completed: date(fm.completed)}); return; }
-    if (kind === 'idea') { const text = await this.source.read(path), untitled = fm.untitled === true, imported = !!fm.flomo;
+    if (kind === 'idea') { const text = await this.source.read(path), untitled = fm.untitled === true, imported = !!fm.flomo, pinned = fm.pinned === true;
       this.ideas.set(path, {path, id: path, title, stage: (fm.stage || 'seed') as string, review: !!fm.review, tags: list(fm.tags), source: linkName(fm.source) || (fm.source ? looseString(fm.source) : ''),
-        created: (untitled || imported ? stampSeconds : stamp)(fm.created) || '', body: bodyOf(text).trim(), ...(untitled ? {untitled} : {}), ...(imported ? {imported} : {})}); return; }
+        created: (untitled || imported ? stampSeconds : stamp)(fm.created) || '', body: bodyOf(text).trim(), ...(untitled ? {untitled} : {}), ...(imported ? {imported} : {}), ...(pinned ? {pinned} : {})}); return; }
     if (kind === 'literature' || kind === 'book') { const text = await this.source.read(path);
       const item: IndexLibraryItem = {path, id: path, title, kind, stage: (fm.stage || (kind === 'book' ? 'want' : 'inbox')) as string,
         projects: links(fm.projects), read: date(fm.read), authors: fm.authors ? looseString(fm.authors) : '', year: fm.year ? Number(fm.year) : null, type: fm.type ? looseString(fm.type) : '',

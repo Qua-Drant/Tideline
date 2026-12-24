@@ -1,4 +1,4 @@
-// npm test 的入口：31 个纯 Node 检查（不需要浏览器、不需要本地服务），逐个跑，任何一个失败就整体失败。
+// npm test 的入口：36 个纯 Node 检查（不需要浏览器、不需要本地服务），逐个跑，任何一个失败就整体失败。
 // 检查直接 import src/ 的 .ts（Node 的类型剥离，需要 Node 22.18+ / 24）。都以仓库根为工作目录：node test/run.mjs，或单跑 node test/check-xxx.mjs。
 // 浏览器检查与真实 Obsidian 检查不在这里（私有工具，不随公开仓库发布）。
 import {spawnSync} from 'node:child_process';
@@ -32,6 +32,11 @@ const CHECKS = [
   'check-flomo-structure.mjs', // flomo 导出文件的结构：正文里没转义的标签文字、data-tags、列表与行内格式、没有关的段落、条数核对
   'check-flomo-import.mjs', // flomo 迁移脚本：报告不写仓库、三道门、原有文件逐字节不变、再导入零新增、名单写法与越界
   'check-flomo-undo.mjs',   // flomo 迁移脚本：导入和撤销在每一步中断后重跑、撤销后逐字节复原、不穿过联接点、名单什么时候去掉
+  'check-idea-list.mjs', // 想法页的计算：标签树、全文搜索、筛选、置顶与排序、星空、热力图
+  'check-idea-text.mjs', // 想法正文画成节点：不可信内容（脚本、远程图片、越界路径）、搜索标亮
+  'check-idea-edit.mjs', // 改想法正文：附件收起与接回、标签同步、冲突不覆盖；置顶、新想法的属性、草稿、列表局部更新
+  'check-idea-page.mjs', // 想法页整页：次序与筛选、改正文的保存与撤销、编辑中外部改动、保存失败、笔记被删或改名、草稿恢复、记录框
+  'check-idea-pending.mjs', // 刚记下、还没写成笔记的想法：写回失败、很慢、通知晚到时每个入口都管用，什么时候关掉都不丢字、不多出一篇
   'check-write-effort.mjs', // 今日投入写回：异常 effort 守卫、0–24h 与名称清洗、CRLF 零损、同路径串行队列与跨午夜撤销（#18-4）
   'check-adr1-race.mjs', // 下方页 ADR 1 回声竞态：里程碑增改删与重建撤销、文献双向关联、想法单向关联（#18）
   'check-rework-data-safety.mjs', // 关联差量写回保留未解析链接与纯文本（Z1）、唯一投入归零撤销（G1）、里程碑手写额外字段保留（G2）

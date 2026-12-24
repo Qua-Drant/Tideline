@@ -3,8 +3,9 @@
 // 把 d 和上一次的快照逐条比一遍：哪条变了，就只把变了的属性写回那一篇笔记；新出现的建笔记；显式登记删除的（d.trash，见 trash.ts）移到回收站（Obsidian 的“删除”）。
 // 写完由 Obsidian 的改动通知回到索引，模型重建，画面重画。比一遍几百条只要零点几毫秒（JSON 字符串比较）。
 import {FOLDERS, linkName} from './index.ts';
-import {splitFm, keepEol} from './frontmatter.ts';
+import {splitFm, keepEol, newNote} from './frontmatter.ts';
 import {cleanTag} from './ideas.ts';
+import type {EditResult} from './idea-edit.ts';
 import type {
   EntityKind, Frontmatter, LibraryMeta, Model, ModelGoal, ModelIdea, ModelLibraryItem, ModelPerson, ModelProject, ModelStation, ModelTask, SavedViewFilter, Writer,
 } from './types.ts';
@@ -75,7 +76,7 @@ function specs(d: Model): Record<EntityKind, Spec<Entity>>{
     projects: {folder: FOLDERS.projects, fm: (p: ModelProject) => ({status: p.status, due: p.due || null, resume: p.resume || null, completed: p.completed || null, goals: links(d.goals, p.goalIds), people: links(d.people, p.peopleIds, 'name'),
       ideas: links(d.ideas, p.ideaIds), literature: links(d.literature, p.literatureIds), milestones: (p.stations || []).map(milestoneOut)}),
       body: (p: ModelProject) => ({lead: p.description || ''})},
-    ideas: {folder: FOLDERS.ideas, fm: (i: ModelIdea) => ({stage: i.stage, review: i.review || null, tags: i.tags?.length ? [...new Set([i.tag, ...i.tags].filter(Boolean))] : i.tag ? [i.tag] : [], source: i.source ? link(i.source) : null, created: i.created || null}),
+    ideas: {folder: FOLDERS.ideas, fm: (i: ModelIdea) => ({stage: i.stage, review: i.review || null, tags: i.tags?.length ? [...new Set([i.tag, ...i.tags].filter(Boolean))] : i.tag ? [i.tag] : [], source: i.source ? link(i.source) : null, created: i.created || null, untitled: i.untitled || null, pinned: i.pinned || null}),
       body: (i: ModelIdea) => ({all: i.body || ''})},
     literature: {folder: FOLDERS.literature, fm: (x: ModelLibraryItem) => libFm(d, 'literature', x, links), body: (x: ModelLibraryItem) => libBody(d, 'literature', x)},
     books: {folder: FOLDERS.books, fm: (x: ModelLibraryItem) => libFm(d, 'book', x, links), body: (x: ModelLibraryItem) => libBody(d, 'book', x)},
@@ -134,6 +135,9 @@ function linkMerges(d: Model, kind: EntityKind, path: string, spelled: Map<strin
 type KeepLink = (path: string, key: string, raw: unknown) => boolean;
 /** 写一次可能要做的几件事（按顺序做，失败的记下路径） */
 interface Job { path: string; run(): Promise<unknown> }
+/** 还没写成笔记的想法：why 是没写成的原因，正在写时是空的；left 是断掉时自己留在那里的内容（可能是空文件），不能确定是自己留的就没有这一项 */
+export interface Unmade { why: string; left?: string }
+const CLASH = '同名的笔记已经在那里了';
 
 // 写进配置的想法标签：只在导入的想法里出现、配置里原来也没有的不写。思索页会把所有想法的标签并进 d.ideaTags，而且统一成 cleanTag 的写法，所以按那种写法比；配置里原有的照原来的写法和次序留着
 function ownIdeaTags(d: Model): string[]{
@@ -143,9 +147,31 @@ function ownIdeaTags(d: Model): string[]{
   return [...old.filter(t => !cleanTag(t) || now.has(cleanTag(t))), ...[...now].filter(t => t && !had.has(t) && (mine.has(t) || !theirs.has(t)))];
 }
 
-export function createPersist(writer: Writer, {keep}: {keep?: KeepLink} = {}){
+/** 想法的编号换了、写成了笔记时告诉页面：页面上挂着的编号和草稿要跟上（ui/ideas.ts） */
+export interface IdeaNews { moved?: (from: string, to: string) => void; made?: (path: string) => void }
+
+export function createPersist(writer: Writer, {keep, ...news}: IdeaNews & {keep?: KeepLink} = {}){
   let last: Capture | null = null; // {kind: Map(id → {fm, body, title})}
   const spelled = new Map<string, string>(); // 差量写回时删掉的链接原写法（见 linkMerges）
+  // 新想法的 id 在动笔之前就换成了路径，所以“有没有写成笔记”看这里（路径 → 还没写成的），不看 id。写成了、不再写了就拿掉
+  const unmade = new Map<string, Unmade>();
+  const peek = async (path: string): Promise<string | undefined> => { let now: string | undefined; await writer.edit?.(path, cur => { now = cur; throw new Error('只看一眼，不写'); }).catch(() => undefined); return now; };
+  /** 新想法一次写成：建笔记、写属性、写正文不分开。left 是上次断掉时自己留下的内容，还是那样才接着写 */
+  async function makeIdea(path: string, a: Snap, made: () => void, left: string | undefined){
+    const fm: Frontmatter = {}; applyFm(fm, a.fmObj, {}); const text = newNote(fm, a.bodyObj.all ?? '');
+    try {
+      if (!writer.exists?.(path)) await writer.create(path, text);
+      else if (left === undefined || !await writer.edit?.(path, cur => { if (cur !== left) throw new Error(CLASH); return text; })) throw new Error(CLASH);
+      unmade.delete(path); made();
+    } catch (e) {
+      const raw = e instanceof Error ? e.message : String(e), why = (e as {code?: unknown} | null)?.code === 'EEXIST' || /already exists|\bEEXIST\b|已存在/i.test(raw) ? CLASH : raw || '写入出错';
+      // 只有这时候认得出半份是自己留的：动笔前那里没有笔记（或者是自己上次留的），不是同名，断掉后马上就在。过后才出现的一律不算
+      const now = why !== CLASH && writer.exists?.(path) ? await peek(path) : undefined;
+      unmade.set(path, {why, ...(now !== undefined && (now === left || text.startsWith(now)) ? {left: now} : null)}); throw e;
+    }
+  }
+  /** 不再写的想法留下的半份：还是断掉时那样才移到回收站，有人动过就留着 */
+  async function sweep(path: string, left: string){ if (await peek(path) === left) await writer.trash(path); unmade.delete(path); }
   function capture(d: Model): Capture{ const S = specs(d), out = {} as Capture;
     for (const [kind, s] of Object.entries(S) as [EntityKind, Spec<Entity>][]) { out[kind] = new Map(); for (const x of (d[kind] || []) as Entity[]) { const fmObj = s.fm(x), bodyObj = s.body(x); out[kind].set(x.id, {title: x[s.nameKey || 'title'], fm: snap(fmObj), body: snap(bodyObj), fmObj, bodyObj}); } }
     out.config = snap(configOf(d)); out.configObj = configOf(d); out.quarter = snap(quarterOf(d)); out.quarterObj = quarterOf(d);
@@ -156,6 +182,8 @@ export function createPersist(writer: Writer, {keep}: {keep?: KeepLink} = {}){
   return {
     // 模型刚从笔记建好时调用：以此为准
     reset(d: Model){ last = capture(d); },
+    // 这条想法还没有写成笔记（正在写，或者没写成）时返回它；写成了、或者本来就有笔记时是 null
+    unmade(id: string): Unmade | null { const x = unmade.get(id); return x && (!x.why || !last?.ideas.has(id)) ? x : null; },
     // 模型里有没有还没写回的改动（与上次快照逐项比较：条目、标题、属性、正文、配置、季度）。按索引重建模型之前用它判断会不会冲掉刚做的修改
     // hold：撤销期内删掉的条目（快照里留着、模型里已经拿掉）不算改动
     pending(d: Model, {hold}: {hold?: Set<string>} = {}): boolean{
@@ -169,6 +197,12 @@ export function createPersist(writer: Writer, {keep}: {keep?: KeepLink} = {}){
       }
       return false;
     },
+    // 一条想法的正文（和正文里的标签）已经由 idea-edit.ts 写进笔记：模型和快照一起换成新的，下一次 commit 不会再写一遍
+    adopt(d: Model, id: string, r: EditResult & {state: 'saved'}){
+      const idea = d.ideas.find(i => i.id === id); if (!idea) return;
+      idea.body = r.body; if (r.tags) { idea.tags = r.tags; idea.tag = r.tags[0] || null; }
+      const was = last?.ideas.get(id); if (was) { const s = specs(d).ideas, now = s.body(idea), fm = r.tags ? {...was.fmObj, tags: s.fm(idea).tags} : was.fmObj; last!.ideas.set(id, {...was, body: snap(now), bodyObj: now, fm: snap(fm), fmObj: fm}); }
+    },
     // 每次操作之后调用：把变化写回笔记。返回写了几处
     // 删除只认 d.trash 里登记过的 id（P2-10，trash.ts）
     // hold：刚删掉、撤销纸条还在的 id。它们先不进回收站，快照里也留着，纸条消失后下一次 commit 再删
@@ -180,14 +214,17 @@ export function createPersist(writer: Writer, {keep}: {keep?: KeepLink} = {}){
         for (const x of (d[kind] || []) as Entity[]) {
           const id = x.id, a = after.get(id)!, b = before.get(id);
           if (!b) { // 新条目：建笔记，id 换成路径（界面状态里引用旧 id 的地方一并换掉）
+            // 想法另外要避开：模型里别的想法占着的路径，和上次撞了名的；自己留下半份的地方可以接着用
+            const idea = kind === 'ideas', taken = (p: string) => jobs.some(j => j.path === p) || (idea ? (p !== id && after.has(p)) || unmade.get(p)?.why === CLASH || (unmade.get(p)?.left === undefined && !!writer.exists?.(p)) : !!writer.exists?.(p));
             let path = id.includes('/') ? id : `${s.folder}/${clean(a.title)}.md`, n = 2;
-            if (!id.includes('/')) while (writer.exists?.(path) || jobs.some(j => j.path === path)) path = `${s.folder}/${clean(a.title)} ${n++}.md`;
-            renameRefs(d, id, path); x.id = path;
+            if (!id.includes('/') || idea) while (taken(path)) path = `${s.folder}/${clean(a.title)} ${n++}.md`;
+            renameRefs(d, id, path); x.id = path; if (idea && id !== path) news.moved?.(id, path); // 在动笔之前就说：正在写、没写成的时候，页面上的按钮也要认得
+            if (idea) { const left = unmade.get(path)?.left; unmade.set(path, {why: ''}); jobs.push({path, run: () => makeIdea(path, a, () => { previous.ideas.set(path, a); news.made?.(path); }, left)}); continue; } // 写成的记进旧快照：这次别的笔记失败，下次也不会再写它
             jobs.push({path, run: () => writer.create(path, '---\n---\n').then(() => writer.frontmatter(path, fm => applyFm(fm, a.fmObj, {}, linkMerges(d, kind, path, spelled, keep))).then(() => writeBody(writer, path, a.bodyObj, null)))});
             continue;
           }
           // Zotero 导进来的文献不改文件名（Zotero Integration 按 citekey 找回这篇笔记）；没有标题的想法，文件名不跟着内容变
-          if (a.title !== b.title && id.includes('/') && x.source !== 'zotero' && !x.untitled) { const to = `${s.folder}/${clean(a.title)}.md`; if (!writer.exists?.(to)) { jobs.push({path: id, run: () => writer.rename(id, to)}); renameRefs(d, id, to); x.id = to; } }
+          if (a.title !== b.title && id.includes('/') && x.source !== 'zotero' && !x.untitled) { const to = `${s.folder}/${clean(a.title)}.md`; if (!writer.exists?.(to)) { jobs.push({path: id, run: () => writer.rename(id, to)}); renameRefs(d, id, to); x.id = to; if (kind === 'ideas') news.moved?.(id, to); } }
           const path = x.id;
           if (a.fm !== b.fm) jobs.push({path, run: () => writer.frontmatter(path, fm => applyFm(fm, a.fmObj, b.fmObj, linkMerges(d, kind, path, spelled, keep)))});
           if (a.body !== b.body) jobs.push({path, run: () => writeBody(writer, path, a.bodyObj, b.bodyObj)});
@@ -204,6 +241,7 @@ export function createPersist(writer: Writer, {keep}: {keep?: KeepLink} = {}){
       // 登记了但快照里没有的（还没写成笔记就撤销了的新条目），或已经回到模型里的，不再留在队列里
       const present = (id: string) => (['tasks', 'goals', 'people'] as const).some(k => now[k].has(id));
       for (const id of [...trash]) if (!trashed.has(id) && !hold?.has(id) && (present(id) || !(['tasks', 'goals', 'people'] as const).some(k => previous[k].has(id)))) trash.delete(id);
+      for (const [path, {left}] of unmade) if (!jobs.some(j => j.path === path)) { if (left !== undefined && writer.exists?.(path)) jobs.push({path, run: () => sweep(path, left)}); else unmade.delete(path); }
       if (now.config !== previous.config) jobs.push({path: FOLDERS.config, run: () => writer.frontmatter(FOLDERS.config, fm => applyFm(fm, now.configObj, previous.configObj))});
       if (now.quarter !== last.quarter) { const q = `${FOLDERS.quarters}/${d.clock.date.slice(0, 4)}-Q${Math.floor((Number(d.clock.date.slice(5, 7)) - 1) / 3) + 1}.md`, {text, ...fmA} = now.quarterObj, {text: textB, ...fmB} = last.quarterObj;
         jobs.push({path: q, run: async () => { await writer.frontmatter(q, fm => applyFm(fm, fmA, fmB)); if (text !== textB) await writer.body(q, s => setLead(s, text)); }}); }

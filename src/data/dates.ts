@@ -2,6 +2,9 @@
 const pad = (n: number) => String(n).padStart(2, '0');
 const iso = (d: Date) => `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())}`;
 
+/** 新想法的 created：日期加时刻，知道秒时带上秒 */
+export const stampOf = (c: {date: string; time: string; seconds?: string}): string => `${c.date} ${c.time}${c.seconds ? ':' + c.seconds : ''}`;
+
 /** 本周一（YYYY-MM-DD） */
 export function weekStart(date: string): string{
   const d = new Date(date + 'T12:00:00Z');

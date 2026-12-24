@@ -1,9 +1,11 @@
 // 潮线：Obsidian 插件入口。注册视图、侧边栏按钮和命令；建索引（启动时一次，之后增量）。
-import {MarkdownView, Plugin, TFile} from 'obsidian';
+import {MarkdownView, Platform, Plugin, TFile} from 'obsidian';
 import type {WorkspaceLeaf} from 'obsidian';
 import {CompassView, VIEW_TYPE} from './view.ts';
 import {Index} from './data/index.ts';
-import {obsidianSource, obsidianWriter} from './data/source-obsidian.ts';
+import {createDrafts} from './data/idea-drafts.ts';
+import type {IdeaDrafts} from './data/idea-drafts.ts';
+import {obsidianMedia, obsidianSource, obsidianWriter} from './data/source-obsidian.ts';
 import {CompassSettingTab, DEFAULT_AI, DEFAULT_DEVICE} from './settings.ts';
 import {PROVIDERS, resolveProvider, probe, createAcpSession, migrateAISettings, copySafe} from './ai/acp.ts';
 import {zoteroInfo} from './data/zotero.ts';
@@ -28,6 +30,12 @@ export default class CompassPlugin extends Plugin {
   declare localStore: {load(key: string): unknown; save(key: string, value: unknown): void};
   declare local: LocalSettings;
   declare writer: ReturnType<typeof obsidianWriter>;
+  /** 找正文里嵌的附件 */
+  declare media: ReturnType<typeof obsidianMedia>;
+  /** 在 macOS 上：快捷键写成 Cmd */
+  declare mac: boolean;
+  /** 没保存的想法修改（只在这台设备上） */
+  declare drafts: IdeaDrafts;
   declare index: Index;
   declare calendars: ReturnType<typeof createCalendars>;
   /** 最近一个获得焦点的 Markdown 标签页 */
@@ -82,6 +90,10 @@ export default class CompassPlugin extends Plugin {
     Object.defineProperty(this.settings, 'ai', {get: () => this.local.ai, enumerable: false});
     this.addSettingTab(new CompassSettingTab(this.app, this));
     this.writer = obsidianWriter(this.app);
+    this.media = obsidianMedia(this.app);
+    this.mac = Platform.isMacOS;
+    this.drafts = createDrafts(this.localStore);
+    this.registerEvent(this.app.vault.on('rename', (f, old) => { this.drafts.move(old, f.path); }));
     this.index = new Index(obsidianSource(this.app, this));
     this.calendars = createCalendars(this);
     this.registerView(VIEW_TYPE, leaf => new CompassView(leaf, this));
@@ -153,7 +165,7 @@ export default class CompassPlugin extends Plugin {
   // 时刻：设置里固定了就用固定的（沙盒仓库用它和原型对照），否则用本机时间
   clock(): Clock{
     if (this.settings.clock?.date) return {date: this.settings.clock.date, time: this.settings.clock.time || '12:00'};
-    const d = new Date(); return {date: `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`, time: `${pad(d.getHours())}:${pad(d.getMinutes())}`};
+    const d = new Date(); return {date: `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`, time: `${pad(d.getHours())}:${pad(d.getMinutes())}`, seconds: pad(d.getSeconds())};
   }
   async activate(){
     const {workspace} = this.app, have = workspace.getLeavesOfType(VIEW_TYPE)[0];

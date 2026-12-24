@@ -11,7 +11,7 @@ main.ts ── Index(data/index.ts) ← obsidianSource(data/source-obsidian.ts) 
         ├─ frame.ts        固定的框：侧栏、顶部条、#sheet、#scenery、#help、#feedback
         ├─ pages/today.ts  今日页（直接读 data/day.ts 的 dayView）
         ├─ pages/lower.ts  其余七页：model.ts 建模型 d → 原型模块画 → persist.ts 写回
-        │     ├─ pages/thought.ts、pages/ai.ts（指引，接 ai/controller.ts）
+        │     ├─ pages/thought.ts（周规划、星空）→ ui/ideas.ts（想法流）→ idea-editor / idea-side / idea-media / idea-text；pages/ai.ts（指引，接 ai/controller.ts）
         │     └─ draw/proto/phase2.ts → paper-tasks / paper-projects / paper-review / paper-library-r25 / paper-brain-r31
         ├─ ui/*            插件补的交互（task-plus、people、goals、more、map-search……）
         └─ host.ts HOST    原型模块眼里的 document/window
@@ -57,6 +57,7 @@ Obsidian 文件 → metadataCache(frontmatter) + vault.cachedRead(正文)
 今日页动作 → data/write.ts todayActions → writer.frontmatter / body
 其他页：模块直接改 d → lower.touch()（dirty=true）→ 空闲时 flush → persist.commit(d)：与上次快照逐项比较，只写变了的属性/小节；
   新条目建笔记；删除只认 d.trash 里登记的 id（data/trash.ts）
+改想法正文：ui/idea-editor.ts（每次输入存草稿）→ lower.editIdea → data/idea-edit.ts：写之前先和打开时的正文比对 → persist.adopt 换模型和快照；撤销走 lower.undoEdit（ADR 18）
 writer（source-obsidian.ts obsidianWriter）→ processFrontMatter / vault.process / renameFile / trashFile
   → Obsidian metadataCache 'changed' → Index.update(path) → emit → view.schedule() → 重画（model() 按新索引重建 d）
 ```
@@ -205,3 +206,23 @@ writer（source-obsidian.ts obsidianWriter）→ processFrontMatter / vault.proc
     为什么：2026-12-04 官方预检报 7 个 Error、本地 0 个。预检结果与“eslint-plugin-obsidianmd 0.4.2 + TypeScript 6”逐条一致：0.5 起这条规则不再报清空，预检仍报；TypeScript 6 的 `types` 默认 `[]`，Node 类型成了 any，预检在 acp.ts 报一串 `no-unsafe-*`。
     删了会怎样：本地 `npm run check` 全绿，预检又报 Error（上架被拒或下架）。
     位置：`eslint.config.mjs` 文件头与第一块 `rules`；`tsconfig.json` `types`；`src/ai/acp.ts` 文件头的 Node 类型。
+
+18. **改想法正文不走逐项比较，单独写、写前比对**
+    是什么：`lower.editIdea` 排在写回队伍里，经 `writer.edit`（`vault.process`）在同一次读写里比对“打开编辑时的正文”和“现在的正文”，不一样就抛错放弃，返回 `changed`；写成后才用 `processFrontMatter` 改 `tags`，标签没写成就把正文退回去。写完由 `persist.adopt` 把模型和快照一起换成新的，`lower` 把索引里那一份也换掉。撤销（`undoEdit`）放回整篇原文，只在这篇后来没再改过时写。笔记不在时返回 `missing`，不新建。
+    界面：`ui/idea-editor.ts` 每次重画前看一眼笔记（`check`）：没动笔就跟着换成新正文，动过笔就停下来让使用者选；没存的字一直在草稿里（`data/idea-drafts.ts`，本机存储）。
+    为什么：正文可能要改好几分钟，期间同步或 Obsidian 里都可能改过同一篇；`commit` 只和内存里的快照比，会整篇盖掉。
+    删了会怎样：别处的修改被悄悄覆盖；已删的笔记又被建出来；快照不跟着换的话，下一次 `commit` 会把正文再写一遍；索引不跟着换的话，改动通知到之前的一次重建会带回旧正文。
+    新建的一条（记下、另存成一条、两份都留）：`persist` 把整篇一次写成，不像别的条目分“建笔记、写属性、写正文”三步，所以不会留下空笔记。id 在动笔之前就换成了路径，有没有写成要问 `lower.unmade(id)`，不能看 id 里有没有斜杠；同一次写回里别的笔记失败，不影响这一条算写成。“另存成一条”“两份都留”没写成时，界面把它从模型里拿掉，字留在草稿里；刚记下的一条没写成时留在列表里，照旧下次操作时重试，点修改才转去改它的草稿（见第 20 条）。磁盘写到一半断掉留下的半份，下次接着写或移到回收站，前提是能确定是自己留下的：动笔前那里没有笔记，断掉后马上就看得到，之后也没有人动过。过后才出现的、报同名的，空的也不碰，重试时换个名字写；没写成又不再写的，记录随下一次写回清掉。任务、项目等仍是三步加“下次操作时重试”。
+    位置：`src/data/idea-edit.ts` `editIdea`、`undoEdit`；`src/data/persist.ts` `adopt`、`unmade`、`makeIdea`；`src/pages/lower.ts` `writeIdea`；`src/ui/idea-editor.ts`；检查 `test/check-idea-edit.mjs`、`test/check-idea-page.mjs`、`test/check-persist.mjs`。
+19. **Ctrl / Cmd + 回车登记在视图的按键表（`view.scope`）里，而且登记成“所有按键”**
+    是什么：`ui/ideas.ts` 用 `scope.register(null, null, …)` 登记，在函数里认 Mod + 回车；焦点在想法编辑框里才保存并返回 `false`，其余一律返回 `undefined`。
+    为什么：Obsidian 自带的 Mod + 回车（在新标签页打开链接）在 window 的捕获阶段就拦下了，页面上的 `keydown` 收不到。登记成 `['Mod'], 'Enter'` 也不行：指明了按键的登记，返回什么都算处理过，不会再问上一层，别处的 Mod + 回车就失灵了；两个参数都是 `null` 的，返回 `undefined` 才接着问。
+    删了会怎样：编辑框里按 Ctrl + 回车没有反应，或者潮线开着时 Obsidian 的这个快捷键不能用。
+    位置：`src/view.ts` `onOpen`、`onClose`；`src/ui/ideas.ts` `saveKey`；检查 `test/check-idea-page.mjs`。
+20. **刚记下的想法：编号一换，页面原地跟上；记下时就存草稿，写成了再删**
+    是什么：`persist.commit` 在动笔之前把 `new-N` 换成路径，同时经 `IdeaNews.moved` 告诉想法页。页面不重画，只把挂着旧编号的地方换掉：卡片和它的 `data-fk`、`ui/keyed.ts` 记的键、星星和它的位置、正在闪的那条、大图。`IdeaNews.made` 在写成时调用。按下回车的同时就存一份草稿（键是 `unmade-…`，`fresh` 是标签和时间），换编号时在草稿里记下 `to`（要写成哪一篇、写的是什么），`made` 时删掉。
+    草稿归谁：在写或正开着编辑框的那一份由那个页面 `claim`，不算“没存的修改”，别的潮线页也不显示；页面关掉、写完最后一次以后才 `free`。写成了却没来得及删草稿就关掉的，重开时 `tidy` 按 `to` 认出那一篇（路径、时间、正文都一样才算）；索引还没读到时，再存一次之前由 `landed` 直接看文件。
+    通知晚到：写成了、索引里还没有的想法记在 `lower.ts` 的 `late` 里，这期间按索引重建时补回模型。
+    为什么：写回在记下约 150 毫秒后自动开始，失败后页面不重画。编号不跟上，卡片上的按钮全都找不到这条想法，关掉页面字就丢了。关 Obsidian 时等不到异步的写回，所以草稿要在记下时就存好。
+    删了会怎样：写失败、写得慢、通知晚到时点卡片没有反应；关掉就丢字；或者重开后同一条被存成两篇。改成重画也不行：按到一半的点击会落空。
+    位置：`src/data/persist.ts` `IdeaNews`；`src/pages/lower.ts` `late`；`src/pages/thought.ts` `moved`；`src/ui/ideas.ts` `relabel`；`src/ui/idea-editor.ts` `follow`、`moved`、`written`、`tidy`；`src/data/idea-drafts.ts` `claim`、`free`；检查 `test/check-idea-pending.mjs`。

@@ -2,7 +2,7 @@
 // 一次渲染分三步，都在同一帧里：①数据 → 各区域 DOM（没变的区域不动）②量版式、补随手记窗口和航迹 ③风景（按版式缓存）与手绘框。
 // 索引改动、时钟走到下一分钟、窗口改尺寸，都只排一次渲染（requestAnimationFrame 合并）；尺寸连续变化（侧栏展开收起）时风景与手绘框先跟着伸缩（ui/resize-live.ts），停下两帧就画（ui/resize-settle.ts）。
 // 第 4b 期：不再给 createR12Art 传 esc（ink.ts 已删去）；下方各页的 ai（指引页）按 pages/ai.ts 的 createAI 看（原来只写了 refresh）。
-import {ItemView} from 'obsidian';
+import {ItemView, Scope} from 'obsidian';
 import type {WorkspaceLeaf} from 'obsidian';
 import {buildFrame} from './frame.ts';
 import type {Frame} from './frame.ts';
@@ -177,6 +177,7 @@ export class CompassView extends ItemView {
   getIcon(){ return 'compass'; }
 
   async onOpen(){
+    this.scope = new Scope(this.app.scope); // 这个视图自己的按键表：Obsidian 先问它，再问自己的快捷键（ui/ideas.ts 登记 Ctrl / Cmd + 回车）
     const p = this.plugin;
     this.root = this.contentEl.createDiv({cls: 'compass-root'});
     HOST.attach(this.root);
@@ -297,6 +298,7 @@ export class CompassView extends ItemView {
     this.register(() => doc?.removeEventListener(type, fn, options));
   }
   async onClose(){
+    this.scope = null;
     this.today?.destroy(); this.todayReward?.leave(); this.projectPlus?.close(); this.taskPlus?.leave(); this.taskPlus?.destroy?.(); window.clearTimeout(this.holdTimer);
     await this.lower?.close(); this.unsub?.(); this.resize?.disconnect(); this.resizeSettle?.cancel(); this.resizeLive?.cancel(); this.rafWin?.cancelAnimationFrame(this.raf);
     if (HOST.root === this.root) {

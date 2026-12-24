@@ -23,6 +23,7 @@ export function memVault(entries){
       files.set(path, ('---\n' + y + '---\n').replace(/\n/g, eol) + body);
     },
     async body(path, fn, init = ''){ writes.push(['body', path]); files.set(path, fn(files.get(path) ?? init)); },
+    async edit(path, fn){ if (!files.has(path)) return false; const next = fn(files.get(path)); writes.push(['edit', path]); files.set(path, next); return true; },
     async rename(path, to){ writes.push(['rename', path, to]); files.set(to, files.get(path)); files.delete(path); },
     async trash(path){ writes.push(['trash', path]); files.delete(path); },
   };

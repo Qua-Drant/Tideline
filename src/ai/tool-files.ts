@@ -96,6 +96,8 @@ export function claimOf(name: string | undefined, kind?: string): ToolClaim[]{
 }
 /** 既能看又能改的编辑工具：看它的 command。还没有 command 时为空 */
 export const editorClaim = (r: {name?: string; title?: string}, raw: AcpRawInput | undefined): ToolClaim[] => [r.name, r.title].includes('str_replace_editor') && raw?.command ? [raw.command === 'view' ? 'read' : 'write'] : [];
+/** 要运行的命令，照代理的几种写法找；没有写明时为空串 */
+export const commandOf = (raw: AcpRawInput | undefined): string => { const c: unknown = raw?.command ?? raw?.cmd ?? raw?.argv ?? raw?.CommandLine; return Array.isArray(c) ? c.join(' ') : typeof c === 'string' ? c : ''; };
 const filled = (raw: AcpRawInput | undefined): AcpRawInput | undefined => raw && Object.keys(raw).length ? raw : undefined;
 // 后一条的参数是前一条的补全：原有的字段都在，值没变
 const completes = (old: AcpRawInput, now: AcpRawInput): boolean => Object.entries(old).every(([k, v]) => JSON.stringify(v) === JSON.stringify(now[k as keyof AcpRawInput]));
@@ -109,6 +111,6 @@ export function merge(old: ToolRecord | undefined, tc: AcpToolCall): ToolRecord{
   const claims = [...(old?.claims || []), ...claimOf(own || (kind ? '' : tc.title), kind), ...names.slice(1).flatMap(n => claimOf(n)), ...editorClaim({name, title}, raw), ...(now.diffs.length ? ['write' as const] : [])];
   const base = raw && [raw.path, raw.SearchPath, raw.DirectoryPath, raw.directory, raw.dir, raw.Path].find(given) || '', tool = toolOf(name || (kind ? '' : title)), search = raw && (typeof raw.pattern === 'string' || /^(Glob|Grep|LS)$/.test(tool)) ? [{tool, pattern: String(raw.pattern ?? ''), path: base}] : [];
   const said = old?.searches || [], steady = !old || (old.steady && toolOf(old.name || old.title) === toolOf(name || title) && (!tc.rawInput || !old.raw || completes(old.raw, tc.rawInput)));
-  return {kind: kind ?? old?.kind, name, title, raw: raw || old?.raw, claims: [...new Set(claims)], steady, searches: steady && search.length ? search : [...said, ...search.filter(s => !said.some(x => x.tool === s.tool && x.pattern === s.pattern && x.path === s.path))],
+  return {kind: kind ?? old?.kind, name, title, raw: raw || old?.raw, command: commandOf(raw) || old?.command, claims: [...new Set(claims)], steady, searches: steady && search.length ? search : [...said, ...search.filter(s => !said.some(x => x.tool === s.tool && x.pattern === s.pattern && x.path === s.path))],
     paths: [...new Set([...(old?.paths || []), ...now.paths])], diffs: now.diffs.length ? now.diffs : old?.diffs || [], writes: now.writes || !!old?.writes, clear: now.clear || !!old?.clear, gap: now.gap || !!old?.gap, loose: now.loose || !!old?.loose};
 }

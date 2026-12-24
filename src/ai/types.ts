@@ -33,11 +33,15 @@ export interface ProviderPreset {
   name: string; vendor: string; command: string; args: string[];
   /** 安装与登录命令（显示在设置的供应商卡上；空 = 不给）；Windows 与 Unix 不同时另写 installWin */
   install: string; installWin?: string; login: string;
+  /** 这一版潮线实际测过的程序版本，从旧到新；安装命令写明最后一个。没测过的家不写 */
+  tested?: string[];
+  /** 官方的安装办法不能指定版本，装的总是最新版 */
+  latestOnly?: boolean;
   /** API 密钥交给代理时用的环境变量名；需要显式调 ACP authenticate 切换密钥认证时写 keyAuthMethod */
   keyEnv: string; keyAuthMethod?: string;
   /** 是 Claude Code：给它传权限规则（它自己读写文件，不经插件） */
   claudeRules?: boolean;
-  /** 开会话后切到的“每次改动都问客户端”的权限模式。Claude Code 切不成就不发提示，每次发话前也再切 */
+  /** 开会话后切到的“每次改动都问客户端”的权限模式。Claude Code 切不成就不发提示，每次发话前也再切；其他几家切不成照常开始，界面上一直提醒 */
   askMode?: string;
   /** 没有核实过的说明（显示在供应商卡上） */
   unverified?: {install?: string; keyEnv?: string};
@@ -59,6 +63,10 @@ export interface ProviderConf {
   name: string;
   /** 代理报过的模型清单（记下来，重开后模型菜单还在）与默认模型 */
   models?: ModelOption[]; model?: string;
+  /** 清单是哪一版程序报的：版本变了就重新读 */
+  modelsFrom?: string;
+  /** 已经知道了的版本提醒（versions.ts 的 key）：同一版本不再提 */
+  versionSeen?: string[];
 }
 
 /** probe() 的结果：握手成功（带代理的名称、版本、可选的模型清单）或失败原因 */
@@ -118,6 +126,7 @@ export interface AcpToolCall {
   _meta?: {claudeCode?: {toolName?: string}; 'codebuddy.ai/toolName'?: unknown};
 }
 
+export interface SearchClaim { tool: string; pattern: string; path: string }
 export type ToolClaim = 'read' | 'search' | 'write' | 'shell' | 'mcp';
 /** 同一个编号的通知与请求并在一起（tool-files.ts 的 merge） */
 export interface ToolRecord {
@@ -127,7 +136,9 @@ export interface ToolRecord {
   /** 各条通知与请求说过的类别（kind、工具名、diff）：后来的说法不同，先前的也留着 */
   claims: ToolClaim[];
   /** 搜索的范围：写了 path 的、没写的（空串）都照原样留着。steady 是到现在为止参数只补全过：没有改、没有少，没有换工具，也没有做完过 */
-  searches: {tool: string; pattern: string; path: string}[]; steady: boolean;
+  searches: SearchClaim[]; steady: boolean;
+  /** 最后一次写明的命令 */
+  command?: string;
   /** 参数里有改动内容；clear 是有明确写成文件的位置，或带着补丁 */
   writes: boolean; clear: boolean;
   /** 有一项没写明是哪个文件；loose 是有一段 diff 没写（只有一个文件时就是它的） */
@@ -165,6 +176,8 @@ export interface AskRequest {
   diff?: AcpContentItem;
   /** 不止一个文件，或一个文件改几段时：全部文件 */
   files?: AskFile[];
+  /** 要的不是运行命令，但同一次请求也说了要运行的命令 */
+  command?: string;
   title?: string;
 }
 /** 使用者的回答：只这一次、这次对话都允许、拒绝 */
@@ -172,11 +185,14 @@ export type AskAnswer = 'once' | 'session' | 'deny';
 
 /** 会话发给界面的事件 */
 export type SessionEvent =
-  | {type: 'init'; model: string; agent: string; sessionId: string | null; mcp: unknown[]}
+  | {type: 'init'; model: string; agent: string; version?: string; sessionId: string | null; mcp: unknown[]}
+  /** Claude 之外的几家：现在是不是“改动先问”的模式（切换失败、没有、对不上、确认不了，都是 false）。第一次知道和每次变了时发 */
+  | {type: 'mode'; asks: boolean}
   | {type: 'delta' | 'text'; text: string}
   | {type: 'tool' | 'tool-input'; id?: string; name: string; input: ToolInput; title?: string}
   | {type: 'tool-done'; id?: string; error: boolean}
-  | {type: 'result'; ok: boolean; ms: number; error: string}
+  /** uuid：结束的是哪一句（send 的返回值） */
+  | {type: 'result'; ok: boolean; ms: number; error: string; uuid?: string}
   | {type: 'error'; message: string; code?: string; provider?: ResolvedProvider}
   | {type: 'closed'};
 

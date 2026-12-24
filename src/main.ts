@@ -123,23 +123,29 @@ export default class CompassPlugin extends Plugin {
   saveLocal(){ this.localStore.save('tideline-local', this.local); }
   async saveSettings(){ await this.saveData({clock: this.settings.clock}); this.saveLocal(); }
   // AI：给开着的每一家做一次 ACP 握手（找命令、看名称与版本，不花用量）。
-  //   只查一家（使用者点“检查”、打开这一家、改了命令）时再开一个空会话读模型清单；平时打开指引页只握手。
+  //   只查一家（使用者点“检查”、打开这一家、改了命令）时再开一个空会话读模型清单；平时打开指引页只握手，程序版本变了才重新读。
   async detectAI(force = false, only: string | null = null, {models = !!only}: {models?: boolean} = {}){
     if (this.ai.checked && !force) return this.ai;
     const A = this.settings.ai, ids = only ? [only] : PROVIDERS.filter(id => A.providers[id]?.on);
-    const results = await Promise.all(ids.map(async (id): Promise<[string, ProbeResult]> => [id, await probe(resolveProvider(id, A.providers), {cwd: this.vaultRoot(), apiKey: this.aiApiKey(id), models}).catch((e: Error) => ({ok: false, error: String(e.message || e)}))]));
-    for (const [id, r] of results) { this.ai.status[id] = r; if (r.models?.length) await this.rememberModels(id, r.models); }
+    const results = await Promise.all(ids.map(async (id): Promise<[string, ProbeResult]> => [id, await probe(resolveProvider(id, A.providers), {cwd: this.vaultRoot(), apiKey: this.aiApiKey(id), models: models || (v => this.modelsStale(id, v))}).catch((e: Error) => ({ok: false, error: String(e.message || e)}))]));
+    for (const [id, r] of results) { this.ai.status[id] = r; if (r.models?.length) await this.rememberModels(id, r.models, r.version); }
     if (!only) this.ai.checked = true; return this.ai;
   }
   // 代理报过的模型清单记在本机设置里（重开 Obsidian 后模型菜单还在）；默认模型不在新清单里时改回“代理默认”
-  async rememberModels(id: string, list: ModelOption[] | null | undefined){
+  // version 是报这份清单的程序版本
+  async rememberModels(id: string, list: ModelOption[] | null | undefined, version?: string){
     const conf = this.settings.ai.providers[id]; if (!conf || !list?.length) return;
     const plain = list.map(m => ({value: String(m.value), name: String(m.name)}));
     this.ai.models ??= {}; this.ai.models[id] = plain;
-    if (JSON.stringify(conf.models) === JSON.stringify(plain)) return;
+    if (JSON.stringify(conf.models) === JSON.stringify(plain) && (!version || conf.modelsFrom === version)) return;
+    if (version) conf.modelsFrom = version;
     conf.models = plain; if (conf.model && !plain.some(m => m.value === conf.model)) conf.model = '';
     await this.saveSettings();
   }
+  // 记着的模型清单是不是别的版本报的（没读过清单的、它不报版本的都不算）
+  modelsStale(id: string, version: string){ const conf = this.settings.ai.providers[id]; return !!version && !!conf?.models?.length && conf.modelsFrom !== version; }
+  // 开对话时的握手也算检查过：供应商卡上的状态和版本提醒跟着更新
+  aiConnected(id: string, version: string){ const st = this.ai.status[id]; if (!st?.ok || st.version !== version) this.ai.status[id] = {...st, ok: true, error: undefined, name: st?.name || resolveProvider(id).name, version}; }
   aiModels(id: string){ return this.ai.models?.[id] || this.settings.ai.providers?.[id]?.models || null; }
   // Zotero 文献（0.7，见 data/zotero.ts）
   zotero(){ return zoteroInfo(this.app, this.local.zotero?.folder || ''); }

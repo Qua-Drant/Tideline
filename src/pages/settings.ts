@@ -11,7 +11,7 @@
 // 重画仍是“整张设置纸换成新的一张”（refresh：replaceWithNodes），保留滚动位置、is-still、密钥框、手绘框的重画与输入框聚焦，和原来一样。
 // 第 4b 期：pages/ai.js 转成 ai.ts，模型清单与默认模型有了类型，去掉这里的类型断言和自写的 ModelOption（已用不着）。
 import {PRESETS, PROVIDERS, dismissGeminiRemovedNotice} from '../ai/acp.ts';
-import {providerName, modelsOf, defaultModelOf} from './ai.ts';
+import {providerName, modelsOf, defaultModelOf, versionNoticeOf, dismissVersionNotice} from './ai.ts';
 import {SecretComponent} from 'obsidian';
 import {inkEl, circleEl, iconEl} from '../draw/ink.ts';
 import {h, svg, insertNodes, replaceWithNodes} from '../draw/dom.ts';
@@ -86,6 +86,15 @@ export function createSettingsPage({view, plugin}: {view: CompassView; plugin: C
     const opts: Option[] = [['', '代理默认'], ...ms.map((m): Option => [m.value, m.name])];
     return [h('span', {class: 'set-seg set-models'}, opts.map(([v, l]) => h('button', {type: 'button', role: 'radio', 'data-set': `ai.providers.${id}.model|${v}`, 'aria-checked': String(String(cur) === String(v) || (!cur && !v))}, l))), note('指引页的模型菜单里也可以为一段对话另选')];
   }
+  // 安装命令旁边：写的是哪一版；它不报版本号的，说明看不出新旧
+  function installNote(id: string): Child{
+    const info = plugin.aiProviderInfo(id), st = plugin.ai.status?.[id], v = info.tested?.at(-1); if (!v) return null;
+    return note((info.latestOnly ? `这条命令装的总是最新版，不能指定版本；潮线测过的是 ${v}` : `${v} 是潮线测过的版本`) + (st?.ok && !st.version ? '。它没有报自己的版本号，看不出现在是不是这一版' : ''));
+  }
+  function versionRow(id: string): Child{
+    const n = versionNoticeOf(plugin, id); if (!n) return null;
+    return h('div', {class: 'set-migration-notice sp-version', role: 'status', 'data-version-notice': id}, h('span', null, n.text, n.command ? h('span', {class: 'set-code'}, n.command) : null), h('span', {class: 'sp-version-actions'}, n.command ? mini(`copy|${n.command}`, '复制') : null, mini(`version-seen|${id}`, '知道了')));
+  }
   function providerCard(id: string): Child{
     const a = A(), P = a.providers || {}, conf = P[id] || {} as Partial<typeof P[string]>, info = plugin.aiProviderInfo(id), st = plugin.ai.status?.[id], open = S.open === id, checking = S.checking === id, name = providerName(plugin, id);
     const state: Child = !conf.on ? h('span', null, '关') : checking ? h('span', null, '检查中…') : !st ? h('span', null, '还没检查') : !st.ok ? h('span', {class: 'is-bad'}, st.error || '没有回应') : st.authRequired ? h('span', {class: 'is-bad'}, '需登录') : [h('span', null, st.name || ''), h('span', {class: 'mono'}, st.version || '')];
@@ -95,14 +104,14 @@ export function createSettingsPage({view, plugin}: {view: CompassView; plugin: C
       row('启动命令', [h('form', {class: 'set-inline', 'data-settings-form': `pcmd|${id}`}, h('input', {name: 'v', class: 'mono', value: conf.command || '', placeholder: preset.command || '命令或程序路径', 'aria-label': '启动命令'})), mini(`detect|${id}`, [refreshIcon(), h('span', null, '检查')]), st?.path ? note(st.path, 'mono') : null], '本机'),
       row('参数', h('form', {class: 'set-inline', 'data-settings-form': `pargs|${id}`}, h('input', {name: 'v', class: 'mono', value: String(conf.args || ''), placeholder: preset.args.join(' ') || '没有', 'aria-label': '参数'})), '本机'),
       conf.on ? row('默认模型', modelRow(id, checking), '本机') : null,
-      info.install ? row('安装', [h('span', {class: 'set-code'}, info.install), mini(`copy|${info.install}`, '复制')], '终端')
+      info.install ? row('安装', [h('span', {class: 'set-code'}, info.install), mini(`copy|${info.install}`, '复制'), installNote(id)], '终端')
         : info.unverified?.install ? row('安装', h('span', {class: 'set-meta', 'data-unverified': 'install'}, info.unverified.install), '未验证') : null,
       info.login ? row('登录', [h('span', {class: 'set-code'}, info.login), mini(`copy|${info.login}`, '复制'), note(st?.authRequired ? '还没登录，先在终端运行这条命令登录，再点一次“检查”' : '用它自己的登录，凭据不经过潮线', st?.authRequired ? 'is-bad' : '')], '各家程序自己保存') : null,
       info.keyEnv ? row('API 密钥（可选）', [h('span', {class: 'set-secret', 'data-secret-slot': id}), note(`填了就按 API 用量计费（作为 ${info.keyEnv} 交给代理）；存在 Obsidian 的密钥库里，不同步`), info.unverified?.keyEnv ? h('small', {class: 'set-note is-warn', 'data-unverified': 'keyEnv'}, info.unverified.keyEnv) : null], '私密') : null,
       row('数据去向', meta(`对话里提到的、代理读到的笔记内容会发给 ${info.vendor || '这个代理对应的服务'}`), '')) : null;
     return h('li', {class: `set-provider hand-panel ${open ? 'is-open' : ''}`},
       h('div', {class: 'sp-head'}, h('button', {type: 'button', class: 'sp-name', 'data-settings-act': `card|${id}`, 'aria-expanded': String(open)}, SVG(inkEl(open ? [[5, 8], [10, 13], [15, 8]] : [[8, 5], [13, 10], [8, 15]], 1.2), 16), h('b', null, name)),
-        mark(`ai.providers.${id}.on`, conf.on, '启用 ' + name), h('span', {class: 'sp-state'}, state)), body);
+        mark(`ai.providers.${id}.on`, conf.on, '启用 ' + name), h('span', {class: 'sp-state'}, state)), versionRow(id), body);
   }
   function guidance(tab: string): Child{
     const a = A(); if (!a.enabled) return null;
@@ -121,7 +130,7 @@ export function createSettingsPage({view, plugin}: {view: CompassView; plugin: C
       // P2-4：如实写出各家由谁拦。潮线只能在代理发来许可请求（或请潮线代读代写文件）时按三档与名单决定；代理自己直接读写时拦不到
       row('由谁来拦', h('ul', {class: 'set-note set-guard-who', 'data-guard-who': true},
         h('li', null, h('b', null, 'Claude Agent'), '：三档权限、“读取前先问”“不能改”由潮线交给它运行的 Claude Code 当规则执行，它自己读写文件时也会先问或拒绝；对照卡由潮线出。开对话时和每次发话前都让它用“每次都先问你”的权限模式，用不上就不把话交给它。技能、联网、外部工具等用之前也先问。打开了 Claude Code 的沙盒时，命令可能不会逐次询问；CLAUDE.md 里用 @ 引入的文件由 Claude Code 自己读取，不经过这里的询问。'),
-        h('li', null, h('b', null, 'Codex、CodeBuddy、Antigravity'), '：开对话时潮线把代理切到“改动先问”的模式，改动、运行命令经潮线的三档与名单决定；代理自己读文件通常不问，“读取前先问”不一定拦得到。'),
+        h('li', null, h('b', null, 'Codex、CodeBuddy、Antigravity'), '：开对话时潮线把代理切到“改动先问”的模式，切成了，改动、运行命令就经潮线的三档与名单决定。没切成或确认不了，对话照常开始，它改笔记或运行命令前可能不会先问你；对话顶上会一直写着，直到确认切成。代理自己读文件通常不问，“读取前先问”不一定拦得到。'),
         h('li', null, h('b', null, 'DeepSeek Harness、自定义'), '：只有代理主动请求许可、或请潮线代读代写文件时才拦得到；其余取决于代理自己的设置。')), ''),
       row('改动可以回退', meta('经 ACP 接入时，代理改过的文件不能由潮线还原；改前改后的对照卡仍会先问你'), '本机')];
     if (tab === 'context') { const mcp = view.lower?.ai?.mcp() || []; // 疑似问题批 F3：原来读的 ai.mcp() 在 createAI 里并不存在（列表永远为空）；现在由 pages/ai.ts 交出 controller 握手时记下的 MCP 服务，按正式类型调用
@@ -284,6 +293,7 @@ export function createSettingsPage({view, plugin}: {view: CompassView; plugin: C
     else if (act === 'aitab') { S.aiTab = a[0]; resetScroll = true; }
     else if (act === 'card') S.open = S.open === a[0] ? null : a[0];
     else if (act === 'dismiss-gemini-notice') { if (dismissGeminiRemovedNotice(A())) { await plugin.saveSettings(); plugin.refreshAI(); } }
+    else if (act === 'version-seen') { if (dismissVersionNotice(plugin, a[0])) { await plugin.saveSettings(); view.lower?.ai?.notice(); } }
     else if (act === 'detect') { S.checking = a[0]; refresh(); await plugin.detectAI(true, a[0]); S.checking = null; plugin.refreshAI(); }
     else if (act === 'copy') { void navigator.clipboard?.writeText(a.join('|')); view.frame.feedback('已复制：' + a.join('|')); return true; }
     else if (act === 'menu') S.menu = S.menu === a.join('|') ? null : a.join('|');

@@ -79,9 +79,11 @@ writer（source-obsidian.ts obsidianWriter）→ processFrontMatter / vault.proc
 
 ## 5. AI（ACP）
 
-- `src/ai/acp.ts`：ACP 客户端。在本机启动代理程序（`child_process.spawn`，stdin/stdout 逐行 JSON-RPC，工作目录 = 仓库根 `vaultRoot()`）。`PRESETS`：Claude Agent、Codex、Antigravity、CodeBuddy、DeepSeek Harness、自定义。`probe()` 握手不花用量；`createAcpSession()` 开会话；`askMode` 把代理切到“每次改动都问客户端”的档位，否则保护名单管不到；Claude Agent 开会话后和每次发提示前都切并核对，中途变了就切回，切不成就停下、不发提示。Node 模块全部经 `window.require` 现取（`nodeRequire`）。
+- `src/ai/acp.ts`：ACP 客户端。在本机启动代理程序（`child_process.spawn`，stdin/stdout 逐行 JSON-RPC，工作目录 = 仓库根 `vaultRoot()`）。`PRESETS`：Claude Agent、Codex、Antigravity、CodeBuddy、DeepSeek Harness、自定义。`probe()` 握手不花用量；`createAcpSession()` 开会话；`askMode` 把代理切到“每次改动都问客户端”的档位，否则保护名单管不到；Claude Agent 开会话后和每次发提示前都切并核对，中途变了就切回，点了允许之后再核对一次，切不成就停下、不发提示。其他几家开对话（包括续用旧对话）时切一次，切不成、没有这个模式或确认不了时照常开始，发 `mode` 事件，由 `controller.ts` 在对话顶上一直提醒。Node 模块全部经 `window.require` 现取（`nodeRequire`）。
 - `src/ai/controller.ts`：指引页对话（流式、工具调用、确认卡片、@ 笔记、/ 命令），装到 `HOST.ai`（`send`、`threadInto`）。
-- `src/ai/policy.ts`：纯函数，按三张名单（askRead / noWrite / autoWrite）与三档权限（read / confirm / auto）决定放行、询问或拒绝。Claude Code 不读写文件、不运行命令的工具由 `decideClaude` 按名字决定，没有列到的先问；它升级后先看有没有新工具，再跑 `test/check-ai-claude-mode.mjs`。
+- `src/ai/policy.ts`：纯函数，按三张名单（askRead / noWrite / autoWrite）与三档权限（read / confirm / auto）决定放行、询问或拒绝。Claude Code 不读写文件、不运行命令的工具由 `decideClaude` 按名字决定，没有列到的先问；它升级后先看有没有新工具，再跑 `test/check-ai-claude-mode.mjs`。使用者自己写的子代理和自带的同名时，Claude 用自己写的那份，所以先问；名字由 `acp.ts` 的 `ownHelpers` 从各处 `.claude/agents` 读。
+- 会话说明：`acp.ts` 的 `claudeNote` 接在 Claude 自带的说明后面，让它列文件夹、搜索时写明文件夹，读笔记用 Read，少弹窗。只是告诉它怎么做，放不放行仍由规则和 `policy.ts` 决定。
+- `src/ai/versions.ts`：纯函数，拿程序报的版本和预设里的 `tested` 比，设置的供应商卡和指引页据此提醒。插件不联网、不安装、不更新这些程序。换新版要先实际测过，再把版本号加到 `tested` 末尾，安装命令随之变；没测过的不写。程序版本变了，模型清单自动重读（`main.ts` 的 `modelsStale`）。
 - `src/ai/tool-files.ts`：纯函数，从代理的一次工具调用里取出提到的全部文件（diff、locations、rawInput，以及同一个编号的通知），和各处说过的类别（读、搜索、改、命令）；`acp.ts` 的 `judgeAll` 把每个文件按每种说过的类别各判断一次，取最严的；回答之后再核对代理写的路径和实际位置都没有变。
 - `src/ai/markdown.ts` + `html-text.ts` + `entities.ts`：用 marked 的词法记号直接建节点；原始 HTML 转义成文字，链接只留 http(s)/mailto/#，图片不自动加载。
 - 文件读写回调：`main.ts` 里 `files.read = readVaultFile`（`adapter.read`），`files.write` 走 `writer.body/create`。

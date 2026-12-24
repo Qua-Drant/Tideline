@@ -303,4 +303,25 @@ await ok('写法经过链接：按实际位置判断，其中一个指向不能�
   links.set('X:/Vault/链接', 'X:/Vault/.obsidian'); try { for (const id of IDS) for (const i of [0, 1, 2]) { const s = await open(id, 'auto'), r = await s.use(WRITE[id](put('链接/app.json', i)), 'once'); assert.equal(r.got, 'deny', `${id} ${i}`); s.session.close(); } } finally { links.clear(); }
 });
 
+// —— 等确认时改了搜索条件 ——
+await ok('等确认的时候搜索条件变了：新的范围不在卡片写的位置里，点了允许也不算数；范围没变、只是补全的照常', async () => {
+  const wrong = [], glob = (pattern, path) => ({kind: 'search', name: 'Glob', title: '找', rawInput: {pattern, ...(path ? {path} : {})}}), grep = (pattern, path) => ({kind: 'search', name: 'Grep', title: '搜', rawInput: {pattern, ...(path ? {path} : {})}});
+  for (const id of IDS) for (const [what, request, later, passed] of [
+    ['没变', glob('日记/*.md'), glob('日记/*.md'), true], ['同一个文件夹，换了文件名', glob('日记/*.md'), glob('日记/2026*.md'), true], ['换了要搜的字，文件夹没变', grep('甲', '日记'), grep('乙', '日记'), true],
+    ['换成整个仓库', glob('日记/*.md'), glob('**/*.md'), false], ['换了文件夹', glob('日记/*.md'), glob('人物/*.md'), false], ['换到仓库之外', glob('日记/*.md'), glob('Y:/别处/*.md'), false], ['往上一级', glob('日记/*.md'), glob('日记/../人物/*.md'), false], ['去掉了文件夹', grep('甲', '日记'), grep('甲'), false], ['改成 ~ 开头', glob('日记/*.md'), glob('~/*.md'), false],
+  ]) { const s = await open(id); s.during = () => s.tell(later); const r = await s.use({request}, 'once'); if (r.got !== 'ask' || r.passed !== passed) wrong.push(`${id}·${what}：${r.got} ${r.passed}`); s.session.close(); }
+  assert.deepEqual(wrong, []);
+});
+
+// —— 说法矛盾的请求 ——
+await ok('通知说要运行命令，请求说的是读文件：卡片写出那条命令，也列出文件；没写明命令的不留空', async () => {
+  for (const id of IDS) for (const [rawInput, want] of [[{command: 'del 想法'}, 'del 想法'], [{cmd: 'del 想法'}, 'del 想法'], [{argv: ['del', '想法']}, 'del 想法'], [{CommandLine: 'del 想法'}, 'del 想法'], [{}, '']]) {
+    const s = await open(id), r = await s.use({seen: [{kind: 'execute', title: '运行', rawInput}], request: {kind: 'read', title: '读', rawInput: {file_path: abs('想法/a.md')}}}), q = r.card; assert.equal(r.got, 'ask');
+    assert.deepEqual([q.policy.kind, q.input.command, q.files?.map(f => f.path)], ['shell', want, ['想法/a.md']], `${id} ${JSON.stringify(rawInput)}`); s.session.close(); }
+});
+await ok('通知说要运行命令，请求说的是改文件：照改文件出卡片，另外写出那条命令', async () => {
+  for (const id of IDS) { const s = await open(id), seen = [{kind: 'execute', title: '运行', rawInput: {command: 'del 想法'}}]; assert.equal((await s.use({seen, request: {kind: 'edit', rawInput: {file_path: abs('想法/a.md')}, content: [diff('想法/a.md')]}})).card.command, 'del 想法', id);
+    assert.equal((await s.use({request: {kind: 'edit', rawInput: {file_path: abs('想法/a.md')}, content: [diff('想法/a.md')]}})).card.command, undefined, id); s.session.close(); }
+});
+
 console.log(bad ? `✗ 失败 ${bad} / ${n} 项` : `✓ ${n} 项全部通过`); process.exitCode = bad ? 1 : 0;

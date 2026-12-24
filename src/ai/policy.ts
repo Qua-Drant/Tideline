@@ -148,14 +148,27 @@ export function decide({tool, input = {}, root, lists = DEFAULT_LISTS, mode = 'c
 // 交给它的规则让每一种都先来问（acp.ts 的 CLAUDE_ASK），在这里按名字决定。没有列到的一律先问。
 // 只影响这段对话自己：待办、后台任务的查看与停下、找工具、报告结果。不碰仓库、不联网、不另起一件事
 const OWN = new Set(['TodoWrite', 'TaskCreate', 'TaskGet', 'TaskList', 'TaskUpdate', 'TaskOutput', 'TaskStop', 'BashOutput', 'KillShell', 'ToolSearch', 'ListAgents', 'ReportFindings', 'CronList', 'WaitForMcpServers', 'RefreshMcpTools', 'SubagentHandback', 'StructuredOutput']);
-// 子代理用的每个工具照样逐个来问；只有自带的几种、参数都认得的才直接开始。自己写的子代理可能另有设置（如独立的工作区），先问
+// 子代理用的每个工具照样逐个来问；只有自带的几种、参数都认得的才直接开始。自己写的（包括和自带的同名的）可能另有设置，先问
 const HELPERS = new Set(['general-purpose', 'Explore', 'Plan', 'claude', 'fork']), HELPER_ARGS = new Set(['description', 'prompt', 'subagent_type', 'model', 'effort', 'run_in_background', 'name']);
+/** 自己写的一个子代理：名字（认不出写法的是 '*'）与它要不要在另外的环境里运行（isolation，没有为空） */
+export interface OwnHelper { name: string; isolation: string }
+/** 读一份子代理定义（.claude/agents 里的 .md）。Claude 只认开头属性里的 name，没有的不当子代理，返回 null */
+export function ownHelper(text: string): OwnHelper | null{
+  const head = /^\ufeff?---[^\S\n]*\n([^]*?)\n---/.exec(text.replace(/\r\n?/g, '\n'))?.[1]; if (head === undefined) return null;
+  const said = (key: string) => [...head.matchAll(new RegExp(`^["']?${key}["']?[^\\S\\n]*:(.*)$`, 'gm'))].map(m => m[1].replace(/(^|\s)#.*$/, '').trim().replace(/^(["'])(.*)\1$/, '$2').trim()), [name, twice] = said('name');
+  if (name === undefined && !/name|[\\{]/i.test(head)) return null;
+  return {name: !name || twice !== undefined || /^[|>&*!"'[{]|\\/.test(name) ? '*' : name, isolation: said('isolation')[0] ?? (/^\s+["']?isolation["']?\s*:/m.test(head) ? 'worktree' : '')};
+}
 // 会在仓库里留下东西：只读时拒绝
 const COPY = '会在 .claude/worktrees/ 另外复制一份仓库，副本不在当前保护范围内', LEAVES = new Map([['EnterWorktree', COPY], ['ExitWorktree', '会离开复制出来的那份仓库，可能把它删掉'], ['CronCreate', '会建一个定时任务，可能写进仓库的 .claude/'], ['CronDelete', '会删掉一个定时任务，可能改仓库的 .claude/']]);
-export function decideClaude(tool: string, input: ToolInput, mode: PermissionMode): PolicyResult{
-  const helper = tool === 'Agent' || tool === 'Task', left = helper && input.isolation ? input.isolation === 'worktree' ? COPY : '会在这台电脑之外另开一个环境来做' : LEAVES.get(tool);
+/** own：使用者自己写的子代理（仓库与使用者的 .claude/agents），读不出来时为 null。和自带的同名时 Claude 用自己写的那份，所以先问 */
+export function decideClaude(tool: string, input: ToolInput, mode: PermissionMode, own: OwnHelper[] | null): PolicyResult{
+  const helper = tool === 'Agent' || tool === 'Task', type = looseString(input.subagent_type ?? ''), lower = (type ? [type] : ['general-purpose', 'claude', 'fork']).map(x => x.toLowerCase());
+  const mine = helper && own ? own.filter(x => x.name === '*' || lower.includes(x.name.toLowerCase())) : [], isolation = helper ? input.isolation || mine.find(x => x.isolation)?.isolation : undefined;
+  const left = isolation ? isolation === 'worktree' ? COPY : '会在这台电脑之外另开一个环境来做' : helper && !own && mode === 'read' ? '读不出自己写的子代理的设置' : LEAVES.get(tool);
   if (left) return mode === 'read' ? {decision: 'deny', reason: '这一段对话是只读的', kind: 'other'} : {decision: 'ask', reason: left, kind: 'other'};
   if (tool === 'EnterPlanMode' || tool === 'ExitPlanMode') return {decision: 'deny', reason: '潮线里不使用计划模式', kind: 'other'};
-  if (OWN.has(tool) || (helper && (input.subagent_type === undefined || HELPERS.has(looseString(input.subagent_type))) && Object.keys(input).every(k => HELPER_ARGS.has(k)))) return {decision: 'allow', reason: '', kind: 'other'};
+  if (helper && (!own || mine.length)) return {decision: 'ask', reason: own ? `子代理${type ? `“${type}”` : ''}是自己写的，设置可能和自带的不同` : '读不出自己写的子代理的设置，先问', kind: 'other'};
+  if (OWN.has(tool) || (helper && (input.subagent_type === undefined || HELPERS.has(type)) && Object.keys(input).every(k => HELPER_ARGS.has(k)))) return {decision: 'allow', reason: '', kind: 'other'};
   return {decision: 'ask', reason: '用这个工具前先确认', kind: 'other'};
 }

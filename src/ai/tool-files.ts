@@ -97,12 +97,18 @@ export function claimOf(name: string | undefined, kind?: string): ToolClaim[]{
 /** 既能看又能改的编辑工具：看它的 command。还没有 command 时为空 */
 export const editorClaim = (r: {name?: string; title?: string}, raw: AcpRawInput | undefined): ToolClaim[] => [r.name, r.title].includes('str_replace_editor') && raw?.command ? [raw.command === 'view' ? 'read' : 'write'] : [];
 const filled = (raw: AcpRawInput | undefined): AcpRawInput | undefined => raw && Object.keys(raw).length ? raw : undefined;
-/** 把同一个编号的又一条通知（或请求本身）并进来：说过的类别、文件、搜索范围取并集，其余以后来的为准 */
+// 后一条的参数是前一条的补全：原有的字段都在，值没变
+const completes = (old: AcpRawInput, now: AcpRawInput): boolean => Object.entries(old).every(([k, v]) => JSON.stringify(v) === JSON.stringify(now[k as keyof AcpRawInput]));
+/**
+ * 把同一个编号的又一条通知（或请求本身）并进来：说过的类别、文件、搜索范围取并集，其余以后来的为准。
+ * 参数一路只是在补全的（Claude 收完一个字段报一次，先有 pattern、后有 path），搜索范围只看补全后的；有一条改了、少了字段，或换了工具，说过的就都留着
+ */
 export function merge(old: ToolRecord | undefined, tc: AcpToolCall): ToolRecord{
   const now = filesOf(tc), meta = tc._meta?.['codebuddy.ai/toolName'], names = [tc._meta?.claudeCode?.toolName, tc.name, typeof meta === 'string' ? meta : ''].filter(n => !!n), own = names[0], kind = tc.kind && tc.kind !== 'other' ? tc.kind : undefined, name = own || old?.name, title = tc.title || old?.title, raw = filled(tc.rawInput);
   // 有的代理没有工具名和类别，标题就是工具名
   const claims = [...(old?.claims || []), ...claimOf(own || (kind ? '' : tc.title), kind), ...names.slice(1).flatMap(n => claimOf(n)), ...editorClaim({name, title}, raw), ...(now.diffs.length ? ['write' as const] : [])];
   const base = raw && [raw.path, raw.SearchPath, raw.DirectoryPath, raw.directory, raw.dir, raw.Path].find(given) || '', tool = toolOf(name || (kind ? '' : title)), search = raw && (typeof raw.pattern === 'string' || /^(Glob|Grep|LS)$/.test(tool)) ? [{tool, pattern: String(raw.pattern ?? ''), path: base}] : [];
-  return {kind: kind ?? old?.kind, name, title, raw: raw || old?.raw, claims: [...new Set(claims)], searches: [...(old?.searches || []), ...search.filter(s => !old?.searches.some(x => x.tool === s.tool && x.pattern === s.pattern && x.path === s.path))],
+  const said = old?.searches || [], steady = !old || (old.steady && toolOf(old.name || old.title) === toolOf(name || title) && (!tc.rawInput || !old.raw || completes(old.raw, tc.rawInput)));
+  return {kind: kind ?? old?.kind, name, title, raw: raw || old?.raw, claims: [...new Set(claims)], steady, searches: steady && search.length ? search : [...said, ...search.filter(s => !said.some(x => x.tool === s.tool && x.pattern === s.pattern && x.path === s.path))],
     paths: [...new Set([...(old?.paths || []), ...now.paths])], diffs: now.diffs.length ? now.diffs : old?.diffs || [], writes: now.writes || !!old?.writes, clear: now.clear || !!old?.clear, gap: now.gap || !!old?.gap, loose: now.loose || !!old?.loose};
 }

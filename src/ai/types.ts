@@ -126,8 +126,8 @@ export interface ToolRecord {
   paths: string[]; diffs: AcpContentItem[];
   /** 各条通知与请求说过的类别（kind、工具名、diff）：后来的说法不同，先前的也留着 */
   claims: ToolClaim[];
-  /** 搜索的范围：写了 path 的、没写的（空串）都照原样留着 */
-  searches: {tool: string; pattern: string; path: string}[];
+  /** 搜索的范围：写了 path 的、没写的（空串）都照原样留着。steady 是到现在为止参数只补全过：没有改、没有少，没有换工具，也没有做完过 */
+  searches: {tool: string; pattern: string; path: string}[]; steady: boolean;
   /** 参数里有改动内容；clear 是有明确写成文件的位置，或带着补丁 */
   writes: boolean; clear: boolean;
   /** 有一项没写明是哪个文件；loose 是有一段 diff 没写（只有一个文件时就是它的） */

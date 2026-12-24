@@ -409,7 +409,7 @@ export function createAcpSession({provider, cwd, model, effort, mode, lists, cur
   const toolNames = new Map<string, string>(); // Claude 的工具名：旧版 claude-agent-acp 的权限请求里没有，从之前的 tool_call 记下来
   // 每次工具调用的通知（tool_call、tool_call_update）里说过的：有的代理在权限请求里只写编号，或只写一部分文件。做完了就只留文件名与类别
   const records = new Map<string, ToolRecord>();
-  const remember = (u: AcpSessionUpdate) => { const id = u.toolCallId; if (!id) return; const x = merge(records.get(id), u as AcpToolCall); records.set(id, u.status === 'completed' || u.status === 'failed' ? {...x, raw: undefined, diffs: []} : x); };
+  const remember = (u: AcpSessionUpdate) => { const id = u.toolCallId; if (!id) return; const x = merge(records.get(id), u as AcpToolCall); records.set(id, u.status === 'completed' || u.status === 'failed' ? {...x, raw: undefined, diffs: [], steady: false} : x); };
   // 读写文件的工具都在这里判断：代理写的位置、它在磁盘上的实际位置各判一次，取更严的——一处要问就问，一处不许改就拒绝，两处都允许直接改才直接写。
   // spots 是各个目标的实际位置（和写的是同一处时就是写的位置；写法定不下位置的为 null），input 是换成实际位置后的参数：读写和确认卡片都用它们。
   // 实际位置说不准的（unsure）：读取先问，写入拒绝

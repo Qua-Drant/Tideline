@@ -33,7 +33,7 @@ const link = (t: string | null | undefined) => t ? `[[${t}]]` : null;
 // 里程碑写回：title/state 之外，这一站在笔记里手写的其余字段（extra，只来自笔记）原样带上；页面在内存里插值的参考日期（st.date）不写
 const milestoneOut = (s: ModelStation) => ({title: s.title, state: s.state, ...s.extra});
 /** 按差量写回的链接列表键：哪一类条目的哪个键，链接指向哪一类条目 */
-const LINK_KEYS: Partial<Record<EntityKind, Record<string, EntityKind>>> = {projects: {ideas: 'ideas', literature: 'literature'}, literature: {projects: 'projects'}, books: {projects: 'projects'}};
+const LINK_KEYS: Partial<Record<EntityKind, Record<string, EntityKind>>> = {projects: {goals: 'goals', people: 'people', ideas: 'ideas', literature: 'literature'}, tasks: {people: 'people'}, literature: {projects: 'projects'}, books: {projects: 'projects'}};
 /** 一个链接列表键的差量合并：cur 笔记里现在的值，want / had 模型这次与上次算出的链接。返回新数组，没变化返回 undefined */
 type Merge = (cur: unknown, want: string[], had: string[]) => unknown[] | undefined;
 const clean = (s: unknown) => String(s).replace(/[\\/:*?"<>|#^[\]]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 80) || '未命名';
@@ -87,11 +87,36 @@ function libBody(d: Model, kind: string, x: ModelLibraryItem): BodyParts{ const 
 const snap = (v: unknown) => JSON.stringify(v);
 const baseOf = (id: string) => String(id).split('/').pop()!.replace(/\.md$/, '');
 
-// Z1：项目的 ideas / literature 与文献、书籍的 projects 不整表重写，只增删这次变了的那几条链接。
-// 笔记里解析不到的链接（改过名的、指向别处的、已删掉的）、纯文本、别名与路径写法、原有顺序都原样留着；单个字符串的值只在真有增删时才变成数组。
+/** mergeLinks 的可选项：names 一条链接的所有名称；keep 不许动的原值；spelled 与 memo 记住删掉的原写法，加回来时用 */
+interface MergeOptions { names?: (l: string) => Set<string>; keep?: (raw: unknown) => boolean; spelled?: Map<string, string>; memo?: string }
+/** 链接列表的差量合并：cur 是笔记里现在的值，只动 had 与 want 之间变了的那几条，其余原值与顺序不动。没变化返回 undefined */
+export function mergeLinks(cur: unknown, want: string[], had: string[], {names = l => new Set([linkName(l) || '']), keep = () => false, spelled = new Map(), memo = ''}: MergeOptions = {}): unknown[] | undefined{
+  const hits = (l: string) => { const s = names(l); return (r: unknown) => typeof r === 'string' && s.has(linkName(r) || '') && !keep(r); };
+  const list: unknown[] = Array.isArray(cur) ? [...cur as unknown[]] : cur === undefined || cur === null || cur === '' ? [] : [cur];
+  let changed = false;
+  for (const l of had) if (!want.includes(l)) { const m = hits(l); for (let i = list.length - 1; i >= 0; i--) if (m(list[i])) { if (spelled.size > 500) spelled.clear(); spelled.set(memo + l, String(list[i])); list.splice(i, 1); changed = true; } }
+  // 两次都有的链接换了先后：在它们原来占的几个位置上按 want 排，别的原值不挪
+  const both = want.filter(l => had.includes(l)), at = both.map(l => list.findIndex(hits(l)));
+  if (snap(both) !== snap(had.filter(l => want.includes(l))) && !at.includes(-1) && new Set(at).size === at.length) {
+    const moved = at.map(i => list[i]); [...at].sort((a, b) => a - b).forEach((i, k) => { if (list[i] !== moved[k]) { list[i] = moved[k]; changed = true; } });
+  }
+  want.forEach((l, i) => {
+    if (had.includes(l) || list.some(hits(l))) return;
+    // 放在 want 里它后面第一条已在笔记里的链接之前；都没有就放到最后
+    let at = -1; for (let j = i + 1; j < want.length && at < 0; j++) at = list.findIndex(hits(want[j]));
+    const value = spelled.get(memo + l) ?? l; spelled.delete(memo + l);
+    if (at < 0) list.push(value); else list.splice(at, 0, value);
+    changed = true;
+  });
+  return changed ? list : undefined;
+}
+
+// Z1：LINK_KEYS 里的链接列表（项目的目标、人物、想法、文献，任务的人物，文献与书籍的项目）不整表重写，只增删这次变了的那几条链接。
+// 笔记里解析不到的链接（改过名的、指向别处的、已删掉的、没加引号成了嵌套数组的）、纯文本、别名与路径写法、原有顺序都原样留着；单个字符串的值只在真有增删时才变成数组。
 // 认一条原值是不是指向某个条目：按链接里的名称（去掉 [[ ]]、别名、标题锚点、路径）比对这个条目的标题和文件名（Zotero 文献的文件名是 citekey）。
 // 删掉的原值记下原写法（spelled），5 秒撤销加回来时按原写法、原位置放回。
-function linkMerges(d: Model, kind: EntityKind, path: string, spelled: Map<string, string>): Record<string, Merge>{
+// keep：调用方要求原样留着的原值，既不当成某个条目的链接，也不删（MCP 用它护住没有返回给调用方的链接）。
+function linkMerges(d: Model, kind: EntityKind, path: string, spelled: Map<string, string>, keep?: KeepLink): Record<string, Merge>{
   const keys = LINK_KEYS[kind] || {}, out: Record<string, Merge> = {};
   for (const [key, target] of Object.entries(keys)) {
     const arr = (d[target] || []) as Entity[], nameKey = target === 'people' ? 'name' : 'title', memo = path + '\0' + key + '\0';
@@ -99,29 +124,17 @@ function linkMerges(d: Model, kind: EntityKind, path: string, spelled: Map<strin
     const names = (l: string) => { const n = linkName(l) || '', s = new Set([n]);
       for (const x of arr) { const own = x.source === 'zotero' && x.id.includes('/') ? baseOf(x.id) : x[nameKey]; if (own === n) { if (x[nameKey]) s.add(x[nameKey]); if (x.id.includes('/')) s.add(baseOf(x.id)); } }
       return s; };
-    const hits = (l: string) => { const s = names(l); return (r: unknown) => typeof r === 'string' && s.has(linkName(r) || ''); };
-    out[key] = (cur, want, had) => {
-      const list: unknown[] = Array.isArray(cur) ? [...cur as unknown[]] : cur === undefined || cur === null || cur === '' ? [] : [cur];
-      let changed = false;
-      for (const l of had) if (!want.includes(l)) { const m = hits(l); for (let i = list.length - 1; i >= 0; i--) if (m(list[i])) { if (spelled.size > 500) spelled.clear(); spelled.set(memo + l, String(list[i])); list.splice(i, 1); changed = true; } }
-      want.forEach((l, i) => {
-        if (had.includes(l) || list.some(hits(l))) return;
-        // 放在 want 里它后面第一条已在笔记里的链接之前；都没有就放到最后
-        let at = -1; for (let j = i + 1; j < want.length && at < 0; j++) at = list.findIndex(hits(want[j]));
-        const value = spelled.get(memo + l) ?? l; spelled.delete(memo + l);
-        if (at < 0) list.push(value); else list.splice(at, 0, value);
-        changed = true;
-      });
-      return changed ? list : undefined;
-    };
+    out[key] = (cur, want, had) => mergeLinks(cur, want, had, {names, keep: r => !!keep?.(path, key, r), spelled, memo});
   }
   return out;
 }
 
+/** 写回时必须原样留着的链接原值：哪一篇笔记、哪个属性、原值 */
+type KeepLink = (path: string, key: string, raw: unknown) => boolean;
 /** 写一次可能要做的几件事（按顺序做，失败的记下路径） */
 interface Job { path: string; run(): Promise<unknown> }
 
-export function createPersist(writer: Writer){
+export function createPersist(writer: Writer, {keep}: {keep?: KeepLink} = {}){
   let last: Capture | null = null; // {kind: Map(id → {fm, body, title})}
   const spelled = new Map<string, string>(); // 差量写回时删掉的链接原写法（见 linkMerges）
   function capture(d: Model): Capture{ const S = specs(d), out = {} as Capture;
@@ -161,13 +174,13 @@ export function createPersist(writer: Writer){
             let path = id.includes('/') ? id : `${s.folder}/${clean(a.title)}.md`, n = 2;
             if (!id.includes('/')) while (writer.exists?.(path) || jobs.some(j => j.path === path)) path = `${s.folder}/${clean(a.title)} ${n++}.md`;
             renameRefs(d, id, path); x.id = path;
-            jobs.push({path, run: () => writer.create(path, '---\n---\n').then(() => writer.frontmatter(path, fm => applyFm(fm, a.fmObj, {}, linkMerges(d, kind, path, spelled))).then(() => writeBody(writer, path, a.bodyObj, null)))});
+            jobs.push({path, run: () => writer.create(path, '---\n---\n').then(() => writer.frontmatter(path, fm => applyFm(fm, a.fmObj, {}, linkMerges(d, kind, path, spelled, keep))).then(() => writeBody(writer, path, a.bodyObj, null)))});
             continue;
           }
           // Zotero 导进来的文献不改文件名（Zotero Integration 按 citekey 找回这篇笔记）
           if (a.title !== b.title && id.includes('/') && x.source !== 'zotero') { const to = `${s.folder}/${clean(a.title)}.md`; if (!writer.exists?.(to)) { jobs.push({path: id, run: () => writer.rename(id, to)}); renameRefs(d, id, to); x.id = to; } }
           const path = x.id;
-          if (a.fm !== b.fm) jobs.push({path, run: () => writer.frontmatter(path, fm => applyFm(fm, a.fmObj, b.fmObj, linkMerges(d, kind, path, spelled)))});
+          if (a.fm !== b.fm) jobs.push({path, run: () => writer.frontmatter(path, fm => applyFm(fm, a.fmObj, b.fmObj, linkMerges(d, kind, path, spelled, keep)))});
           if (a.body !== b.body) jobs.push({path, run: () => writeBody(writer, path, a.bodyObj, b.bodyObj)});
         }
         // P2-10：只删显式登记过的（d.trash，见 trash.ts），且不在撤销期（hold）里。只是从数组里消失、没登记的不删笔记，快照里也留着

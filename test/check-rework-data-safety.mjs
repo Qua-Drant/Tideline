@@ -7,6 +7,7 @@
 //   G2（一般）：项目里程碑原站手写的 date / note 等额外字段在新增、切态、原位改名、删除与 5 秒撤销后完整保留，
 //              同时渲染期内存生成的展示假日期（paper-projects.ts 插值 st.date）与新站绝不虚造持久化 date。
 import assert from 'node:assert/strict';
+import YAML from 'yaml';
 import {sandboxFiles, TODAY, NOW} from '../tools/sandbox-spec.mjs';
 import {memVault, split} from './mem-vault.mjs';
 
@@ -420,6 +421,37 @@ await check('Z1-A 项目↔文献（含 Zotero）与项目↔想法关联/取消
     await h.view.lower.close();
     HOST.detach();
   }
+});
+
+// —— Z1-C：项目页的目标与人物：关联、取消关联、撤销、换一个，写出的链接和整组重写时一样，只多留下认不出的 ——
+await check('Z1-C 项目页关联、取消、撤销、更换目标与人物：结果与整组写回相同，没有笔记的、带别名的、没加引号的链接留在原处', async () => {
+  const P = '项目/论文修改.md', kept = {goals: ['[[改名前的目标]]', [['没加引号的目标']]], people: ['[[没有笔记的人]]', [['没加引号的人']]]};
+  // 同样的点击在两个仓库里各做一遍：一个只有认得出的链接，一个掺着认不出的
+  const run = async extra => {
+    const entries = new Map(Object.entries(sandboxFiles())), [fm, body] = split(entries.get(P)), plain = {goals: fm.goals, people: fm.people};
+    if (extra) for (const k of ['goals', 'people']) fm[k] = [kept[k][0], ...fm[k].map(x => x.replace(']]', '|别名]]')), kept[k][1]];
+    entries.set(P, '---\n' + YAML.stringify(fm) + '---\n' + body);
+    const h = await mountProjectView([...entries]), steps = [], $ = q => { const el = h.root.querySelector('#projects ' + q); assert.ok(el, '页面上没有 ' + q); return el; };
+    const names = k => { const list = h.baseVault.source.frontmatter(P)[k] ?? []; if (extra) for (const x of kept[k]) assert.ok(list.some(y => JSON.stringify(y) === JSON.stringify(x)), k + ' 丢了 ' + JSON.stringify(x) + '：' + JSON.stringify(list));
+      return list.filter(x => !extra || !kept[k].some(y => JSON.stringify(y) === JSON.stringify(x))).map(x => x.replace('|别名', '')); };
+    const step = async (what, act) => { await act(); await h.settleAndRebuild(); steps.push([what, names('goals'), names('people')]); };
+    try {
+      h.view.lower.openObject('project', P); h.view.render(true);
+      const ids = {goal: h.view.lower.data.projects.find(p => p.id === P).goalIds[0], person: h.view.lower.data.projects.find(p => p.id === P).peopleIds[0]};
+      const pick = async (add, attr) => { $(add).click(); const b = h.root.querySelectorAll('#projects [' + attr + ']').sort((a, c) => (a.getAttribute(attr) < c.getAttribute(attr) ? -1 : 1))[0]; assert.ok(b, '选单里没有 ' + attr); b.click(); };
+      await step('多关联一个目标', () => pick('[data-pgoal-add]', 'data-goal-pick'));
+      await step('取消第一个目标', () => $(`[data-pgoal-unlink="${ids.goal}"]`).click());
+      await step('再关联一个目标', () => pick('[data-pgoal-add]', 'data-goal-pick'));
+      await step('多关联一个人', () => pick('[data-pperson-add]', 'data-person-pick'));
+      await step('取消第一个人', () => $(`[data-pperson-unlink="${ids.person}"]`).click());
+      await step('撤销', () => h.getUndo()());
+      for (const id of h.view.lower.data.projects.find(p => p.id === P).goalIds.slice()) await step('逐个取消目标', () => $(`[data-pgoal-unlink="${id}"]`).click());
+      return {plain, steps};
+    } finally { HOST.detach(); }
+  };
+  const a = await run(false), b = await run(true);
+  assert.notDeepEqual(a.steps[0][1], a.plain.goals); assert.notDeepEqual(a.steps[1][1], a.steps[0][1]); assert.deepEqual(a.steps.at(-1)[1], []);
+  assert.deepEqual(b.steps, a.steps);
 });
 
 // —— Z1-B：单字符串属性兼容、别名/citekey/路径匹配去重、双文件半失败幂等重试均不丢未解析原值 ——

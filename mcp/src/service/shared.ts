@@ -5,6 +5,7 @@ import type {IndexGoal, IndexIdea, IndexLike, IndexPerson, IndexProject, IndexTa
 import {TidelineMcpError} from '../config.ts';
 import type {FileWriteOutcome, UndoSnapshotInfo, VaultManager} from '../fs-vault.ts';
 import {assertAllowedBusinessPath, assertCanRead, resolveSafeVaultPath} from '../security.ts';
+import {redactedCounts, visibleLink, visibleLinks} from './links.ts';
 
 export const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 export const TIME_RE = /^\d{2}:\d{2}$/;
@@ -82,7 +83,9 @@ export function countChecklist(md: string): {total: number; done: number; open: 
   return {total, done, open: total - done};
 }
 
-export function summarizeTask(t: IndexTask) {
+export function summarizeTask(ctx: ServiceBase, t: IndexTask) {
+  const project = visibleLink(ctx, t.path, 'project', 'projects');
+  const parent = visibleLink(ctx, t.path, 'parent', 'tasks');
   return {
     id: t.id,
     path: t.path,
@@ -92,12 +95,12 @@ export function summarizeTask(t: IndexTask) {
     completed: t.completed,
     focus: t.focus || null,
     priority: t.priority,
-    project: t.project,
+    project: project.name,
     list: t.list,
     people: [...t.people],
     tags: [...t.tags],
     repeat: t.repeat,
-    parent: t.parent,
+    parent: parent.name,
     pinned: t.pinned,
     order: t.order,
     time: t.time,
@@ -106,13 +109,14 @@ export function summarizeTask(t: IndexTask) {
     discuss: t.discuss,
     commentsCount: t.comments.length,
     description: t.description,
+    ...redactedCounts({project: project.hidden, parent: parent.hidden}),
   };
 }
 
-export function summarizeProject(p: IndexProject, tasks: Iterable<IndexTask>) {
+export function summarizeProject(ctx: ServiceBase, p: IndexProject) {
   let openTasks = 0;
   let doneTasks = 0;
-  for (const t of tasks) {
+  for (const t of ctx.vault.index.tasks.values()) {
     if (t.project !== p.title) continue;
     if (isClosedTask(t)) doneTasks++;
     else openTasks++;
@@ -120,6 +124,9 @@ export function summarizeProject(p: IndexProject, tasks: Iterable<IndexTask>) {
   const doneM = p.milestones.filter(m => m.state === 'done').length;
   const inProgressM = p.milestones.filter(m => m.state === 'in_progress').length;
   const openM = p.milestones.length - doneM - inProgressM;
+  const goals = visibleLinks(ctx, p.path, 'goals');
+  const ideas = visibleLinks(ctx, p.path, 'ideas');
+  const literature = visibleLinks(ctx, p.path, 'literature');
   return {
     id: p.id,
     path: p.path,
@@ -128,10 +135,10 @@ export function summarizeProject(p: IndexProject, tasks: Iterable<IndexTask>) {
     due: p.due,
     resume: p.resume,
     completed: p.completed,
-    goals: [...p.goals],
+    goals: goals.names,
     people: [...p.people],
-    ideas: [...p.ideas],
-    literature: [...p.literature],
+    ideas: ideas.names,
+    literature: literature.names,
     description: p.description,
     milestonesProgress: {
       total: p.milestones.length,
@@ -144,6 +151,7 @@ export function summarizeProject(p: IndexProject, tasks: Iterable<IndexTask>) {
       done: doneTasks,
       total: openTasks + doneTasks,
     },
+    ...redactedCounts({goals: goals.hidden, ideas: ideas.hidden, literature: literature.hidden}),
   };
 }
 

@@ -55,10 +55,8 @@ export function createCapture({view, plugin}: {view: CompassView; plugin: Compas
   }
   /** 框里的字动过、换了类别、收起了，或者另存了别的：前几次不再算同一句 */
   const renew = () => { tried = []; safe.disown(); };
-  /** 纸条上的说明看不到了，说不准的那一篇另外说一声 */
-  const warn = () => { const doubt = doubtText(safe.doubts()); if (doubt) view.frame.feedback(doubt); };
   function toggle(force?: boolean){
-    open = force ?? !open; if (!open && !saving) { renew(); if (failed) warn(); }
+    open = force ?? !open; if (!open && !saving) renew();
     if (open && !saving && !failed) type = view.page === 'thought' && view.lower?.data?.ui?.lamp === false ? 'idea' : 'task';
     render(); if (open) $('#capture-input').focus();
   }
@@ -115,14 +113,14 @@ export function createCapture({view, plugin}: {view: CompassView; plugin: Compas
     const again = tried.find(x => x.written), e = again ?? entryOf(text); // 上次其实写全了：同一句不再写一遍
     if (!again) { tried.push(e); await e.write(() => { e.written = true; }); }
     e.after?.();
-    const doubt = doubtText([...new Set([...safe.doubts(true), ...tried.filter(x => x.written && x !== e).map(x => x.path)])]); renew();
-    view.frame.feedback(e.label + (doubt && '。' + doubt), async () => { await e.undo(); }, 'check');
+    plugin.doubts.report(safe, [...new Set([...safe.doubts(true), ...tried.filter(x => x.written && x !== e).map(x => x.path)])], true); renew();
+    view.frame.feedback(e.label, async () => { await e.undo(); }, 'check');
   }
   function tokens(){ const v = $<HTMLInputElement>('#capture-input').value; setNodes($('#capture-tokens'), () => (v.match(TOKENS) || []).map(t => h('span', null, t))); }
   async function submit(){
     const input = $<HTMLInputElement>('#capture-input'), v = input.value; if (saving) return; if (!v.trim()) { input.focus(); return; }
     saving = true; failed = ''; render();
-    try { await save(v); } catch (e) { failed = whyOf(e); console.error('[潮线] 记一笔没写成', e); }
+    try { await save(v); } catch (e) { failed = whyOf(e); plugin.doubts.report(safe, safe.doubts()); console.error('[潮线] 记一笔没写成', e); }
     saving = false; open = !!failed; if (!failed) input.value = ''; tokens(); render(); if (failed) input.focus();
   }
 
@@ -133,7 +131,7 @@ export function createCapture({view, plugin}: {view: CompassView; plugin: Compas
     if (b.dataset.action === 'capture-save') { e.stopPropagation(); void submit(); }
   }, {capture: true});
   view.registerDomEvent(root, 'submit', e => { if ((e.target as Element).id === 'capture-form') { e.preventDefault(); e.stopImmediatePropagation(); void submit(); } }, {capture: true});
-  view.registerDomEvent(root, 'input', e => { if ((e.target as Element).id !== 'capture-input') return; tokens(); renew(); if (failed && !$<HTMLInputElement>('#capture-input').value.trim()) { failed = ''; render(); warn(); } });
+  view.registerDomEvent(root, 'input', e => { if ((e.target as Element).id !== 'capture-input') return; tokens(); renew(); if (failed && !$<HTMLInputElement>('#capture-input').value.trim()) { failed = ''; render(); } });
   view.registerDomEvent(root, 'keydown', e => { if (e.key === 'Escape' && open) { e.stopPropagation(); toggle(false); } });
   render();
   // 0.9.3：思索规划里点空着那天的虚线 +，打开“记录”（任务）并带上那天的日期，光标放在最前面

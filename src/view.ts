@@ -23,6 +23,10 @@ import {HOST} from './host.ts';
 import {createLower, PAGES} from './pages/lower.ts';
 import {createSettingsPage} from './pages/settings.ts';
 import {createOnboarding} from './pages/onboarding.ts';
+import {createJournalForm} from './ui/journal-form.ts';
+import {createDoubtBar} from './ui/doubt-bar.ts';
+import {createUnwrittenList} from './ui/unwritten.ts';
+import type {UnwrittenList} from './ui/unwritten.ts';
 import {createCapture} from './ui/capture.ts';
 import {createMapSearch} from './ui/map-search.ts';
 import {createEventMist} from './ui/event-mist.ts';
@@ -114,6 +118,8 @@ export class CompassView extends ItemView {
   /** 输入法组字中 */
   declare composing: boolean;
   declare actions: ReturnType<typeof todayActions>;
+  declare saveJournal: ReturnType<typeof createJournalForm>;
+  declare unwritten: UnwrittenList;
   declare more: ReturnType<typeof createMore>;
   declare settingsPage: ReturnType<typeof createSettingsPage>;
   declare capture: ReturnType<typeof createCapture>;
@@ -226,6 +232,9 @@ export class CompassView extends ItemView {
     createFocusGuard(this); // 0.9.3：Tab 不落到看不见的地方
     this.settingsPage = createSettingsPage({view: this, plugin: p});
     this.capture = createCapture({view: this, plugin: p});
+    this.saveJournal = createJournalForm(this);
+    createDoubtBar({view: this, plugin: p});
+    this.unwritten = createUnwrittenList({view: this, plugin: p});
     this.mapSearch = createMapSearch({view: this, plugin: p});
     this.eventMist = createEventMist({view: this});
     this.exampleMarks = createExampleMarks({view: this, plugin: p});
@@ -286,6 +295,7 @@ export class CompassView extends ItemView {
     this.render();
     if (p.local && !p.local.onboarded) window.setTimeout(() => this.startVoyage(), 400);
     else window.setTimeout(() => this.upgradeSlip(), 600);
+    this.app.workspace.onLayoutReady(() => { p.doubts.tidy(); void this.unwritten.start(); });
   }
   refreshAI(){ this.lower?.ai?.refresh(); }
   // 视图所在窗口的 document 上的监听（快捷键、Esc、拖动时的 dragover 等）：视图搬到别的窗口（弹出窗口，或搬回主窗口）时摘下来挂到那个窗口上，视图关闭时摘掉。
@@ -692,7 +702,7 @@ export class CompassView extends ItemView {
   measureFrames(exact = true){
     const todo: {el: HTMLElement; w: number; h: number; btn: boolean; cls: string; key: string}[] = [], SEL = 'button.outline, .hand-panel, .hand-pill, .hand-popup, #capture, #map';
     // 只看露在外面的：侧栏、顶部条、当前这一页、盖在纸上的几层（隐藏的页里几百个按钮不必一个个看）
-    const scopes = [this.root.querySelector('.rail'), this.root.querySelector('.page-head'), this.root.querySelector('#feedback'), this.root.querySelector('#capture:not([hidden])'), this.root.querySelector('#map:not([hidden])'), this.root.querySelector('#search:not([hidden])'),
+    const scopes = [this.root.querySelector('.rail'), this.root.querySelector('.page-head'), this.root.querySelector('#feedback'), this.root.querySelector('#capture:not([hidden])'), this.root.querySelector('#map:not([hidden])'), this.root.querySelector('#notices'), this.root.querySelector('#search:not([hidden])'),
       ...this.root.querySelectorAll('#sheet > section.page:not([hidden]), #sheet > :not(section):not(#scenery):not(#sky), .compass-root > .tour-card')].filter(Boolean) as HTMLElement[];
     for (const scope of scopes) for (const el of [...(scope.matches(SEL) ? [scope] : []), ...scope.querySelectorAll<HTMLElement>(SEL)]) {
       const btn = el.matches('button.outline') && !el.matches('.hand-panel'), cls = btn ? 'hand-button-frame' : 'hand-popup-frame', first = el.firstElementChild, svg = first?.classList.contains(cls) ? first as SVGSVGElement : null;
@@ -893,9 +903,7 @@ export class CompassView extends ItemView {
       await this.commitEffort();
       return;
     }
-    if (form.id !== 'journal-form') return; e.preventDefault();
-    const input = (e.target as HTMLFormElement).querySelector('input')!, text = input.value.trim(); if (!text) return;
-    input.value = ''; this.ui.journalFollow = true; await this.actions.addJournal(text);
+    if (form.id !== 'journal-form') return; e.preventDefault(); await this.saveJournal(form);
   }
   // 拨盘：拖动时指针跟手（品红），松手写入；方向键 ±1
   dialValue(svg: Element, e: PointerEvent){ const r = svg.getBoundingClientRect(), cx = r.left + r.width * 87 / 174, cy = r.top + r.height * 86 / 100, a = Math.atan2(e.clientY - cy, e.clientX - cx); const t = Math.max(0, Math.min(1, ((a < 0 ? a + 2 * Math.PI : a) - Math.PI) / Math.PI)); return Math.round(1 + t * 9); }

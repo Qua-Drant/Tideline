@@ -5,6 +5,7 @@
 import {inkEl, circleEl, iconEl, quillIconEl, INK, TICK} from './draw/ink.ts';
 import {h, svg, setNodes} from './draw/dom.ts';
 import {captureShell} from './ui/capture.ts';
+import {noticesShell} from './ui/doubt-bar.ts';
 import {mapShell, searchShell} from './ui/map-search.ts';
 import {thoughtShell} from './pages/thought.ts';
 import {aiShell} from './pages/ai.ts';
@@ -62,12 +63,14 @@ function frameNodes(hand: HandFont){
     h('header', {class: 'page-head'},
       h('div', {class: 'date-block'}, h('span', {class: 'day mono'}), h('div', {class: 'date-copy'}, h('span', {id: 'date-label'}), h('time', {class: 'mono', id: 'clock'}))),
       h('div', {class: 'head-actions'},
+        h('button', {type: 'button', id: 'unwritten-toggle', 'aria-expanded': 'false', hidden: true}),
         h('button', {class: 'quill-button hand-panel', id: 'capture-toggle', 'aria-label': '记录', title: '记录（记一笔）', 'aria-expanded': 'false'},
           h('span', {id: 'capture-quill', 'aria-hidden': 'true'}, quillIconEl()),
           h('b', {class: 'quill-label', 'aria-hidden': 'true'}, hand.textEl('记录', {size: 17}))),
         h('div', {class: 'compass', id: 'compass-toggle', role: 'img', 'aria-label': '罗盘'}, svg('svg', {id: 'compass-svg', viewBox: '0 0 64 64', 'aria-hidden': 'true'})))),
     mapShell(),
     captureShell(),
+    noticesShell(),
     h('main', {class: 'sheet', id: 'sheet'},
       h('div', {id: 'sky', class: 'sky', hidden: true}), svg('svg', {id: 'scenery', class: 'scenery', 'aria-hidden': 'true'}),
       h('section', {id: 'today', class: 'page today', 'aria-label': '今日', hidden: true}),

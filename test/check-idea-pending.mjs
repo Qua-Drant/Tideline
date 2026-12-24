@@ -126,7 +126,7 @@ PARTS.闪烁撤销大图 = async () => {
   console.log('✓ 闪烁、撤销、大图：换编号以后照常');
 };
 
-// —— 别的页面不变：任务、项目、人物、目标的写回、提示、重画次数。下面这些数是改动以前的样子 ——
+// —— 别的页面不变：任务、项目、人物、目标的写回、提示、重画次数。下面这些数是改动以前的样子，只有第二步不同：写成了的新条目重试时不再写一遍，复用自己留下的半份改为经 edit 核验（ADR 22） ——
 PARTS.别的页面不变 = async () => {
   const p = await open({files: new Map([...others, ...Object.entries(IDEAS)]), live: true}), {d} = p, seen = []; let n = 0;
   const step = async (change, bad) => { n = p.renders; p.v.writes.length = 0; p.sayings.length = 0; p.mends(); if (bad) p.breaks('frontmatter', path => path === bad); change(); p.lower.touch(); await sleep(300); seen.push([p.v.writes.map(w => w[0] + ' ' + w[1]).sort(), [...p.sayings], p.renders - n]); }, add = (kind, id, x) => d[kind].push({...structuredClone(d[kind][0]), id, ...x});
@@ -134,7 +134,7 @@ PARTS.别的页面不变 = async () => {
   const task = d.tasks.find(t => t.title === '新任务'); assert.deepEqual([task.projectId, task.peopleIds], ['项目/新项目.md', ['人物/新人物.md']]); await step(() => {}); await step(() => { d.tasks.find(t => t.title === '新任务').title = '改了名的任务'; }); await step(() => {});
   assert.deepEqual(seen, BEFORE); assert.equal(p.drafts.all().size, 0); await p.close(); console.log('✓ 任务、项目、人物、目标：写回、重试、提示、重画次数照旧');
 };
-const BEFORE = [[['body 任务/新任务.md', 'body 项目/新项目.md', 'create 人物/新人物.md', 'create 任务/新任务.md', 'create 目标/新目标.md', 'create 项目/新项目.md', 'frontmatter 任务/新任务.md', 'frontmatter 潮线/配置.md', 'frontmatter 目标/新目标.md', 'frontmatter 项目/新项目.md'], ['写回失败：人物/新人物.md，下次操作时重试'], 10], [['body 人物/新人物.md', 'body 任务/新任务.md', 'body 项目/新项目.md', 'create 人物/新人物.md', 'create 任务/新任务.md', 'create 目标/新目标.md', 'create 项目/新项目.md', 'frontmatter 人物/新人物.md', 'frontmatter 任务/新任务.md', 'frontmatter 潮线/配置.md', 'frontmatter 目标/新目标.md', 'frontmatter 项目/新项目.md'], [], 13], [['rename 任务/新任务.md'], [], 0], [[], [], 0]];
+const BEFORE = [[['body 任务/新任务.md', 'body 项目/新项目.md', 'create 人物/新人物.md', 'create 任务/新任务.md', 'create 目标/新目标.md', 'create 项目/新项目.md', 'frontmatter 任务/新任务.md', 'frontmatter 潮线/配置.md', 'frontmatter 目标/新目标.md', 'frontmatter 项目/新项目.md'], ['写回失败：人物/新人物.md，下次操作时重试'], 10], [['body 人物/新人物.md', 'edit 人物/新人物.md', 'frontmatter 人物/新人物.md', 'frontmatter 潮线/配置.md'], [], 5], [['rename 任务/新任务.md'], [], 0], [[], [], 0]];
 
 // 都在等真实的 150 毫秒，一组一组排着跑太久：分给四个进程，每组照样全跑
 const only = process.argv[2];

@@ -28,12 +28,12 @@ globalThis.MutationObserver = class { observe(){} disconnect(){} };
 globalThis.window = {setTimeout: (f, ms) => setTimeout(f, ms).unref(), clearTimeout, requestAnimationFrame: () => 0};
 
 const lists = {askRead: ['日记/', '人物/'], noWrite: [], autoWrite: []}, ROOT = 'X:\\Vault';
-let ask = null;
+let ask = null, tell = null;
 const d = {ai: {thread: [], model: 'Claude Agent · 默认', agent: '', draft: ''}, ui: {}, settingsR27: {ai: {enabled: true}}};
 const view = {root: {ownerDocument: doc, querySelector: () => null}, lower: {data: d}, frame: {feedback(){}}, frames(){}, registerDomEvent(){}};
 const plugin = {settings: {ai: {enabled: true, provider: 'claude', effort: 'high', permission: 'confirm', archiveDays: 30, saveFolder: '收件箱/'}}, index: {config: {ai: lists}, source: {files: () => []}}, vaultRoot: () => ROOT,
   localStore: {load: () => [], save(){}}, aiApiKey: () => '', aiModels: () => null, aiProviderInfo: id => resolveProvider(id), readVaultFile: async () => null};
-const provider = {caps: {rewind: false}, create(o){ ask = o.ask; return {allowed: new Set(), caps: {rewind: false}, send: () => 'u1', setModel: async () => {}, setEffort: async () => {}, setMode(){}, models: async () => [], commands: async () => [], mcp: async () => [], interrupt: async () => {}, close(){}}; }};
+const provider = {caps: {rewind: false}, create(o){ ask = o.ask; tell = o.onEvent; return {allowed: new Set(), caps: {rewind: false}, send: () => 'u1', setModel: async () => {}, setEffort: async () => {}, setMode(){}, models: async () => [], commands: async () => [], mcp: async () => [], interrupt: async () => {}, close(){}}; }};
 HOST.aiProviders = () => ({claude: ['Claude Agent', ['默认']]});
 const ctl = createAIController({view, plugin, provider});
 ctl.send('看看', d);
@@ -81,6 +81,14 @@ await ok('读 120 个文件：全部列出，写明会放行的文件夹', async
 await ok('认不出的工具：文件全部列出；参数太长时写明后面还有', async () => {
   const c = await show('x_tool', {paths: many}, {kind: 'other'}, {files: many.map(path => ({path, changes: []}))}); assert.deepEqual(c.items, many); assert.match(c.text, /…（后面还有）$/); assert.equal(c.session, false);
   const s = await show('x_tool', {a: 1}, {kind: 'other'}); assert.deepEqual([s.items, s.text], [[], '{\n "a": 1\n}']);
+});
+// —— 会话自己停下 ——
+await ok('会话停下：写明原因；还开着的卡片算没有同意，不再有按钮', async () => {
+  const c = await show('Write', {file_path: 'b.md'}, {kind: 'write'}), why = '没能让 Claude Agent 用“每次都先问你”的权限模式（default），这次没有把话交给它。原因：401 找不到';
+  tell({type: 'error', code: 'MODE', message: why, provider: resolveProvider('claude')}); tell({type: 'closed'});
+  assert.equal(await Promise.race([c.answered, new Promise(r => setTimeout(() => r('还等着'), 50))]), 'deny'); await new Promise(r => setTimeout(r, 5));
+  const el = c.draw(); assert.ok(el.textContent.includes(why), el.textContent.slice(-300)); assert.ok(el.textContent.includes('没有同意：改 b.md')); assert.ok(!el.textContent.includes('没能启动') && !el.textContent.includes('还没有登录'));
+  assert.equal(el.all(x => x.attrs.get('data-card') === c.id && x.all(y => y.attrs.has('data-answer')).length).length, 0);
 });
 ctl.close();
 

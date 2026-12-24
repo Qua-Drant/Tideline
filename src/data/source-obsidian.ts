@@ -34,7 +34,7 @@ export function obsidianWriter(app: App): Required<Writer>{
     await folder(path); return app.vault.create(path, init); };
   return {
     exists: path => !!get(path),
-    async create(path, text){ return ensure(path, text); },
+    async create(path, text){ if (get(path)) throw new Error('File already exists.'); await folder(path); return app.vault.create(path, text); },
     async rename(path, to){ const f = get(path); if (f && !get(to)) { await folder(to); await app.fileManager.renameFile(f, to); } },
     // 删除走 Obsidian 自己的“删除文件”（按用户设置进系统回收站或仓库的 .trash），可以找回
     async trash(path){ const f = get(path); if (f) await app.fileManager.trashFile(f); },

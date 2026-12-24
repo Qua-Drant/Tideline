@@ -12,7 +12,6 @@ import {createThought} from './thought.ts';
 import {createAI} from './ai.ts';
 import {buildModel} from '../data/model.ts';
 import {createPersist} from '../data/persist.ts';
-import {doubtText} from '../data/safe-write.ts';
 import {FOLDERS} from '../data/index.ts';
 import {completeTask, reopenTask} from '../data/complete.ts';
 import {dropTasks} from '../data/trash.ts';
@@ -21,6 +20,7 @@ import type {CompassView} from '../view.ts';
 import type {Model, ModelIdea} from '../data/types.ts';
 import {editIdea, undoEdit} from '../data/idea-edit.ts';
 import type {EditResult, EditUndo} from '../data/idea-edit.ts';
+import type {Unwritten} from '../data/unwritten.ts';
 // 原型模块（paper-tasks.js 撤销“加任务”）经它拿掉任务并登记删除（P2-10，复制原型时的改写）
 HOST.dropTasks = dropTasks;
 
@@ -32,12 +32,15 @@ export function createLower(view: CompassView){
   const drawn: Record<string, string> = {}; // 每一页上次画的时候的数据签名（不含宽高）
   const drawnSize: Record<string, string> = {}; // 每一页上次画或原地缩放的宽高
   let d: Model | null = null, p2: ReturnType<typeof createPhase2> | null = null, thought: ReturnType<typeof createThought> | null = null, ai: ReturnType<typeof createAI> | null = null,
-    art: {r12: ReturnType<typeof createR12Art>; r14: ReturnType<typeof maritimeArt>} | null = null, version = -1, timer = 0, dirty = false;
+    art: {r12: ReturnType<typeof createR12Art>; r14: ReturnType<typeof maritimeArt>} | null = null, version = -1, timer = 0, stashTimer = 0, dirty = false;
   let revision = 0, writing: Promise<number> | null = null, closed = false, syncTimer = 0, syncTries = 0, deferred = false;
   const hold = new Set<string>(); // 刚删掉、还能撤销的任务：纸条消失前不进回收站
   // 刚写成的想法，Obsidian 的改动通知还没到，索引里还没有：这期间按索引重建不能把它丢了
   const late = new Map<string, ModelIdea>();
-  const persist = createPersist(plugin.writer, {moved: (from, to) => thought?.moved(from, to), made: path => { const i = d?.ideas.find(x => x.id === path); if (i && !plugin.index.ideas.has(path)) late.set(path, i); thought?.written(path); }});
+  // 新建的任务、项目、人物、目标，写成笔记以前先存在这台设备上；没写成就关掉的，重开时列出来（data/unwritten.ts）
+  const mine = {}, unsaved = new Set<string>();
+  const entries = {put: (key: string, x: Unwritten) => { const ok = plugin.unwritten?.put(key, x, mine) !== false; if (ok) unsaved.delete(key); else unsaved.add(key); return ok; }, drop: (key: string, path?: string) => { unsaved.delete(key); plugin.unwritten?.drop(key, path); }};
+  const persist = createPersist(plugin.writer, {entries, moved: (from, to) => thought?.moved(from, to), made: path => { const i = d?.ideas.find(x => x.id === path); if (i && !plugin.index.ideas.has(path)) late.set(path, i); thought?.written(path); }});
   // 原型的页面模块在创建时就记住了 d 这个对象：之后只能原地更新它，不能换一个
   // 按索引重建模型的时机（修“先 render 后 touch”丢修改的竞态）：
   //   页面代码常是“改模型 → render() → touch()”，原型模块的键盘操作要到 keyup 才由下面的 commit 钩子置 dirty。若在这之间的 render 里
@@ -82,8 +85,9 @@ export function createLower(view: CompassView){
   // 每次操作之后（点击、提交、拖放、改值、离开输入框……）稍等一下，把改动写回笔记；同一串操作合并成一次
   // 比较本身在大仓库（5000 篇）要 30ms 左右，放进空闲时间，不占动画帧
   const idle = (fn: () => void) => (window.requestIdleCallback ? window.requestIdleCallback(fn, {timeout: 600}) : window.setTimeout(fn, 0));
+  const stash = () => { stashTimer = 0; if (d) persist.stash(d); };
   const scheduleWrite = () => {
-    window.clearTimeout(timer);
+    window.clearTimeout(timer); stashTimer ||= window.setTimeout(stash, 0); // 等这次点击改完模型
     // 写回失败已在 flush 里提示（feedback），这里接住，不再往外抛
     timer = window.setTimeout(() => idle(() => { flush().catch(() => undefined); }), 150);
   };
@@ -94,10 +98,10 @@ export function createLower(view: CompassView){
     writing = persist.commit(d, {hold}).then(n => {
       if (started === revision) dirty = false;
       if (n) view.perf.writes = (view.perf.writes || 0) + n;
-      const doubt = doubtText(persist.doubts(true)); if (doubt) view.frame.feedback(doubt);
+      plugin.doubts?.report(persist, persist.doubts(true), true);
       return n;
     }).catch((error: Error) => {
-      const doubt = doubtText(persist.doubts()); view.frame.feedback(error.message + '，下次操作时重试' + (doubt && '。' + doubt));
+      plugin.doubts?.report(persist, persist.doubts()); view.frame.feedback(error.message + '，下次操作时重试' + (unsaved.size ? '。这台设备上也存不下，先别关掉潮线' : ''));
       throw error;
     }).finally(() => {
       writing = null;
@@ -237,9 +241,10 @@ export function createLower(view: CompassView){
     openObject(kind: string, id: string){ const m = model(); p2 ??= createPhase2(core); if (kind === 'task') m.ui.cargoInitialized = true; p2.openObject(kind, id); },
     brainSearch(q: string){ if (!p2) return; p2.brainSearch(q); if (d!.ui.page === 'brain') view.drawScenery(); },
     async close(){
-      closed = true; window.clearTimeout(timer); window.clearTimeout(syncTimer); ai?.close();
+      closed = true; window.clearTimeout(timer); window.clearTimeout(syncTimer); window.clearTimeout(stashTimer); stash(); ai?.close();
       if (hold.size) { hold.clear(); dirty = true; } // 关掉视图时，还在撤销期的删除照常进回收站
       try { if (writing) await writing; if (dirty) await flush(); } catch { /* 写回失败已在 flush 里提示过（feedback）；关闭视图时不再重试 */ }
+      plugin.unwritten?.free(mine);
       thought?.close();
     },
     hide(){ for (const a of ['data-goal-paper', 'data-sky-low']) view.root.removeAttribute(a); for (const id of PAGES) { const el = view.root.querySelector<HTMLElement>('#' + id); if (el) el.hidden = true; } const sky = view.root.querySelector<HTMLElement>('#sky'); if (sky) sky.hidden = true; },

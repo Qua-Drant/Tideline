@@ -132,6 +132,66 @@
 /* 底部提示写得长时：右边留空，“撤销”不挤成竖的 */
 .compass-root .feedback{max-width:calc(100% - 128px)}
 .compass-root .feedback button{flex:none}
+/* 今日页随手记没写成时，在输入框下面写明原因 */
+.compass-root #journal-form{flex-wrap:wrap;row-gap:0}
+.compass-root #journal-note{flex:0 0 100%;margin:0;font-size:12.5px;line-height:1.55;color:var(--idea-bad)}
+.compass-root #journal-note:empty{display:none}
+/* 页头下面的两样：可能只写了一半的提醒条，和上次没写成的清单。提醒条一直在，不能盖住各页最上面的按钮：宽的时候放在页头中间，窄的时候占页头和正文之间的空档；写“记一笔”的纸条开着时先让开 */
+.compass-root #notices{position:absolute;z-index:47;top:98px;left:128px;right:64px;max-height:calc(100% - 126px);display:flex;flex-direction:column;align-items:flex-end;gap:8px;pointer-events:none}
+.compass-root #notices > *{pointer-events:auto}
+.compass-root #capture:not([hidden]) ~ #notices{display:none}
+.compass-root #doubt-bar{position:relative;z-index:0;flex:none;align-self:flex-start;max-width:100%;padding:3px 14px;font-size:13px;line-height:22px;color:var(--ink)}
+.compass-root #doubt-bar[hidden]{display:none}
+.compass-root .doubt-body{position:relative;display:flex;flex-wrap:wrap;align-items:baseline;gap:0 18px}
+.compass-root .doubt-body p{margin:0;color:var(--idea-bad)}
+.compass-root .doubt-body ul{list-style:none;margin:0;padding:0;display:flex;flex-wrap:wrap;gap:0 18px;max-height:72px;overflow:auto}
+.compass-root .doubt-body li{display:flex;align-items:baseline;gap:8px;overflow-wrap:anywhere}
+.compass-root .doubt-body .text-button{flex:none;font-size:13px;line-height:20px;min-height:24px}
+.compass-root .doubt-body [data-doubt-known]{font-weight:600}
+/* 上次没写成的新条目：顶上一行提示，展开是清单 */
+.compass-root #unwritten-toggle{font-size:13px;line-height:1.5;color:var(--idea-bad);white-space:nowrap;text-decoration:underline;text-underline-offset:5px}
+.compass-root .unwritten{position:relative;z-index:0;margin-right:94px;width:520px;max-width:100%;min-height:0;padding:16px 22px 14px;border:0;display:flex;flex-direction:column}
+.compass-root .unwritten:focus{outline:none}
+.compass-root #doubt-bar[hidden] + .unwritten{margin-top:15px}
+.compass-root .unwritten > :not(.hand-popup-frame){position:relative}
+.compass-root .unwritten > .inline-close{position:absolute;top:10px;right:14px;z-index:2}
+.compass-root .unwritten h3{margin:0;padding-right:32px;font-size:15px;font-weight:600;color:var(--ink)}
+.compass-root .unwritten-lead{margin:4px 0 6px;font-size:12.5px;line-height:1.6;color:var(--secondary)}
+.compass-root .unwritten ul{list-style:none;margin:0;padding:0 4px 0 0;min-height:0;overflow:auto}
+.compass-root .unwritten li{padding:10px 0;border-top:1px solid var(--line)}
+.compass-root .unwritten-head{display:flex;align-items:baseline;gap:10px}
+.compass-root .unwritten-head b{flex:1;min-width:0;font-size:14px;font-weight:600;color:var(--ink);overflow-wrap:anywhere}
+.compass-root .unwritten-kind,.compass-root .unwritten-head time{flex:none;font-size:12px;color:var(--secondary)}
+.compass-root .unwritten-hint,.compass-root .unwritten-why{margin:4px 0 0;font-size:12.5px;line-height:1.6;color:var(--secondary)}
+.compass-root .unwritten-why{color:var(--idea-bad)}
+.compass-root .unwritten-acts{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 18px;margin-top:6px;font-size:13px;color:var(--ink)}
+.compass-root .unwritten-acts .text-button{font-size:13px;min-height:26px}
+.compass-root .unwritten-acts [data-unwritten-act="land"]{font-weight:600}
+.compass-root .unwritten-acts [aria-disabled="true"]{color:var(--secondary);text-decoration:none;cursor:default}
+.compass-root .unwritten-content{margin-top:8px;padding:8px 12px;border-left:2px solid var(--line);font-size:13px;line-height:1.65;color:var(--ink)}
+.compass-root .unwritten-content dl{display:grid;grid-template-columns:max-content 1fr;gap:2px 14px;margin:0}
+.compass-root .unwritten-content dt{color:var(--secondary)}
+.compass-root .unwritten-content dd{margin:0;overflow-wrap:anywhere}
+.compass-root .unwritten-text{margin:8px 0 0;white-space:pre-wrap;overflow-wrap:anywhere}
+@container compass (min-width: 1200px){
+  .compass-root #doubt-bar{position:absolute;top:-30px;left:384px;max-width:calc(100% - 594px);transform:translateY(-50%)}
+  .compass-root #notices.beside #doubt-bar{max-width:calc(100% - 728px)}
+  .compass-root .unwritten{margin-top:15px}
+}
+@container compass (max-width: 1320px){
+  .compass-root #notices{left:112px;right:48px}
+  .compass-root .unwritten{margin-right:110px}
+}
+@container compass (max-width: 999px){
+  .compass-root #notices{left:96px;right:32px}
+  .compass-root .unwritten{margin-right:126px}
+}
+@container compass (max-width: 900px){
+  .compass-root #unwritten-toggle{position:absolute;left:0;bottom:-4px}
+  .compass-root .doubt-body p span{display:none}
+  .compass-root #notices.beside #doubt-bar{max-width:calc(100% - 116px);margin-left:116px}
+  .compass-root .unwritten{margin-right:0;width:100%}
+}
 /* 0.3（使用者 2026-11-08）：不显示系统滚动条，改用手绘小三角（ui/more.ts）；点三角滚动 */
 .compass-root, .compass-root *{scrollbar-width:none!important}
 .compass-root ::-webkit-scrollbar{width:0!important;height:0!important}

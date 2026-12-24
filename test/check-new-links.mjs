@@ -2,7 +2,9 @@
 // 查遍会写链接的每一处：任务的项目、父任务、人物，项目的目标、人物、想法、文献，文献与书籍的项目，想法的来源，保存的视图。
 // node test/check-new-links.mjs
 import assert from 'node:assert/strict';
+import YAML from 'yaml';
 import {createPersist} from '../src/data/persist.ts';
+import {createUnwritten} from '../src/data/unwritten.ts';
 import {Index, FOLDERS} from '../src/data/index.ts';
 import {buildModel} from '../src/data/model.ts';
 import {memVault} from './mem-vault.mjs';
@@ -194,6 +196,36 @@ await check('无 exists 写入器时，标题仅改清理字符但文件名不�
   s.d.projects.find(x => x.id === projPath).title = '甲/乙';
   await p.commit(s.d);
   assert.deepEqual(renames, [], '目标路径与原路径相同时不得调用 rename');
+});
+
+await check('交汇处：新建失败暂存后重开点「写入」，含特殊字符与同名冲突的关联均按实际文件名写对', async () => {
+  const CASES = [['甲/乙: 丙?', '甲 乙 丙'], ['/甲', '甲'], ['甲#', '甲'], ['甲|', '甲'], ['带 #标签 的', '带 标签 的'], ['太长' + '长'.repeat(100), '太长' + '长'.repeat(78)], ['已经有了', '已经有了 2']];
+  for (const preCommit of [false, true]) for (const [title, file] of CASES) {
+    const v = memVault([[FOLDERS.config, '---\nlists: []\n---\n'], [`${FOLDERS.goals}/已经有了.md`, '---\n---\n'], [`${FOLDERS.people}/已经有了.md`, '---\n---\n'], [`${FOLDERS.projects}/已经有了.md`, '---\n---\n'], [`${FOLDERS.tasks}/已经有了.md`, '---\n---\n']]);
+    const ix = new Index(v.source); await ix.build(); const d = buildModel(ix, clock, null);
+    const bag = new Map(), store = {load: k => structuredClone(bag.get(k) ?? null), save: (k, x) => { if (x === null) bag.delete(k); else bag.set(k, structuredClone(x)); }};
+    const u = createUnwritten(store, v.writer, YAML.parse), owner = {};
+    const p = createPersist(v.writer, {entries: {put: (k, x) => u.put(k, x, owner), drop: (k, path) => u.drop(k, path)}}); p.reset(d);
+    const g = make.goals(title), pe = make.people(title), pr = make.projects(title), pa = make.tasks(title), ch = make.tasks('子任务');
+    pr.goalIds = [g.id]; pr.peopleIds = [pe.id]; pa.projectId = pr.id; pa.peopleIds = [pe.id]; ch.projectId = pr.id; ch.parentId = pa.id;
+    d.goals.push(g); d.people.push(pe); d.projects.push(pr); d.tasks.push(pa, ch);
+    if (preCommit) { p.stash(d); } else {
+      const realCreate = v.writer.create; v.writer.create = async () => { throw new Error('磁盘满了'); };
+      const say = console.error; console.error = () => {}; try { await assert.rejects(p.commit(d), /写回失败/); } finally { console.error = say; v.writer.create = realCreate; }
+    }
+    u.free(owner);
+    const u2 = createUnwritten(store, v.writer, YAML.parse);
+    const chKey = u2.all().find(([, x]) => x.title === '子任务')[0];
+    const r = await u2.land(chKey, () => {}); assert.equal(r?.state, 'written', `${preCommit ? '写前断电' : '写失败'} ${title}`);
+    const gPath = `${FOLDERS.goals}/${file}.md`, pePath = `${FOLDERS.people}/${file}.md`, prPath = `${FOLDERS.projects}/${file}.md`, paPath = `${FOLDERS.tasks}/${file}.md`, chPath = `${FOLDERS.tasks}/子任务.md`;
+    assert.deepEqual(v.source.frontmatter(prPath).goals, [`[[${file}]]`]); assert.deepEqual(v.source.frontmatter(prPath).people, [`[[${file}]]`]);
+    assert.equal(v.source.frontmatter(paPath).project, `[[${file}]]`); assert.deepEqual(v.source.frontmatter(paPath).people, [`[[${file}]]`]);
+    assert.equal(v.source.frontmatter(chPath).project, `[[${file}]]`); assert.equal(v.source.frontmatter(chPath).parent, `[[${file}]]`);
+    await ix.rebuild(); const d2 = buildModel(ix, clock, null);
+    assert.deepEqual(d2.projects.find(x => x.id === prPath).goalIds, [gPath]); assert.deepEqual(d2.projects.find(x => x.id === prPath).peopleIds, [pePath]);
+    assert.equal(d2.tasks.find(x => x.id === paPath).projectId, prPath); assert.deepEqual(d2.tasks.find(x => x.id === paPath).peopleIds, [pePath]);
+    assert.equal(d2.tasks.find(x => x.id === chPath).projectId, prPath); assert.equal(d2.tasks.find(x => x.id === chPath).parentId, paPath);
+  }
 });
 
 if (failed) { console.error(`\n✗ ${failed} 项失败，${passed} 项通过`); process.exitCode = 1; } else console.log(`\n✓ 新建和改名的条目，链接写的是文件名：${passed} 项全部通过`);

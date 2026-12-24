@@ -2,6 +2,7 @@
 // writer 由视图给：Obsidian 里是 source-obsidian.ts 的 obsidianWriter，测试工具里是内存。
 import {FOLDERS} from './index.ts';
 import {keepEol} from './frontmatter.ts';
+import {createSafeWrite} from './safe-write.ts';
 import type {Clock, Writer} from './types.ts';
 
 const dayPath = (date: string) => `${FOLDERS.journal}/${date}.md`;
@@ -18,6 +19,8 @@ const setOwn = (obj: Record<string, unknown>, key: string, val: unknown) => {
 };
 
 export function todayActions(writer: Writer, clock: () => Clock){
+  const safe = createSafeWrite(writer); let tried: {text: string; path: string; written?: true}[] = []; // tried：随手记框里现在这一句写过、没写成的那几次；written 是出错以后才知道其实写全了
+  const renewJournal = () => { tried = []; safe.disown(); };
   // 按文件路径串行排队，防快速连点 +0.5h 与撤销交错覆写同一篇日记
   const queues = new Map<string, Promise<unknown>>();
   function enqueue<T>(path: string, run: () => Promise<T>): Promise<T>{
@@ -83,16 +86,27 @@ export function todayActions(writer: Writer, clock: () => Clock){
         });
       });
     },
-    // 随手记：追加到当天日记“## 随手记”的最后一行（没有这一节就在文末加上）
-    async addJournal(text: string){
+    /** 可能只写了一半、又说不准的日记，要告诉使用者（safe-write.ts） */
+    doubts: (said = false): string[] => safe.doubts(said),
+    /** 随手记的框里字动过了：前几次不再算同一句，以后同一句照样写 */
+    renewJournal,
+    // 随手记：追加到当天日记“## 随手记”的最后一行（没有这一节就在文末加上）。报了错就等于没写，框里的字没动过再写一次不会有两行。返回要告诉使用者去看一眼的日记
+    async addJournal(text: string): Promise<string[]>{
       const {date, time} = clock(), p = dayPath(date), line = `- ${time} ${text.replace(/\n+/g, ' ').trim()}`;
-      await enqueue(p, () => writer.body(p, text0 => keepEol(text0, s => {
+      return enqueue(p, async () => {
+        if (tried.some(x => x.text !== text)) renewJournal();
+        for (const path of safe.left()) await safe.mend(path).catch(() => undefined);
+        const again = tried.find(x => x.written), e = again ?? {text, path: p}; // 上次其实写全了：同一句不再写一遍
+        if (!again) { tried.push(e); await safe.body(p, text0 => keepEol(text0, append), '---\n---\n', () => { e.written = true; }); }
+        const doubts = [...new Set([...safe.doubts(true), ...tried.filter(x => x.written && x !== e).map(x => x.path)])]; renewJournal(); return doubts;
+      });
+      function append(s: string): string{
         const lines = s.split('\n'), at = lines.findIndex(l => /^##\s+随手记\s*$/.test(l));
         if (at < 0) return s.replace(/\n*$/, '') + (s.trim() ? '\n\n' : '') + '## 随手记\n' + line + '\n';
         let end = at + 1; while (end < lines.length && !/^#{1,6}\s/.test(lines[end])) end++;
         let last = end; while (last > at + 1 && !lines[last - 1].trim()) last--;
         lines.splice(last, 0, line); return lines.join('\n');
-      }), '---\n---\n'));
+      }
     },
   };
 }

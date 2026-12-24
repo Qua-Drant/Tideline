@@ -104,7 +104,7 @@ await ok('resolveProvider("antigravity") 跨平台返回对应安装命令（ins
 
 await ok('其余 5 家供应商预设与 resolveProvider 基线完全不变', () => {
   const BASELINE = {
-    claude: {name: 'Claude Agent', vendor: 'Anthropic', command: 'claude-agent-acp', args: [], install: 'npm install -g @agentclientprotocol/claude-agent-acp', login: 'claude auth login', keyEnv: 'ANTHROPIC_API_KEY', claudeRules: true},
+    claude: {name: 'Claude Agent', vendor: 'Anthropic', command: 'claude-agent-acp', args: [], install: 'npm install -g @agentclientprotocol/claude-agent-acp', login: 'claude auth login', keyEnv: 'ANTHROPIC_API_KEY', claudeRules: true, askMode: 'default'},
     codex: {name: 'Codex', vendor: 'OpenAI', command: 'codex-acp', args: [], install: 'npm install -g @agentclientprotocol/codex-acp', login: 'codex login', keyEnv: 'OPENAI_API_KEY', askMode: 'read-only'},
     codebuddy: {name: 'CodeBuddy', vendor: '腾讯云', command: 'codebuddy', args: ['--acp'], install: 'npm install -g @tencent-ai/codebuddy-code', login: 'codebuddy', keyEnv: 'CODEBUDDY_API_KEY', askMode: 'default'},
     deepseek: {name: 'DeepSeek Harness', vendor: 'DeepSeek', command: 'dsh', args: ['--profile', 'acp'], install: '', login: '', keyEnv: 'DEEPSEEK_API_KEY',

@@ -22,7 +22,7 @@ const VAGUE = new Set(['source', 'target', 'from', 'to']);
 // 移动、改名的去处
 const MOVES = ['movepath', 'moveto', 'renameto', 'destination', 'destinationpath', 'destinationfile', 'destpath', 'destfile', 'dest', 'dstpath', 'dst', 'newpath', 'newfilepath', 'topath'];
 // 写明了文件，又有这些参数，就是要改文件
-const WRITES = new Set(['content', 'filetext', 'oldstring', 'newstring', 'oldstr', 'newstr', 'oldtext', 'newtext', 'newsource', 'replacementcontent', 'replacementchunks', 'codecontent', 'edits', 'changes', 'filechanges', ...MOVES]);
+const WRITES = new Set(['content', 'filetext', 'filecontent', 'oldstring', 'newstring', 'oldstr', 'newstr', 'oldtext', 'newtext', 'newsource', 'replacementcontent', 'replacementchunks', 'codecontent', 'edits', 'changes', 'filechanges', ...MOVES]);
 
 // git 给带中文等字符的路径加引号，字符写成八进制
 function unquote(s: string): string{

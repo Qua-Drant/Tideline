@@ -25,7 +25,7 @@ async function open(id, {mode = 'confirm', lists = LISTS, cwd = disk.cwd} = {}){
   const out = [], events = [], replies = new Map(), asks = [], touched = []; let buf = '', seq = 0;
   const send = m => out.forEach(f => f(JSON.stringify(m) + '\n')), S = {asks, touched, answer: 'deny', during: null};
   current = {stdout: {setEncoding(){}, on(e, f){ if (e === 'data') out.push(f); }}, stderr: {setEncoding(){}, on(){}}, on(){}, kill(){}, stdin: {end(){}, write(c){ buf += c; let i; while ((i = buf.indexOf('\n')) >= 0) { const m = JSON.parse(buf.slice(0, i)); buf = buf.slice(i + 1); setImmediate(() => {
-    if (!m.method) { replies.get(m.id)?.(m); replies.delete(m.id); } else if (m.id !== undefined) send({jsonrpc: '2.0', id: m.id, result: m.method === 'initialize' ? {protocolVersion: 1, agentCapabilities: {}} : {sessionId: 's'}}); }); } }}};
+    if (!m.method) { replies.get(m.id)?.(m); replies.delete(m.id); } else if (m.id !== undefined) send({jsonrpc: '2.0', id: m.id, result: m.method === 'initialize' ? {protocolVersion: 1, agentCapabilities: {}} : {sessionId: 's', ...(id === 'claude' ? {configOptions: [{id: 'mode', category: 'mode', currentValue: 'default', options: [{value: 'default'}]}]} : {})}}); }); } }}};
   disk.onRead = p => touched.push(['读', p]);
   // 经 Obsidian 读写：仓库里的相对路径接在仓库根下打开；没有这个文件时读出 null
   const at = rel => slash(cwd).replace(/\/+$/, '') + (rel ? '/' + rel : '');

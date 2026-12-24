@@ -104,6 +104,7 @@ export default class CompassPlugin extends Plugin {
     this.unwritten = createUnwritten(this.localStore, this.writer, parseYaml);
     this.doubts = createDoubts(this.localStore, this.writer);
     this.registerEvent(this.app.vault.on('rename', (f, old) => { this.drafts.move(old, f.path); this.unwritten.move(old, f.path); this.doubts.move(old, f.path); }));
+    this.registerEvent(this.app.vault.on('delete', f => { this.doubts.tidy(f.path); }));
     this.index = new Index(obsidianSource(this.app, this));
     this.calendars = createCalendars(this);
     this.registerView(VIEW_TYPE, leaf => new CompassView(leaf, this));

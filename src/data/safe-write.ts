@@ -48,7 +48,7 @@ export function createSafeWrite(writer: Writer){
   async function create(path: string, text: string): Promise<void>{
     const half = halves.get(path), mine = half?.left !== undefined && here(path), fresh = !here(path);
     try {
-      if (!(mine && half.left !== text && await writer.edit?.(path, cur => { if (cur !== half.left) throw new Error(CLASH); return text; }))) await writer.create(path, text);
+      if (!(mine && await writer.edit?.(path, cur => { if (cur !== half.left) throw new Error(CLASH); return text; }))) await writer.create(path, text);
       halves.delete(path);
     } catch (e) {
       if (whyOf(e) === CLASH) clash(path, e);
@@ -83,6 +83,7 @@ export function createSafeWrite(writer: Writer){
     /** 新建一篇，连属性一起写成才算。reuse：没写成时只退回刚建好的样子，下次接着用；不再写了由 mend 收走 */
     async make(path: string, text: string, fn: (fm: Frontmatter) => void, done?: () => void, reuse = false){
       let mine = false; await create(path, text);
+      const cur = await peek(writer, path); if (cur !== undefined && cur !== text) clash(path, new Error(CLASH)); // 挡住同步落入的无属性块纯文本笔记（即使 create 未抛错）
       try { await writer.frontmatter(path, fm => { if (Object.keys(fm).length) throw new Error(CLASH); mine = true; fn(fm); }); } // 刚建的没有属性；有的是正好同步进来的同名笔记
       catch (e) {
         if (whyOf(e) === CLASH) clash(path, e);

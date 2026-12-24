@@ -70,7 +70,7 @@ export function createUnwrittenList({view, plugin}: {view: CompassView; plugin: 
     const x = store.get(key); if (!x) return; notes.delete(key); asking = '';
     const r = await store.land(key, path => { plugin.doubts.report({}, [path], true); }); if (!r) return;
     if (r.state === 'failed') { notes.set(key, `没写成：${r.why}。内容还在，可以再点一次「写入」。`); drawn = ''; render(); return; }
-    view.frame.feedback(`已写入 · ${KIND[x.kind]}「${x.title}」${r.paths.length > 1 ? `，连同它用到的 ${r.paths.length - 1} 条` : ''}`, null, 'check');
+    view.frame.feedback(`已写入 · ${KIND[x.kind]}「${x.title || '未命名'}」${r.paths.length > 1 ? `，连同它用到的 ${r.paths.length - 1} 条` : ''}`, null, 'check');
   }
   view.registerDomEvent(root, 'click', e => {
     const b = (e.target as Element).closest<HTMLElement>('button'); if (!b) return;

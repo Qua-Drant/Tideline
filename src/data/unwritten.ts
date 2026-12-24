@@ -20,16 +20,20 @@ interface Store { load(key: string): unknown; save(key: string, value: unknown):
 
 const FOLDER: Record<NewKind, string> = {goals: FOLDERS.goals, people: FOLDERS.people, projects: FOLDERS.projects, tasks: FOLDERS.tasks};
 const isObject = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
-const isUnwritten = (v: unknown): v is Unwritten => isObject(v) && typeof v.kind === 'string' && Object.hasOwn(FOLDER, v.kind) && typeof v.title === 'string' && typeof v.at === 'string' && isObject(v.fm) && isObject(v.body)
-  && (v.to === undefined || (isObject(v.to) && Object.values(v.to).every(l => Array.isArray(l) && l.every(x => typeof x === 'string')))) && [v.path, v.left].every(s => s === undefined || typeof s === 'string');
+const isStrings = (v: unknown): v is string[] => Array.isArray(v) && v.every(x => typeof x === 'string');
+const isBody = (v: unknown): v is BodyParts => isObject(v) && (v.all === undefined || typeof v.all === 'string') && (v.lead === undefined || typeof v.lead === 'string')
+  && (v.sections === undefined || (isObject(v.sections) && Object.values(v.sections).every(x => typeof x === 'string')))
+  && (v.log === undefined || (isObject(v.log) && Object.values(v.log).every(isStrings)));
+const isUnwritten = (v: unknown): v is Unwritten => isObject(v) && typeof v.kind === 'string' && Object.hasOwn(FOLDER, v.kind) && typeof v.title === 'string' && typeof v.at === 'string' && isObject(v.fm) && isBody(v.body)
+  && (v.to === undefined || (isObject(v.to) && Object.values(v.to).every(isStrings))) && [v.path, v.left].every(s => s === undefined || typeof s === 'string');
 const baseOf = (path: string) => path.split('/').pop()!.replace(/\.md$/, '');
 /** 属性是不是一样：不看键的先后 */
-const sorted = (v: unknown): unknown => Array.isArray(v) ? v.map(sorted) : isObject(v) ? Object.fromEntries(Object.keys(v).sort().map(k => [k, sorted(v[k])])) : v;
+const sorted = (v: unknown): unknown => v instanceof Date ? v.toISOString() : Array.isArray(v) ? v.map(sorted) : isObject(v) ? Object.fromEntries(Object.keys(v).sort().map(k => [k, sorted(v[k])])) : v;
 const same = (a: unknown, b: unknown) => JSON.stringify(sorted(a)) === JSON.stringify(sorted(b));
 /** parse 读属性块（Obsidian 的 parseYaml） */
 export function createUnwritten(store: Store, writer: Writer, parse: (yaml: string) => unknown){
   // 正在写的一条归那个潮线页管，不算没写成的；只记在内存里，重开就没有了
-  const owners = new Map<string, object>(), landing = new Set<string>(), watchers = new Set<() => void>(), safe = createSafeWrite(writer), here = (path: string) => !!writer.exists?.(path);
+  const owners = new Map<string, object>(), landing = new Map<string, number>(), watchers = new Set<() => void>(), safe = createSafeWrite(writer), here = (path: string) => !!writer.exists?.(path);
   let queue: Promise<unknown> = Promise.resolve();
   const read = (): Map<string, Unwritten> => { let raw: unknown = null; try { raw = store.load(UNWRITTEN_KEY); } catch { /* 读不出来当作没有 */ }
     return new Map(isObject(raw) ? Object.entries(raw).filter((e): e is [string, Unwritten] => isUnwritten(e[1])) : []); };
@@ -95,7 +99,7 @@ export function createUnwritten(store: Store, writer: Writer, parse: (yaml: stri
     drop: forget,
     /** 这个页面关了：它手里没写成的，列出来 */
     free(by: object){ for (const [k, who] of [...owners]) if (who === by) owners.delete(k); tell(); },
-    busy: (key: string): boolean => landing.has(key),
+    busy: (key: string): boolean => (landing.get(key) ?? 0) > 0,
     onChange(f: () => void): () => void{ watchers.add(f); return () => { watchers.delete(f); }; },
     /** 上次其实写成了、没来得及删的，不再列出来 */
     tidy: () => inLine(async () => { for (const [k, x] of read()) if (open(k) && x.path && await look(x, read()) === 'whole') forget(k, x.path); }),
@@ -103,11 +107,12 @@ export function createUnwritten(store: Store, writer: Writer, parse: (yaml: stri
       const seen = await look(x, all), path = named(x) && seen !== 'unsure' ? x.path! : freeFrom(x); return {path, clash: baseOf(path) !== cleanName(x.title), needs: chain(key, all).slice(0, -1), ...(seen === 'unsure' ? {doubt: x.path!} : null)}; },
     /** 写入一条；它指向的项目、人物、目标、上级任务也没写成的，先写那几条，链接才对。正在写的再点不算。可能留着半份、又说不准的那几篇交给 doubt */
     async land(key: string, doubt: (path: string) => void): Promise<Landed | null>{
-      if (landing.has(key) || !open(key) || !read().has(key)) return null; landing.add(key); tell();
-      return inLine(async (): Promise<Landed> => { const paths: string[] = []; let at = key;
-        try { for (at of chain(key, read())) paths.push(await one(at, doubt)); return {state: 'written', paths}; }
-        catch (e) { console.error('[潮线] 没写成的再写一次，又没写成', e); const x = read().get(at); return {state: 'failed', why: (at === key || !x ? '' : `要先写「${x.title}」：`) + whyOf(e)}; }
-      }).finally(() => { landing.delete(key); tell(); });
+      const all = read(); if ((landing.get(key) ?? 0) > 0 || !open(key) || !all.has(key)) return null;
+      const keys = chain(key, all); for (const k of keys) landing.set(k, (landing.get(k) ?? 0) + 1); tell();
+      return inLine(async (): Promise<Landed | null> => { const paths: string[] = []; let at = key;
+        try { for (at of chain(key, read())) paths.push(await one(at, doubt)); return paths.length ? {state: 'written', paths} : null; }
+        catch (e) { console.error('[潮线] 没写成的再写一次，又没写成', e); const x = read().get(at); return {state: 'failed', why: (at === key || !x ? '' : `要先写「${x.title || '未命名'}」：`) + whyOf(e)}; }
+      }).finally(() => { for (const k of keys) { const n = (landing.get(k) ?? 1) - 1; if (n > 0) landing.set(k, n); else landing.delete(k); } tell(); });
     },
     /** 丢弃一条：上次留下的半份，还是没写成时看到的那样才移到回收站；别的都不动，返回可能留着半份的那一篇 */
     discard: (key: string): Promise<string[]> => inLine(async () => { const all = read(), x = all.get(key); if (!x || !open(key)) return [];

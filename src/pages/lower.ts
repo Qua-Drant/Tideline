@@ -38,8 +38,8 @@ export function createLower(view: CompassView){
   // 刚写成的想法，Obsidian 的改动通知还没到，索引里还没有：这期间按索引重建不能把它丢了
   const late = new Map<string, ModelIdea>();
   // 新建的任务、项目、人物、目标，写成笔记以前先存在这台设备上；没写成就关掉的，重开时列出来（data/unwritten.ts）
-  const mine = {}; let unsaved = false;
-  const entries = {put: (key: string, x: Unwritten) => { unsaved = plugin.unwritten?.put(key, x, mine) === false; }, drop: (key: string, path?: string) => { plugin.unwritten?.drop(key, path); }};
+  const mine = {}, unsaved = new Set<string>();
+  const entries = {put: (key: string, x: Unwritten) => { const ok = plugin.unwritten?.put(key, x, mine) !== false; if (ok) unsaved.delete(key); else unsaved.add(key); return ok; }, drop: (key: string, path?: string) => { unsaved.delete(key); plugin.unwritten?.drop(key, path); }};
   const persist = createPersist(plugin.writer, {entries, moved: (from, to) => thought?.moved(from, to), made: path => { const i = d?.ideas.find(x => x.id === path); if (i && !plugin.index.ideas.has(path)) late.set(path, i); thought?.written(path); }});
   // 原型的页面模块在创建时就记住了 d 这个对象：之后只能原地更新它，不能换一个
   // 按索引重建模型的时机（修“先 render 后 touch”丢修改的竞态）：
@@ -101,7 +101,7 @@ export function createLower(view: CompassView){
       plugin.doubts?.report(persist, persist.doubts(true), true);
       return n;
     }).catch((error: Error) => {
-      plugin.doubts?.report(persist, persist.doubts()); view.frame.feedback(error.message + '，下次操作时重试' + (unsaved ? '。这台设备上也存不下，先别关掉潮线' : ''));
+      plugin.doubts?.report(persist, persist.doubts()); view.frame.feedback(error.message + '，下次操作时重试' + (unsaved.size ? '。这台设备上也存不下，先别关掉潮线' : ''));
       throw error;
     }).finally(() => {
       writing = null;
@@ -241,7 +241,7 @@ export function createLower(view: CompassView){
     openObject(kind: string, id: string){ const m = model(); p2 ??= createPhase2(core); if (kind === 'task') m.ui.cargoInitialized = true; p2.openObject(kind, id); },
     brainSearch(q: string){ if (!p2) return; p2.brainSearch(q); if (d!.ui.page === 'brain') view.drawScenery(); },
     async close(){
-      closed = true; window.clearTimeout(timer); window.clearTimeout(syncTimer); window.clearTimeout(stashTimer); if (dirty) stash(); ai?.close();
+      closed = true; window.clearTimeout(timer); window.clearTimeout(syncTimer); window.clearTimeout(stashTimer); stash(); ai?.close();
       if (hold.size) { hold.clear(); dirty = true; } // 关掉视图时，还在撤销期的删除照常进回收站
       try { if (writing) await writing; if (dirty) await flush(); } catch { /* 写回失败已在 flush 里提示过（feedback）；关闭视图时不再重试 */ }
       plugin.unwritten?.free(mine);

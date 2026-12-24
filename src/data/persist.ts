@@ -160,7 +160,7 @@ function ownIdeaTags(d: Model): string[]{
 export interface IdeaNews { moved?: (from: string, to: string) => void; made?: (path: string) => void }
 
 /** 新建的任务、项目、人物、目标在写成笔记以前，整条先存在别处（unwritten.ts）。put 在动笔之前调用；drop 是写成了（带上路径），或者使用者自己撤掉了 */
-export interface EntryKeeper { put(key: string, x: Unwritten): void; drop(key: string, path?: string): void }
+export interface EntryKeeper { put(key: string, x: Unwritten): boolean | void; drop(key: string, path?: string): void }
 /** 还没写成笔记的新条目：存在 entries 里的键、上次存的样子；left 是没写成时看到的、自己留在那里的内容 */
 interface Fresh { kind: NewKind; key: string; saved: string; left?: string }
 let serial = 0;
@@ -195,11 +195,11 @@ export function createPersist(writer: Writer, {keep, entries, ...news}: IdeaNews
   function stash(d: Model){
     track(d); if (!entries || !fresh.size) return; const S = specs(d);
     for (const [id, f] of fresh) {
-      const x = (d[f.kind] as Entity[]).find(y => y.id === id); if (!x) { if (f.saved) entries.drop(f.key); f.saved = ''; continue; }
+      const x = (d[f.kind] as Entity[]).find(y => y.id === id); if (!x) { entries.drop(f.key); f.saved = ''; continue; }
       // 链接的先后和 specs 里写出来的一样：找不到标题的不算
       const to = Object.fromEntries(Object.entries(NEW_REFS[f.kind] ?? {}).map(([k, [ref, kind]]) => [k, [(x as Partial<Record<RefKey, string | string[] | null>>)[ref] ?? []].flat().filter(r => (d[kind] as Entity[]).some(y => y.id === r && (y.title || y.name))).map(r => fresh.get(r)?.key ?? r)]));
       const entry: Unwritten = {kind: f.kind, title: (f.kind === 'people' ? x.name : x.title) ?? '', at: `${d.clock.date} ${d.clock.time}`, fm: S[f.kind].fm(x), body: S[f.kind].body(x), to, ...(id.includes('/') ? {path: id} : null), ...(f.left === undefined ? null : {left: f.left})};
-      const now = snap({...entry, at: ''}); if (now !== f.saved) { f.saved = now; entries.put(f.key, entry); }
+      const now = snap({...entry, at: ''}); if (now !== f.saved && entries.put(f.key, entry) !== false) f.saved = now;
     }
   }
   // 人物的 ## 记录只往后添，重写一遍就会多一行；新条目写成了也不该再写。所以人物和新条目写成一步就记进旧快照（别的笔记没写成时，下次不再写它），写到一半的先放回去（safe-write.ts）

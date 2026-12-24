@@ -1,5 +1,6 @@
 // Idea tools: list_ideas (read), upsert_idea and convert_idea (write). Semantics follow the thought page
 // (src/pages/thought.ts: capture, tags, source, convert to task / project) and persist.ts's ideas spec.
+import {ideaTitle} from '../../../src/data/ideas.ts';
 import {FOLDERS, linkName} from '../../../src/data/index.ts';
 import {buildModel} from '../../../src/data/model.ts';
 import type {Frontmatter, IndexIdea} from '../../../src/data/types.ts';
@@ -45,6 +46,8 @@ function ideaMeta(ctx: ServiceBase, i: IndexIdea, projectIds: string[]) {
   return {
     id: i.id,
     title: i.title,
+    // No title of its own: `title` is just the file name, the first sentence of the body stands in for it
+    ...(i.untitled ? {untitled: true as const} : {}),
     path: i.path,
     stage: i.stage,
     review: i.review,
@@ -321,7 +324,7 @@ export async function convertIdea(ctx: ServiceBase, params: ConvertIdeaParams) {
     }
     assertCanWrite(idea.path, ctx.vault.policy, ctx.vault.options);
     const folder = params.target === 'task' ? FOLDERS.tasks : FOLDERS.projects;
-    const {path: newPath} = ctx.uniquePath(folder, idea.title, 'suffix');
+    const {path: newPath} = ctx.uniquePath(folder, ideaTitle(idea), 'suffix');
     assertCanWrite(newPath, ctx.vault.policy, ctx.vault.options);
 
     let text: string;

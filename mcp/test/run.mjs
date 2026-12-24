@@ -20,6 +20,7 @@ const SUITES = [
   'test-batch-a-ideas.mjs',
   'test-batch-a-review.mjs',
   'test-batch-a-e2e.mjs',
+  'test-untitled-ideas.mjs',
 ];
 
 const failed = [];

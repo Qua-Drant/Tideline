@@ -114,8 +114,12 @@ export interface IndexIdea {
   path: string; id: string; title: string; stage: string; review: boolean; tags: string[];
   /** 来源：链接里的名称，或原样的文字 */
   source: string;
-  /** 建立时刻（YYYY-MM-DD 或 YYYY-MM-DD HH:MM） */
+  /** 建立时刻（YYYY-MM-DD、YYYY-MM-DD HH:MM；导入的到秒） */
   created: string; body: string;
+  /** 没有标题：title 只是文件名，显示的名字用 ideas.ts 的 ideaTitle */
+  untitled?: true;
+  /** 从 flomo 导入的（有 flomo 属性） */
+  imported?: true;
 }
 
 /** 文献（文献/ 与 Zotero 导入文件夹）或书籍（书籍/）。stage 按笔记原样 */
@@ -258,7 +262,7 @@ export interface ModelGoal {
 
 export interface ModelIdea {
   id: string; title: string; body: string; stage: string; review: boolean; tag: string | null; tags: string[];
-  source?: string; created: string; example: ExampleMark; projectIds: string[];
+  source?: string; created: string; example: ExampleMark; projectIds: string[]; untitled?: true; imported?: true;
 }
 
 export interface ModelLibraryItem {
@@ -349,7 +353,7 @@ export interface Model {
   journal: {id: string; time: string; text: string}[];
   habits: DayHabit[]; questions: DayQuestion[]; investments: Investment[]; investmentScaleHours: number;
   past: {text: string; year: string}; weekly: string;
-  goals: ModelGoal[]; ideaTags: string[]; ideas: ModelIdea[]; literature: ModelLibraryItem[]; books: ModelLibraryItem[];
+  goals: ModelGoal[]; ideaTags: string[]; /** 配置笔记里原有的想法标签；只在有导入的想法时才有 */ configIdeaTags?: string[]; ideas: ModelIdea[]; literature: ModelLibraryItem[]; books: ModelLibraryItem[];
   libraryMeta: Record<string, LibraryMeta>; libraryMetaVersion: number;
   prompts: ModelPrompt[]; savedViews: SavedView[]; review: ModelReview;
   /** 大脑页默认显示的节点：类别 → id */

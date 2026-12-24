@@ -24,7 +24,7 @@ class El {
   all(test){ return this.childNodes.flatMap(c => c.nodeType === 1 ? [...(test(c) ? [c] : []), ...c.all(test)] : []); }
 }
 const doc = {createElement: t => new El(t), createElementNS: (_, t) => new El(t), createTextNode: s => ({nodeType: 3, data: s, appendData(x){ this.data += x; }, remove(){}}), createDocumentFragment: () => new El('#frag', 11)};
-globalThis.MutationObserver = class { observe(){} disconnect(){} };
+globalThis.MutationObserver = globalThis.ResizeObserver = class { observe(){} disconnect(){} };
 globalThis.window = {setTimeout: (f, ms) => setTimeout(f, ms).unref(), clearTimeout, requestAnimationFrame: () => 0};
 
 const lists = {askRead: ['日记/', '人物/'], noWrite: [], autoWrite: []}, ROOT = 'X:\\Vault';

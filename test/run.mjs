@@ -1,4 +1,4 @@
-// npm test 的入口：41 个纯 Node 检查（不需要浏览器、不需要本地服务），逐个跑，任何一个失败就整体失败。
+// npm test 的入口：42 个纯 Node 检查（不需要浏览器、不需要本地服务），逐个跑，任何一个失败就整体失败。
 // 检查直接 import src/ 的 .ts（Node 的类型剥离，需要 Node 22.18+ / 24）。都以仓库根为工作目录：node test/run.mjs，或单跑 node test/check-xxx.mjs。
 // 浏览器检查与真实 Obsidian 检查不在这里（私有工具，不随公开仓库发布）。
 import {spawnSync} from 'node:child_process';
@@ -23,6 +23,7 @@ const CHECKS = [
   'check-ai-real-path.mjs', // 代理读写按写的位置和磁盘上的实际位置（链接、目录联接、短文件名）各判一次，取更严的
   'check-ai-multi-file.mjs', // 一次权限请求里的每个文件都判断，取最严的；六家代理的写法、只带编号的请求、等确认时换了位置或命令
   'check-ai-card.mjs',      // 确认卡片：写明“这次对话都允许”会放行哪些文件夹；几个文件、几条命令时全部列出
+  'check-ai-scroll.mjs',    // 对话区停在哪里：停在底部时新卡片的按钮总在眼前（整页重画、换页、变矮之后也一样），翻看时不被拉走，刚挪过来的按钮点了不算
   'check-ai-agy.mjs',       // Antigravity（agy acp）预设、路径兜底、未登录透出、思考档映射、工具兜底与切源缓存清理
   'check-ai-markdown.mjs',  // AI 回答渲染（P2-3）
   'check-guidance-flags.mjs', // 指引页旗子分页与居中挂点（issue #3）

@@ -2,7 +2,7 @@
 // 还没滚到底的滚动区：跨过栏底的那一行整行收掉（--r34-cut + 渐隐只盖行间 8px），下边缘外写“还有 N 项 ▽”。
 // 和原型的区别：原型挂在整页的 MutationObserver 上；这里由视图在每次渲染后、以及滚动时调用，坐标相对插件根元素。
 // 0.3（使用者 2026-11-08）：插件里不显示系统滚动条，改用手绘小三角提示可滚动——
-//   下面还有：三角朝下（列表在栏外写“还有 N 项”，其余滚动区画在下边缘里）；上面还有：三角朝上，画在上边缘里。
+//   下面还有：三角朝下（列表在栏外写“还有 N 项”，其余滚动区画在下边缘里）；上面还有：三角朝上，画在上边缘里（对话里没露全的确认卡片另写“卡片上面还有”）。
 //   点三角滚动大半屏。设置、首次起航、纸条等浮层里的滚动区也画（不写条数）；窄视图里整张纸滚动时同样提示。
 // 第 3c 期：DOM 构建（draw/dom.ts），不再拼 HTML 字符串；元素建在插件根元素所在的 document 里。
 import {walkVisible} from './visible.ts';
@@ -67,6 +67,8 @@ export function createMore(root: HTMLElement){
     cutCache.set(e, {key: ckey, rel: line - top, hidden});
     return {line, hidden};
   }
+  // 对话里等你回答的卡片比对话区还高、眼前只有它的下半截和按钮时，写明上面还有
+  const aboveCard = (e: HTMLElement, top: number) => { const r = e.matches('.native-thread') ? [...e.querySelectorAll('.ai-card:not(.done)')].at(-1)?.getBoundingClientRect() : null; return r && r.top < top - 6 && r.bottom > top + 6 ? '卡片上面还有' : ''; };
   let targets: HTMLElement[] = [];
   function paint(reuseCut = false){
     const R = root.getBoundingClientRect(), want: Mark[] = [], S = sheet?.getBoundingClientRect(), top = S ? Math.max(R.top, S.top + 18) : R.top, end = S ? Math.min(R.bottom, S.bottom) : R.bottom;
@@ -76,7 +78,7 @@ export function createMore(root: HTMLElement){
       const more = e.scrollHeight - e.clientHeight - e.scrollTop > 6, r = e.getBoundingClientRect(), x = Math.round(r.left - R.left + r.width / 2);
       if (e.dataset.r33More !== String(more)) e.dataset.r33More = String(more);
       // 朝上的三角放在上边缘外（和“还有 N 项”放在下边缘外对称），贴着纸顶时才放进边缘里
-      if (e.scrollTop > 6 && r.top + 4 > top - 18 && r.top < end) want.push([x, Math.round(r.top - 13 > top ? r.top - R.top - 13 : r.top - R.top + 2), '', 'up', e]);
+      if (e.scrollTop > 6 && r.top + 4 > top - 18 && r.top < end) { const t = aboveCard(e, r.top), up = t ? 19 : 13; want.push([x, Math.round(r.top - up > top ? r.top - R.top - up : r.top - R.top + 2), t, 'up', e]); }
       if (!more) { e.style.removeProperty('--r34-cut'); continue; }
       const bottom = r.top + e.clientTop + e.clientHeight, c = cut(e, r.top, bottom, r.width, reuseCut), px = Math.round(c.line - r.top) + 'px';
       if (e.style.getPropertyValue('--r34-cut') !== px) e.style.setProperty('--r34-cut', px);

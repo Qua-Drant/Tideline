@@ -11,7 +11,10 @@ const WRITE_TOOLS = new Set(['Write', 'Edit', 'MultiEdit', 'NotebookEdit']);
 const SHELL_TOOLS = new Set(['Bash', 'PowerShell']);
 
 const slash = (s: unknown): string => looseString(s || '').replace(/\\/g, '/');
-const folder = (s: unknown): string => { const x = slash(s).replace(/^\.?\//, ''); return x; };
+/** 名单项的写法统一成仓库里的相对路径（/ 分隔，不带开头的 ./ 或 /）；卡片上的文件夹名、“这次对话都允许”记下的都是它 */
+export const folder = (s: unknown): string => { const x = slash(s).replace(/^\.?\//, ''); return x; };
+// 比较名字时：不分大小写，字符写法统一（带音标等的字有组合、分解两种写法，macOS 与 Windows 给出的可能不同）
+const plain = (s: string): string => s.normalize('NFC').toLowerCase();
 
 // 配置目录用仓库的 app.vault.configDir（来源的 configDir），不写死：使用者可以改它的名字。
 // 不知道配置目录时（来源没给）就不列它——Obsidian 里来源总会给（source-obsidian.ts）；DEFAULT_LISTS 只是没有配置笔记时的兜底，同样不列
@@ -64,27 +67,46 @@ export function locate(p: string | null | undefined, root: string): {at: string;
   const back = absPath(rel, root);
   return back !== null && relPath(back, root) === rel ? {at: back, rel} : null;
 }
-// 一个名单项（文件夹以 / 结尾，或单个文件）是否覆盖 p；scope=true 时，p 是“要搜索的范围”，范围包含了名单项也算
+// 一个名单项（文件夹以 / 结尾，或单个文件）是否覆盖 p；scope=true 时，p 是一个范围（要搜索的，或要删除、移动的文件夹），范围包含了名单项也算
 function hits(p: string, item: string, scope: boolean): boolean{
-  const it = folder(item), a = p.toLowerCase(), b = it.toLowerCase();
+  const a = plain(p), b = plain(folder(item));
   if (b.endsWith('/')) return a === b.slice(0, -1) || a.startsWith(b) || (scope && (a === '' || b.startsWith(a.replace(/\/?$/, '/'))));
   return a === b || (scope && (a === '' || b.startsWith(a.replace(/\/?$/, '/'))));
 }
 const anyHit = (p: string, list: string[], scope: boolean) => list.filter(item => hits(p, item, scope));
 
+// Glob 实际会搜到的范围（宁可宽，不能窄）。模式按 gitignore 的写法匹配（同 rg --glob）：
+// 绝对模式从第一个通配符之前的目录找起（没有通配符就是上一级目录），和 path 无关。
+// 相对模式只有写成“明确的文件夹/…”时才固定在那个文件夹；没有中间的 /、以 ! 或 # 开头、带反斜杠的，会匹配任意层级，按整个 path 算。
+// 填了 path（不是仓库根）时也按整个 path 算：模式从 path 还是从仓库根算起，各平台不一样
+// 带 .. 或盘符的，按字面拼出来的位置也算进去
+function globScopes(pattern: string, base: string, root: string): string[]{
+  const x = slash(pattern).trimEnd(), segs = x.replace(/\/+$/, '').split('/'), wild = segs.findIndex(s => /[*?[{]/.test(s)), start = /^\/\/?/.exec(x)?.[0] ?? '';
+  const upTo = (end?: number) => start + segs.slice(0, end).filter(Boolean).join('/'), head = upTo(wild < 0 ? -1 : wild), up = segs.includes('..');
+  if (start || /^[a-zA-Z]:\//.test(x)) return [head || x, ...(up ? [upTo(wild < 0 ? undefined : wild)] : [])];
+  if (up || /^[a-zA-Z]:/.test(x)) return [base, slash(base).replace(/\/?$/, base ? '/' : '') + upTo(wild < 0 ? undefined : wild)];
+  return [head && !/^[!#]/.test(x) && !looseString(pattern).includes('\\') && relPath(base, root) === '' ? head : base];
+}
 // 这次调用会碰到哪些路径；scope 表示是搜索范围（目录），不是单个文件
-export function targets(tool: string, input: ToolInput): {path: string; scope: boolean}[]{
+export function targets(tool: string, input: ToolInput, root: string): {path: string; scope: boolean}[]{
   const out: {path: string; scope: boolean}[] = [];
-  if (input.file_path) out.push({path: input.file_path, scope: false});
-  if (input.notebook_path) out.push({path: input.notebook_path, scope: false});
+  for (const p of [input.file_path, input.notebook_path]) if (typeof p === 'string' && p.trim()) out.push({path: p, scope: false});
   if (tool === 'Glob' || tool === 'Grep' || tool === 'LS') {
     const base = input.path ?? '';
-    // Glob 的模式本身带了目录（如 日记/**/*.md）：范围就是那个目录
-    const pat = slash(input.pattern || ''), lead = tool === 'Glob' ? pat.split('/').filter(s => s && !/[*?[{]/.test(s)) : [];
-    const head = tool === 'Glob' && lead.length && !/[*?[{]/.test(pat.split('/')[0]) ? lead.slice(0, pat.split('/').findIndex(s => /[*?[{]/.test(s)) < 0 ? lead.length : pat.split('/').findIndex(s => /[*?[{]/.test(s))).join('/') : '';
-    out.push({path: head ? slash(base).replace(/\/?$/, base ? '/' : '') + head : base, scope: true});
+    for (const path of tool === 'Glob' ? globScopes(input.pattern || '', base, root) : [base]) out.push({path, scope: true});
   }
   return out;
+}
+
+// 读取类工具这次要读的确切位置（at，/ 分隔）；不是读取类工具，或有一处的写法定不下位置，返回 null。
+// 定不下来的写法：~ 开头、通配符之后还有 ..、仓库在 macOS / Linux 上时的反斜杠，以及 locate 定不下或在仓库外的
+export function readSpots(tool: string, input: ToolInput, root: string): {at: string; scope: boolean}[] | null{
+  if (!READ_TOOLS.has(tool)) return null;
+  const pattern = tool === 'Glob' ? looseString(input.pattern || '') : '', written = [input.file_path, input.notebook_path, input.path, pattern].map(s => looseString(s || ''));
+  if (/[*?[{].*\.\./.test(pattern) || written.some(s => s.startsWith('~') || (s.includes('\\') && !/^([a-zA-Z]:|\\\\)/.test(root)))) return null;
+  const ts = targets(tool, input, root), out: {at: string; scope: boolean}[] = [];
+  for (const t of ts) { const loc = locate(t.path, root); if (!loc || loc.rel === null) return null; out.push({at: loc.at, scope: t.scope}); }
+  return out.length ? out : null;
 }
 
 export function decide({tool, input = {}, root, lists = DEFAULT_LISTS, mode = 'confirm', allowed = new Set()}: {
@@ -94,26 +116,29 @@ export function decide({tool, input = {}, root, lists = DEFAULT_LISTS, mode = 'c
   const res = (decision: PolicyResult['decision'], reason: string, extra: Partial<PolicyResult> = {}): PolicyResult => ({decision, reason, ...extra});
   if (tool.startsWith('mcp__')) return res('ask', '使用外部工具（MCP）', {kind: 'other'});
   if (READ_TOOLS.has(tool)) {
-    const ts = targets(tool, input), outside: string[] = [], guarded = new Set<string>();
-    // allowed 里可以是文件夹（“这次对话都允许”）或单篇笔记（你在对话里用 @ 提到的）
-    for (const t of ts) { const r = relPath(t.path, root); if (r === null) { outside.push(slash(t.path)); continue; } if (!t.scope && allowed.has(r)) continue; for (const g of anyHit(r, L.askRead, t.scope)) if (!allowed.has(folder(g))) guarded.add(folder(g)); }
+    const ts = targets(tool, input, root), outside: string[] = [], guarded = new Set<string>();
+    // 写的是文件夹时，里面含有名单项也算。allowed 里可以是文件夹（“这次对话都允许”）或单篇笔记（你在对话里用 @ 提到的）
+    for (const t of ts) { const r = relPath(t.path, root); if (r === null) { outside.push(slash(t.path)); continue; } if (!t.scope && allowed.has(r)) continue; for (const g of anyHit(r, L.askRead, true)) if (!allowed.has(folder(g))) guarded.add(folder(g)); }
     if (outside.length) return res('ask', '要读仓库之外的位置', {kind: 'read', paths: outside});
     if (guarded.size) return res('ask', '读取前先问的文件夹', {kind: 'read', paths: ts.map(t => relPath(t.path, root)), folders: [...guarded]});
+    if (ts.some(t => !t.scope && relPath(t.path, root) === '')) return res('ask', '要读的是整个仓库', {kind: 'read', paths: ['']});
     return res('default', '', {kind: 'read'});
   }
   if (WRITE_TOOLS.has(tool)) {
     if (mode === 'read') return res('deny', '这一段对话是只读的', {kind: 'write'});
-    const ts = targets(tool, input).map(t => relPath(t.path, root));
+    const ts = targets(tool, input, root).map(t => relPath(t.path, root));
     if (ts.some(r => r === null)) return res('deny', '不能改仓库之外的文件', {kind: 'write'});
-    const blocked = ts.flatMap(r => anyHit(r as string, L.noWrite, false));
+    if (ts.includes('')) return res('deny', '不能动整个仓库', {kind: 'write'});
+    // 目标是文件夹时（删除、移动），里面含有名单项也算
+    const blocked = ts.flatMap(r => anyHit(r as string, L.noWrite, true));
     if (blocked.length) return res('deny', `“${folder(blocked[0])}”在不能改的名单里`, {kind: 'write', paths: ts});
     if (mode === 'auto' && ts.length && ts.every(r => anyHit(r as string, L.autoWrite, false).length)) return res('allow', '允许直接改的文件夹', {kind: 'write', paths: ts});
     return res('ask', '改文件前先确认', {kind: 'write', paths: ts});
   }
   if (SHELL_TOOLS.has(tool)) {
     if (mode === 'read') return res('deny', '这一段对话是只读的，不运行命令', {kind: 'shell'});
-    const cmd = slash(input.command || ''), lower = cmd.toLowerCase();
-    const named = [...L.askRead, ...L.noWrite].map(folder).filter(f => lower.includes(f.replace(/\/$/, '').toLowerCase()));
+    const cmd = plain(slash(input.command || ''));
+    const named = [...L.askRead, ...L.noWrite].map(folder).filter(f => cmd.includes(plain(f.replace(/\/$/, ''))));
     return res('ask', named.length ? `命令里提到了受保护的位置：${named.join('、')}` : '运行命令前先确认', {kind: 'shell', folders: named});
   }
   return res('default', '', {kind: 'other'});

@@ -1,4 +1,4 @@
-// npm test 的入口：31 个纯 Node 检查（不需要浏览器、不需要本地服务），逐个跑，任何一个失败就整体失败。
+// npm test 的入口：36 个纯 Node 检查（不需要浏览器、不需要本地服务），逐个跑，任何一个失败就整体失败。
 // 检查直接 import src/ 的 .ts（Node 的类型剥离，需要 Node 22.18+ / 24）。都以仓库根为工作目录：node test/run.mjs，或单跑 node test/check-xxx.mjs。
 // 浏览器检查与真实 Obsidian 检查不在这里（私有工具，不随公开仓库发布）。
 import {spawnSync} from 'node:child_process';
@@ -10,11 +10,16 @@ const CHECKS = [
   'check-escapes.mjs',      // 被吃掉反斜杠的正则（P2-2）
   'check-frontmatter.mjs',  // 属性块切分、CRLF（P1-1）
   'check-persist.mjs',      // 写回：配置快照、部分失败重试、跨午夜（P2-1）、显式删除（P2-10）
+  'check-link-merge.mjs',   // 链接列表按差量写回：认得出的与整组写回相同，认不出的原样留着
   'check-complete.mjs',     // 完成任务的变更，今日页与任务页一致（P1-2）
   'check-model.mjs',        // 笔记 → 数据
   'check-ical.mjs',         // iCal 解析与展开（fixtures/test.ics）
   'check-ai-policy.mjs',    // AI 权限逻辑
   'check-ai-read-path.mjs', // AI 代读文件不越出仓库：仓库外先问或拒绝，fs 只读按仓库根解析好的位置
+  'check-ai-claude-read.mjs', // Claude 的读取、搜索与命令：规则一律来问插件，插件按当时的名单与实际位置判断；其他代理不变
+  'check-ai-real-path.mjs', // 代理读写按写的位置和磁盘上的实际位置（链接、目录联接、短文件名）各判一次，取更严的
+  'check-ai-multi-file.mjs', // 一次权限请求里的每个文件都判断，取最严的；六家代理的写法、只带编号的请求、等确认时换了位置
+  'check-ai-card.mjs',      // 确认卡片：写明“这次对话都允许”会放行哪些文件夹；几个文件时全部列出
   'check-ai-agy.mjs',       // Antigravity（agy acp）预设、路径兜底、未登录透出、思考档映射、工具兜底与切源缓存清理
   'check-ai-markdown.mjs',  // AI 回答渲染（P2-3）
   'check-guidance-flags.mjs', // 指引页旗子分页与居中挂点（issue #3）

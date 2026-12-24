@@ -115,8 +115,26 @@ export interface AcpToolCall {
   rawInput?: AcpRawInput;
   locations?: {path?: string}[];
   content?: AcpContentItem[];
-  _meta?: {claudeCode?: {toolName?: string}};
+  _meta?: {claudeCode?: {toolName?: string}; 'codebuddy.ai/toolName'?: unknown};
 }
+
+export type ToolClaim = 'read' | 'search' | 'write' | 'shell' | 'mcp';
+/** 同一个编号的通知与请求并在一起（tool-files.ts 的 merge） */
+export interface ToolRecord {
+  kind?: string; name?: string; title?: string; raw?: AcpRawInput;
+  /** 提到的全部文件，照代理的写法 */
+  paths: string[]; diffs: AcpContentItem[];
+  /** 各条通知与请求说过的类别（kind、工具名、diff）：后来的说法不同，先前的也留着 */
+  claims: ToolClaim[];
+  /** 搜索的范围：写了 path 的、没写的（空串）都照原样留着。steady 是到现在为止参数只补全过：没有改、没有少，没有换工具，也没有做完过 */
+  searches: {tool: string; pattern: string; path: string}[]; steady: boolean;
+  /** 参数里有改动内容；clear 是有明确写成文件的位置，或带着补丁 */
+  writes: boolean; clear: boolean;
+  /** 有一项没写明是哪个文件；loose 是有一段 diff 没写（只有一个文件时就是它的） */
+  gap: boolean; loose: boolean;
+}
+/** 一次请求要动的一个文件（确认卡片逐个列出）；changes 是代理给的改前改后，可能有几段，也可能没给 */
+export interface AskFile { path: string; changes: AcpContentItem[] }
 
 /** asTool() 的结果：换成 policy 认得的工具名与参数 */
 export interface NormalizedTool {
@@ -144,6 +162,8 @@ export interface AcpSessionUpdate extends Omit<AcpToolCall, 'content'> {
 export interface AskRequest {
   tool: string; input: ToolInput; policy: PolicyResult; reason: string;
   diff?: AcpContentItem;
+  /** 不止一个文件，或一个文件改几段时：全部文件 */
+  files?: AskFile[];
   title?: string;
 }
 /** 使用者的回答：只这一次、这次对话都允许、拒绝 */
@@ -169,6 +189,8 @@ export interface VaultFiles {
 export interface AcpSessionOptions {
   provider: ResolvedProvider; cwd: string; model?: string; effort?: string; mode: PermissionMode;
   lists: Partial<PolicyLists>; apiKey?: string;
+  /** 现在的名单：Claude 的“读取前先问”每次按它判断，对话中途改了也算；不给就一直用 lists */
+  currentLists?: () => Partial<PolicyLists>;
   /** 接着以前的哪个会话 */
   resume?: string | null;
   onEvent: (e: SessionEvent) => void;

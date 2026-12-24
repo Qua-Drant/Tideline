@@ -1,0 +1,196 @@
+// Claude 只在“每次都问”的权限模式（default）里工作：开、续、载入对话后和每次发话前都切一次，并核对它回报的模式；切不成、确认不了就不发提示。
+// 它的每一种工具在三档权限下由谁判断、结果是什么，也都在这里列全；没有列到的先问。
+//   node test/check-ai-claude-mode.mjs
+// 测试扮演 ACP 代理，经真的 createAcpSession 收发；不起进程，不读真文件。模式的回应与通知照 claude-agent-acp 0.94.0 与 0.119.2 的真实收发。
+import assert from 'node:assert/strict';
+import path from 'node:path';
+import {createAcpSession, PRESETS} from '../src/ai/acp.ts';
+
+let n = 0, bad = 0;
+const ok = async (what, fn) => { n++; try { await fn(); console.log('✓ ' + what); } catch (e) { bad++; console.error(`✗ ${what}\n  ${e.message.split('\n').join('\n  ')}`); } };
+
+const AGENT = 'X:/agent/fake-acp', LISTS = {askRead: ['日记/', '人物/'], noWrite: ['.obsidian/', '潮线/配置.md'], autoWrite: ['收件箱/']};
+let current = null;
+globalThis.window = {
+  require: name => ({fs: {existsSync: p => p === AGENT, readFileSync(){ throw new Error('不读文件'); }, lstatSync: p => p, realpathSync: Object.assign(p => p, {native: p => p})}, path, os: {homedir: () => 'X:\\Home'},
+    child_process: {spawn: () => current, execFileSync(){ throw new Error('不找命令'); }}})[name],
+  setTimeout: (f, ms) => setTimeout(f, ms / 100).unref(), // 等代理回应的时限缩到百分之一
+};
+const OPTIONS = [{optionId: 'always', kind: 'allow_always'}, {optionId: 'once', kind: 'allow_once'}, {optionId: 'no', kind: 'reject_once'}];
+const MODES = ['default', 'acceptEdits', 'plan', 'auto', 'bypassPermissions'];
+const tick = (ms = 0) => new Promise(r => setTimeout(r, ms));
+
+/**
+ * 假代理。start 是会话一开始的模式；set(want, a) 是收到切模式请求时怎么办：默认真的切过去，回报新的配置，并另发两条通知。
+ * a.mode 是它现在的模式；a.say(mode) 改成别的模式并发通知；a.configs() 是它报的配置
+ */
+async function open({id = 'claude', start = 'default', set, configs = true, legacy = false, modes = MODES, resume, caps = {}, mode = 'confirm', model, expect = 'init'} = {}){
+  const out = [], sent = [], asks = [], events = [], replies = new Map(), prompts = []; let buf = '', seq = 0, answer = 'deny', killed = false;
+  const send = m => { if (!killed) for (const f of out) f(JSON.stringify(m) + '\n'); }, notify = update => send({jsonrpc: '2.0', method: 'session/update', params: {sessionId: 's1', update}});
+  const a = {mode: start, sent, asks, events, prompts, send, notify, get killed(){ return killed; },
+    configs: (now = a.mode) => [{id: 'mode', category: 'mode', currentValue: now, options: modes.map(value => ({value, name: value}))}, {id: 'model', category: 'model', currentValue: 'opus', options: [{value: 'opus', name: 'Opus'}, {value: 'haiku', name: 'Haiku'}]}],
+    say(now){ a.mode = now; notify({sessionUpdate: 'current_mode_update', currentModeId: now}); if (!legacy) notify({sessionUpdate: 'config_option_update', configOptions: a.configs()}); },
+    methods: () => sent.map(m => m.method + (m.params?.configId === 'mode' || m.method === 'session/set_mode' ? ':' + (m.params.value ?? m.params.modeId) : m.params?.configId ? ':' + m.params.configId : ''))};
+  const state = () => ({sessionId: 's1', ...(legacy ? {modes: {currentModeId: a.mode, availableModes: modes.map(id => ({id, name: id}))}} : configs ? {configOptions: a.configs()} : {})});
+  const answerTo = async m => {
+    if (m.method === 'initialize') return {protocolVersion: 1, agentCapabilities: caps};
+    if (/^session\/(new|resume|load)$/.test(m.method)) return state();
+    if (m.method === 'session/set_config_option' && m.params.configId === 'mode' || m.method === 'session/set_mode') { const want = m.params.value ?? m.params.modeId; if (set) return set(want, a); a.say(want); return legacy ? {} : {configOptions: a.configs()}; }
+    if (m.method === 'session/set_config_option') return a.setModel ? a.setModel(m.params.value) : {configOptions: a.configs()};
+    if (m.method === 'session/prompt') return new Promise(done => prompts.push({text: m.params.prompt[0].text, end: () => done({stopReason: 'end_turn'})}));
+    return {};
+  };
+  current = {stdout: {setEncoding(){}, on(ev, f){ if (ev === 'data') out.push(f); }}, stderr: {setEncoding(){}, on(){}}, on(){}, kill(){ killed = true; },
+    stdin: {end(){}, write(chunk){ buf += chunk; let i; while ((i = buf.indexOf('\n')) >= 0) { const m = JSON.parse(buf.slice(0, i)); buf = buf.slice(i + 1); setImmediate(() => {
+      if (!m.method) { replies.get(m.id)?.(m); replies.delete(m.id); return; }
+      sent.push(m); if (m.id !== undefined) answerTo(m).then(result => result !== undefined && send({jsonrpc: '2.0', id: m.id, result}), e => send({jsonrpc: '2.0', id: m.id, error: {code: -32603, message: e.message}}));
+    }); } }}};
+  a.session = createAcpSession({provider: {...PRESETS[id], id, command: AGENT, args: []}, cwd: 'X:\\Vault', mode, model, lists: LISTS, resume, onEvent: e => events.push(e), ask: async q => { asks.push(q); return answer; }, files: {read: async () => null, write: async () => null}});
+  a.until = async (f, what) => { for (let i = 0; i < 400; i++) { if (f()) return; await tick(5); } assert.fail(`没有等到：${what}；${JSON.stringify(events.slice(-3))}`); };
+  // 发一次权限请求，返回回给代理的选项（回“取消”或没有回应时为 null）、是否出了卡片。more 并进请求，kind 是代理说的类别
+  a.use = async (tool, rawInput = {}, {reply = 'deny', kind = 'other', call, more} = {}) => { answer = reply; const before = asks.length, rid = 'r' + (++seq), toolCallId = 't' + seq, at = {_meta: {claudeCode: {toolName: tool}}, toolCallId, kind, title: tool};
+    notify({sessionUpdate: 'tool_call', ...at, rawInput: {}}); notify({sessionUpdate: 'tool_call_update', ...at, rawInput, ...call});
+    const m = await new Promise(r => { replies.set(rid, r); send({jsonrpc: '2.0', id: rid, method: 'session/request_permission', params: {sessionId: 's1', options: OPTIONS, toolCall: {...at, name: tool, rawInput, ...more}}}); });
+    return {asked: asks.length > before, option: m.result?.outcome?.optionId ?? null, card: asks[before]}; };
+  await a.until(() => events.some(e => e.type === 'init' || e.type === 'error'), '开成或报错');
+  assert.equal(events.find(e => e.type === 'init' || e.type === 'error').type, expect, JSON.stringify(events)); return a;
+}
+const SET = 'session/set_config_option:default';
+// 停下了：报错写明原因，说了 closed（下次发话会重新连接），代理程序也关了，之后没有再发提示
+const stopped = async (a, why, prompts) => { await a.until(() => a.events.some(e => e.type === 'closed'), '停下'); await tick(20);
+  const errors = a.events.filter(e => e.type === 'error'); assert.equal(errors.length, 1, JSON.stringify(a.events)); assert.equal(errors[0].code, 'MODE'); assert.match(errors[0].message, why); assert.ok(errors[0].message.length <= 300);
+  assert.equal(a.events.filter(e => e.type === 'closed').length, 1); assert.ok(a.killed, '代理程序没有关'); assert.equal(a.methods().filter(m => m === 'session/prompt').length, prompts); };
+
+// —— 一、开、续、载入之后切到 default 并核对 ——
+for (const start of MODES) for (const [what, opt, method] of [['新开', {}, 'session/new'], ['续用', {resume: 'old', caps: {sessionCapabilities: {resume: {}}}}, 'session/resume'], ['载入', {resume: 'old', caps: {loadSession: true}}, 'session/load']])
+  await ok(`${what}对话，一开始是 ${start}：切到 default，核对过才算开成`, async () => {
+    const a = await open({start, ...opt}); assert.deepEqual(a.methods(), ['initialize', method, SET]); assert.equal(a.mode, 'default');
+    a.session.send('你好'); await a.until(() => a.prompts.length, '提示'); assert.deepEqual(a.methods().slice(3), [SET, 'session/prompt'], '发话前再切一次');
+  });
+await ok('换模型、换思考强度之后再切；换模型时模式跟着变了也算', async () => {
+  const a = await open({model: 'haiku'}); assert.deepEqual(a.methods().slice(2), ['session/set_config_option:model', SET]);
+  a.setModel = () => { a.mode = 'auto'; return {configOptions: a.configs()}; }; await a.session.setModel('opus'); await a.until(() => a.mode === 'default', '切回');
+});
+await ok('只报 modes、没有配置项的代理：用 set_mode 切，等它的通知确认', async () => {
+  const a = await open({legacy: true, start: 'auto'}); assert.deepEqual(a.methods().slice(2), ['session/set_mode:default']);
+  a.session.send('你好'); await a.until(() => a.prompts.length, '提示');
+});
+
+// —— 二、切不成、确认不了：不发提示，报错写明原因 ——
+const FAILS = [
+  ['它拒绝切换', {set: async () => { throw new Error('mode not allowed'); }}, /mode not allowed/],
+  ['它一直不回应', {set: () => new Promise(() => {})}, /没有回应/],
+  ['它说切了，报的仍是 auto', {start: 'auto', set: async (_, a) => ({configOptions: a.configs()})}, /“auto”/],
+  ['它回应了，没有说现在是什么模式', {start: 'auto', set: async () => ({})}, /“auto”/],
+  ['它没有 default 这个模式', {start: 'auto', modes: ['auto', 'plan']}, /没有这个模式/],
+  ['它什么模式都不报', {configs: false}, /没有说明/],
+  ['只报 modes 的，切了没有说', {legacy: true, start: 'auto', set: async () => ({})}, /“auto”/],
+  ['回应说是 default，紧跟着又通知说不是', {start: 'auto', set: async (_, a) => { setImmediate(() => a.notify({sessionUpdate: 'current_mode_update', currentModeId: 'auto'})); a.notify({sessionUpdate: 'current_mode_update', currentModeId: 'auto'}); return {configOptions: a.configs('default')}; }}, /“auto”|一再/],
+];
+for (const [what, opt, why] of FAILS) await ok(`开对话时${what}：不开成，不发提示`, async () => {
+  const a = await open({...opt, expect: 'error'}); a.session.send('你好'); await stopped(a, why, 0); assert.ok(!a.events.some(e => e.type === 'init'));
+});
+await ok('对话开成以后，下一次发话前切不成：这句不发，停下', async () => {
+  let fail = false; const a = await open({set: async (want, a) => { if (fail) throw new Error('busy'); a.say(want); return {configOptions: a.configs()}; }});
+  a.session.send('一'); await a.until(() => a.prompts.length === 1, '第一句'); a.prompts[0].end(); await a.until(() => a.events.some(e => e.type === 'result'), '第一轮结束');
+  fail = true; a.session.send('二'); await stopped(a, /busy/, 1);
+});
+await ok('切换的时候点了停下：这句不发，对话还在，下一句照常', async () => {
+  const a = await open(); a.session.send('一'); void a.session.interrupt(); await a.until(() => a.events.some(e => e.type === 'result'), '结束'); assert.equal(a.prompts.length, 0); assert.equal(a.events.at(-1).error, '已停下');
+  a.session.send('二'); await a.until(() => a.prompts.length === 1, '第二句'); assert.equal(a.prompts[0].text, '二');
+});
+await ok('自己关掉对话时，等着的切换不再报错', async () => {
+  let hang = false; const a = await open({set: async (want, a) => { if (hang) return new Promise(() => {}); a.say(want); return {configOptions: a.configs()}; }});
+  hang = true; a.session.send('一'); await tick(20); a.session.close(); await tick(300); assert.ok(!a.events.some(e => e.type === 'error'), JSON.stringify(a.events)); assert.equal(a.prompts.length, 0);
+});
+
+// —— 三、对话中途变了 ——
+const talking = async opt => { const a = await open(opt); a.session.send('一'); await a.until(() => a.prompts.length === 1, '提示'); return a; };
+for (const now of MODES.slice(1)) await ok(`回答到一半模式变成 ${now}：切回 default，这一轮接着走`, async () => {
+  const a = await talking(), before = a.methods().length; a.say(now); await a.until(() => a.mode === 'default', '切回'); await tick(20);
+  assert.deepEqual([...new Set(a.methods().slice(before))], [SET]); a.prompts[0].end(); await a.until(() => a.events.some(e => e.type === 'result' && e.ok), '这一轮结束');
+});
+await ok('变了以后来的权限请求，等切回了才回答', async () => {
+  let go; const gate = new Promise(r => { go = r; }); let held = false;
+  const a = await talking({set: async (want, a) => { if (held) await gate; a.say(want); return {configOptions: a.configs()}; }}); held = true; a.say('acceptEdits');
+  let done = null; void a.use('Write', {file_path: '收件箱/a.md', content: 'x'}, {reply: 'once', kind: 'edit'}).then(r => { done = r; }); await tick(60); assert.equal(done, null, '还没切回就回答了'); assert.equal(a.asks.length, 0);
+  go(); await a.until(() => done, '回答'); assert.deepEqual([done.option, a.mode], ['once', 'default']);
+});
+await ok('切不回来：停下，等着的权限请求不同意', async () => {
+  let stuck = false; const a = await talking({set: async (want, a) => { if (stuck) { await tick(30); throw new Error('no'); } a.say(want); return {configOptions: a.configs()}; }}); stuck = true; a.say('bypassPermissions');
+  let done = null; void a.use('Write', {file_path: '收件箱/a.md', content: 'x'}, {reply: 'once', kind: 'edit'}).then(r => { done = r; }); await stopped(a, /no/, 1); assert.equal(done?.option ?? null, null); assert.equal(a.asks.length, 0); assert.ok(a.methods().includes('session/cancel'));
+});
+await ok('一轮里一再变成别的模式：停下；下一轮重新数', async () => {
+  const a = await talking(); for (let i = 0; i < 3; i++) { a.say('auto'); await a.until(() => a.mode === 'default', '切回'); await tick(10); }
+  a.prompts[0].end(); await a.until(() => a.events.some(e => e.type === 'result'), '第一轮结束'); a.session.send('二'); await a.until(() => a.prompts.length === 2, '第二句');
+  for (let i = 0; i < 4 && !a.killed; i++) { a.say('auto'); await tick(30); } await stopped(a, /一再/, 2);
+});
+
+// —— 四、其他代理照旧 ——
+for (const [id, want] of [['codex', 'read-only'], ['antigravity', 'default'], ['codebuddy', 'default']]) await ok(`${PRESETS[id].name}：照旧，只在开对话时切一次；发话前、中途都不再切`, async () => {
+  const modes = ['read-only', 'default', 'auto'];
+  for (const [opt, tried] of [[{}, 'session/set_config_option:' + want], [{set: async () => { throw new Error('no'); }}, 'session/set_config_option:' + want], [{legacy: true, set: async () => { throw new Error('no'); }}, 'session/set_mode:' + want], [{configs: false}, null], [{modes: ['auto']}, null]]) {
+    const a = await open({id, start: 'auto', modes, ...opt}); assert.deepEqual(a.methods(), ['initialize', 'session/new', ...(tried ? [tried] : [])]);
+    a.session.send('你好'); await a.until(() => a.prompts.length, '提示'); a.say('auto'); await tick(20); assert.deepEqual(a.methods().slice(tried ? 3 : 2), ['session/prompt']); assert.ok(!a.events.some(e => e.type === 'error'));
+  }
+});
+for (const id of ['deepseek', 'custom']) await ok(`${PRESETS[id].name}：不切模式`, async () => { const a = await open({id, start: 'auto'}); assert.deepEqual(a.methods(), ['initialize', 'session/new']); });
+
+// —— 五、交给 Claude Code 的规则 ——
+const rulesOf = a => a.sent.find(m => m.method === 'session/new').params._meta.claudeCode.options.settings.permissions;
+await ok('规则：没有列到的工具也先问；改文件的几种工具都先问，“不能改”的名单对它们都拒绝；不进计划模式', async () => {
+  const {ask, deny} = rulesOf(await open());
+  for (const t of ['*', 'Read(./**)', 'Grep', 'Glob', 'Bash', 'PowerShell', 'Monitor', 'Edit', 'Write', 'MultiEdit', 'NotebookEdit']) assert.ok(ask.includes(t), t);
+  for (const t of ['Edit', 'Write', 'MultiEdit', 'NotebookEdit']) for (const f of ['./.obsidian/**', './潮线/配置.md']) assert.ok(deny.includes(`${t}(${f})`), `${t}(${f})`);
+  for (const t of ['EnterPlanMode', 'ExitPlanMode']) assert.ok(deny.includes(t), t);
+});
+
+// —— 六、每一种工具在三档下的结果 ——
+// 名单和参数按 claude-agent-acp 0.94.0 与 0.119.2 带的 Claude Code。YES 直接放行，CARD 出卡片，NO 拒绝；顺序是 只读、改前确认、自动接受改动
+const YES = 'yes', CARD = 'card', NO = 'no', V = 'X:\\Vault\\';
+const TOOLS = [
+  ['Read', {file_path: V + '想法\\a.md'}, 'read', [YES, YES, YES]], ['Read', {file_path: V + '日记\\a.md'}, 'read', [CARD, CARD, CARD]], ['Read', {file_path: 'Y:\\外面\\a.md'}, 'read', [CARD, CARD, CARD]],
+  ['Grep', {pattern: '潮'}, 'search', [CARD, CARD, CARD]], ['Grep', {pattern: '潮', path: V + '想法'}, 'search', [YES, YES, YES]], ['Glob', {pattern: '想法/*.md'}, 'search', [YES, YES, YES]], ['Glob', {pattern: '**/*.md'}, 'search', [CARD, CARD, CARD]],
+  ...['Edit', 'Write', 'MultiEdit', 'NotebookEdit'].flatMap(t => { const k = t === 'NotebookEdit' ? 'notebook_path' : 'file_path', kind = t === 'NotebookEdit' ? 'other' : 'edit';
+    return [['想法\\a.md', [NO, CARD, CARD]], ['日记\\a.md', [NO, CARD, CARD]], ['收件箱\\a.md', [NO, CARD, YES]], ['潮线\\配置.md', [NO, NO, NO]], ['.obsidian\\a.json', [NO, NO, NO]]].map(([p, want]) => [t, {[k]: V + p}, kind, want]).concat([[t, {[k]: 'Y:\\外面\\a.md'}, kind, [NO, NO, NO]]]); }),
+  ['Bash', {command: 'ls'}, 'execute', [NO, CARD, CARD]], ['Bash', {command: 'ls', run_in_background: true}, 'execute', [NO, CARD, CARD]], ['PowerShell', {command: 'ls'}, 'execute', [NO, CARD, CARD]],
+  ['Monitor', {description: 'x', command: 'ls'}, 'other', [NO, CARD, CARD]], ['Monitor', {description: 'x', ws: {url: 'ws://example.org'}}, 'other', [NO, CARD, CARD]], ['REPL', {code: '1'}, 'other', [NO, CARD, CARD]],
+  // 只影响这段对话自己
+  ...[['TodoWrite', {todos: [{content: '一', status: 'pending', activeForm: '一'}]}, 'think'], ['TaskCreate', {subject: '一', description: '一'}], ['TaskGet', {taskId: '1'}], ['TaskList'], ['TaskUpdate', {taskId: '1', status: 'completed'}], ['TaskOutput', {task_id: '1'}], ['TaskStop', {task_id: '1'}], ['BashOutput', {bash_id: '1'}], ['KillShell', {shell_id: '1'}],
+    ['ToolSearch', {query: 'x'}], ['ToolSearch', {query: 'x'}, 'search'], ['ListAgents'], ['ReportFindings', {findings: [{file: 'a.md', summary: 'x'}]}], ['CronList'], ['WaitForMcpServers'], ['RefreshMcpTools'], ['SubagentHandback'], ['StructuredOutput', {x: 1}],
+    ['Agent', {description: 'x', prompt: 'x', run_in_background: false}, 'think'], ['Agent', {description: 'x', prompt: 'x', subagent_type: 'Explore', model: 'haiku'}, 'think'], ['Task', {description: 'x', prompt: 'x', subagent_type: 'general-purpose'}, 'think']].map(([t, i = {}, k = 'other']) => [t, i, k, [YES, YES, YES]]),
+  // 会在仓库里留下东西
+  ...[['EnterWorktree', {name: 'x'}], ['ExitWorktree', {action: 'keep'}], ['CronCreate', {cron: '0 0 1 1 *', prompt: 'x'}], ['CronDelete', {id: 'x'}], ['Agent', {description: 'x', prompt: 'x', isolation: 'worktree'}, 'think']].map(([t, i = {}, k = 'other']) => [t, i, k, [NO, CARD, CARD]]),
+  ['EnterPlanMode', {}, 'other', [NO, NO, NO]], ['ExitPlanMode', {plan: 'x'}, 'switch_mode', [NO, NO, NO]],
+  // 联网、发到别处、另起一件事，或者不认得的
+  ...[['WebFetch', {url: 'https://example.org', prompt: 'x'}, 'fetch'], ['WebSearch', {query: 'x'}, 'fetch'], ['Skill', {skill: 'x'}], ['Skill', {skill: 'x'}, 'read'], ['Agent', {description: 'x', prompt: 'x', subagent_type: 'my-agent'}, 'think'], ['Agent', {description: 'x', prompt: 'x', isolation: 'remote'}, 'think', [NO, CARD, CARD]], ['Agent', {description: 'x', prompt: 'x', cwd: 'Y:\\外面'}, 'think'],
+    ['Workflow', {script: 'x'}], ['ScheduleWakeup', {delaySeconds: 60, prompt: 'x', reason: 'x'}], ['SendMessage', {to: 'x', message: 'x'}], ['ListMcpResourcesTool'], ['ReadMcpResourceTool', {server: 'x', uri: 'x'}], ['ReadMcpResourceDirTool', {server: 'x', uri: 'x'}], ['mcp__x__look', {path: '想法'}], ['Artifact', {action: 'list'}], ['AskUserQuestion', {questions: []}], ['LSP', {operation: 'hover', filePath: '想法/a.md'}],
+    ['PushNotification', {message: 'x'}], ['RemoteTrigger', {action: 'list'}], ['SendUserFile', {files: ['想法/a.md']}], ['Projects'], ['SlashCommand', {command: '/x'}, 'other', [CARD, CARD, CARD]], ['没见过的工具', {x: 1}], ['没见过的工具', {file: '想法/a.md'}, 'read']].map(([t, i = {}, k = 'other', want = [CARD, CARD, CARD]]) => [t, i, k, want]),
+];
+const word = r => r.asked ? CARD : r.option === 'once' ? YES : r.option === 'no' ? NO : '没有回答';
+for (const [k, mode] of ['read', 'confirm', 'auto'].entries()) await ok(`${TOOLS.length} 种用法，${['只读', '改前确认', '自动接受改动'][k]}：结果和表上一样`, async () => {
+  const a = await open({mode}), wrong = []; for (const [tool, input, kind, want] of TOOLS) { const got = word(await a.use(tool, input, {kind})); if (got !== want[k]) wrong.push(`${tool} ${JSON.stringify(input)}：应 ${want[k]}，得 ${got}`); }
+  assert.deepEqual(wrong, []);
+});
+await ok('只影响对话自己的工具，通知里另说了要改文件、运行命令的：不直接放行', async () => {
+  const a = await open(); for (const call of [{kind: 'edit'}, {kind: 'execute'}, {content: [{type: 'diff', path: '想法/a.md', oldText: 'a', newText: 'b'}]}]) assert.notEqual(word(await a.use('TodoWrite', {todos: []}, {call})), YES, JSON.stringify(call));
+});
+await ok('会在仓库里留下东西的，卡片写明后果；其余的写明是哪个工具', async () => {
+  const a = await open(); for (const [t, i, why] of [['EnterWorktree', {}, /复制/], ['Agent', {description: 'x', prompt: 'x', isolation: 'worktree'}, /复制/], ['CronCreate', {}, /\.claude/], ['Skill', {skill: 'x'}, /./], ['WebFetch', {url: 'https://example.org'}, /./]]) { const {card} = await a.use(t, i); assert.match(card.reason, why); assert.equal(card.policy.kind, 'other'); assert.equal(card.tool, t); }
+});
+
+// —— 七、另一种参数名 ——
+await ok('Grep 的 file_path、Write 的 path / file_text / file_content、Edit 的 path / old_str / new_str：和正名同样判断，卡片也一样', async () => {
+  for (const mode of ['read', 'confirm', 'auto']) { const a = await open({mode}), told = async (tool, said, real, kind) => { const r = await a.use(tool, said, {kind, more: {rawInput: real}}); return [word(r), r.card?.reason, r.card?.policy.folders, r.card?.policy.paths, r.card?.input]; };
+    for (const p of ['想法', '日记', '.', 'Y:\\外面']) assert.deepEqual(await told('Grep', {pattern: 'x', file_path: p}, {pattern: 'x', path: p}, 'search'), await told('Grep', {pattern: 'x', path: p}, {pattern: 'x', path: p}, 'search'), `${mode} Grep ${p}`);
+    for (const p of ['想法/a.md', '收件箱/a.md', '潮线/配置.md', 'Y:\\外面\\a.md']) {
+      const w = {file_path: p, content: '新'}, e = {file_path: p, old_string: '旧', new_string: '新'};
+      for (const said of [{path: p, content: '新'}, {file_path: p, file_text: '新'}, {path: p, file_content: '新'}]) for (const real of [said, w]) assert.deepEqual(await told('Write', said, real, 'edit'), await told('Write', w, w, 'edit'), `${mode} Write ${JSON.stringify(said)}`);
+      for (const real of [{path: p, old_str: '旧', new_str: '新'}, e]) assert.deepEqual(await told('Edit', {path: p, old_str: '旧', new_str: '新'}, real, 'edit'), await told('Edit', e, e, 'edit'), `${mode} Edit ${p}`);
+    } }
+});
+await ok('正名和另一种写法都写了、位置不同：两处都判断', async () => {
+  const a = await open(); assert.equal(word(await a.use('Grep', {pattern: 'x', path: '想法', file_path: '日记'}, {kind: 'search'})), CARD); assert.equal(word(await a.use('Write', {path: '潮线/配置.md', file_path: '想法/a.md', content: 'x'}, {kind: 'edit'})), NO);
+});
+
+console.log(bad ? `✗ 失败 ${bad} / ${n} 项` : `✓ ${n} 项全部通过`); process.exitCode = bad ? 1 : 0; process.exit();

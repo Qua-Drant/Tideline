@@ -22,14 +22,14 @@ globalThis.window = {
   setTimeout: (f, ms) => setTimeout(f, ms).unref(),
 };
 const OPTIONS = [{optionId: 'always', kind: 'allow_always'}, {optionId: 'once', kind: 'allow_once'}, {optionId: 'no', kind: 'reject_once'}];
-const KIND = {Read: 'read', Grep: 'search', Glob: 'search', Bash: 'execute', PowerShell: 'execute', Edit: 'edit', Write: 'edit', WebFetch: 'fetch', ToolSearch: 'search', Skill: 'read'};
+const KIND = {Read: 'read', Grep: 'search', Glob: 'search', Bash: 'execute', PowerShell: 'execute', Edit: 'edit', Write: 'edit', WebFetch: 'fetch', WebSearch: 'search', Skill: 'read'};
 
 async function open(id, {cwd = WIN, lists = DEFAULT, mode = 'confirm', caps = {}, resume, ...rest} = {}){
   const out = [], sent = [], asks = [], events = [], replies = new Map(); let buf = '', seq = 0, answer = 'deny';
   const send = m => { for (const f of out) f(JSON.stringify(m) + '\n'); };
   current = {child: {stdout: {setEncoding(){}, on(ev, f){ if (ev === 'data') out.push(f); }}, stderr: {setEncoding(){}, on(){}}, on(){}, kill(){},
     stdin: {end(){}, write(chunk){ buf += chunk; let i; while ((i = buf.indexOf('\n')) >= 0) { const m = JSON.parse(buf.slice(0, i)); buf = buf.slice(i + 1); setImmediate(() => {
-      if (m.method) { sent.push(m); if (m.id !== undefined) send({jsonrpc: '2.0', id: m.id, result: m.method === 'initialize' ? {protocolVersion: 1, agentCapabilities: caps} : {sessionId: 's1'}}); }
+      if (m.method) { sent.push(m); if (m.id !== undefined) send({jsonrpc: '2.0', id: m.id, result: m.method === 'initialize' ? {protocolVersion: 1, agentCapabilities: caps} : {sessionId: 's1', ...(id === 'claude' ? {configOptions: [{id: 'mode', category: 'mode', currentValue: 'default', options: [{value: 'default'}]}]} : {})}}); }
       else { replies.get(m.id)?.(m); replies.delete(m.id); } }); } }}}};
   const session = createAcpSession({provider: {...PRESETS[id], id, command: AGENT, args: []}, cwd, mode, lists, resume, onEvent: e => events.push(e), ask: async q => { asks.push(q); return answer; }, files: {read: async () => null, write: async () => null}, ...rest});
   for (let i = 0; i < 100 && !events.some(e => e.type === 'init' || e.type === 'error'); i++) await new Promise(r => setTimeout(r, 5));
@@ -48,11 +48,11 @@ const same = (r, want) => assert.deepEqual({asked: r.asked, option: r.option}, w
 const PASS = {asked: false, option: 'once'}, ASKED = {asked: true, option: 'no'}, DENIED = {asked: false, option: 'no'};
 
 // —— 一、交给 Claude Code 的规则 ——
-const ASK = ['Read(./**)', 'Grep', 'Glob', 'Bash', 'PowerShell'];
+const ASK = ['*', 'Read(./**)', 'Grep', 'Glob', 'Bash', 'PowerShell', 'Monitor', 'Edit', 'Write', 'MultiEdit', 'NotebookEdit'], WRITERS = ['Edit', 'Write', 'MultiEdit', 'NotebookEdit'];
 const settingsOf = (s, method) => s.sent.find(m => m.method === method)?.params._meta?.claudeCode?.options?.settings;
 for (const [what, lists] of [['默认名单', DEFAULT], ['名单为空', {askRead: [], noWrite: [], autoWrite: []}]]) await ok(`交给 Claude 的规则固定（${what}），不能改的位置照名单拒绝`, async () => {
   const s = await open('claude', {lists});
-  assert.deepEqual(settingsOf(s, 'session/new'), {permissions: {ask: ASK, deny: lists.noWrite.length ? ['Edit(./.obsidian/**)', 'Write(./.obsidian/**)', 'Edit(./潮线/配置.md)', 'Write(./潮线/配置.md)'] : []}});
+  assert.deepEqual(settingsOf(s, 'session/new'), {permissions: {ask: ASK, deny: [...(lists.noWrite.length ? ['./.obsidian/**', './潮线/配置.md'] : []).flatMap(p => WRITERS.map(t => `${t}(${p})`)), 'EnterPlanMode', 'ExitPlanMode']}});
 });
 await ok('接着以前的会话时交的规则一样', async () => {
   assert.deepEqual(settingsOf(await open('claude', {resume: 'old', caps: {sessionCapabilities: {resume: {}}}}), 'session/resume').permissions.ask, ASK);
@@ -99,7 +99,7 @@ const CASES = [
   ['命令 cat 普通笔记', 'Bash', {command: 'cat 想法/a.md'}, ASKED],
   ['PowerShell 命令', 'PowerShell', {command: 'Get-ChildItem'}, ASKED],
   ['打开网页', 'WebFetch', {url: 'https://example.org'}, ASKED],
-  ['名字不是读取类、类别是搜索', 'ToolSearch', {query: 'x'}, ASKED],
+  ['名字不是读取类、类别是搜索', 'WebSearch', {query: 'x'}, ASKED],
   ['名字不是读取类、类别是读', 'Skill', {skill: 'x'}, ASKED],
   ['外部工具', 'mcp__x__read', {path: '想法'}, ASKED],
   ['改普通笔记', 'Edit', {file_path: 'X:\\Vault\\想法\\a.md', old_string: 'a', new_string: 'b'}, ASKED],

@@ -61,7 +61,8 @@ interface Conv {
   id: string; d: ChatModel; ref: ThreadMsg[]; items: ConvItem[]; title: string; created: number; updated: number;
   sessionId: string | null; resumeAt: string | null; model: string; label: string; providerId?: string | null;
   effort: string; mode: PermissionMode; mentions: Set<string>; busy: boolean; session: AcpSession | null; current: AnswerItem | null;
-  toEnd?: boolean; lastAssistant?: string | null;
+  /** 跟着最新的走：停在底部时是 true，往上翻过就是 false；没有的是还没画过。top 是对话区上次停的位置。past：自己往下滚过了还在等回答的卡片，不再为它停下 */
+  follow?: boolean; top?: number; past?: boolean; lastAssistant?: string | null;
   /** 发出去还没结束的各句（send 的返回值）：可能连发了两句，都结束了才不忙 */
   waiting: Set<string>;
   /** 没能让哪一家用“改动先问”的模式：对话顶上一直写着，切成了或换了一家才收起 */
@@ -96,9 +97,9 @@ const same = (a: Sig, b: Sig): boolean => a.length === b.length && a.every((x, i
 /** connected：开对话时握手成功了（界面据此更新版本提醒） */
 export function createAIController({view, plugin, provider, connected}: {view: CompassView; plugin: CompassPlugin; provider: AIProviderFactory; connected?: () => void}){
   const root = view.root, $ = <E extends Element = HTMLElement>(s: string) => root.querySelector<E>(s);
-  let conv: Conv | null = null, renderQueued = false, cardSeq = 0, panel = false, cmdGen = 0, commandsCache: Promise<{name: string; description?: string; argumentHint?: string}[]> | {name: string; description?: string; argumentHint?: string}[] | null = null, mcpCache: McpInfo[] | null = null, saveTimer = 0;
+  let conv: Conv | null = null, queuedIn: Window | null = null, cardSeq = 0, panel = false, cmdGen = 0, commandsCache: Promise<{name: string; description?: string; argumentHint?: string}[]> | {name: string; description?: string; argumentHint?: string}[] | null = null, mcpCache: McpInfo[] | null = null, saveTimer = 0;
   // 上次画对话区用到的签名与节点（只记当前这段对话；换了对话或走原型的简单列表时作废）
-  let drawn: {conv: Conv; sigs: Sig[]; nodes: (Element | null)[]; busySig: Sig | null; busy: Element | null; unasked: string | null; warn: Element | null} | null = null;
+  let drawn: {conv: Conv; sigs: Sig[]; nodes: (Element | null)[]; busySig: Sig | null; busy: Element | null} | null = null;
   // 顶部两个开关上次写的文字（按开关所在的那个 .ai-switches 记；原型重画顶部后是新的一格，自然重写）
   const switches = new WeakMap<Element, string>();
   const settings = () => plugin.settings.ai;
@@ -260,9 +261,8 @@ export function createAIController({view, plugin, provider, connected}: {view: C
     c.items.forEach((m, i) => { const s = itemSig(m, i, c.busy, rewindable), old = prev?.sigs[i]; sigs.push(s); nodes.push(prev && old && same(old, s) ? prev.nodes[i] : itemEl(m, s, i)); });
     let busySig: Sig | null = null, busy: Element | null = null;
     if (c.busy) { busySig = [c.items.some(m => m.role === 'card' && !m.answer)]; busy = prev?.busySig && same(prev.busySig, busySig) ? prev.busy : busyEl(busySig[0] as boolean); }
-    const unasked = c.unasked || null, warn = !unasked ? null : prev?.unasked === unasked ? prev.warn : unaskedEl(unasked);
-    drawn = {conv: c, sigs, nodes, busySig, busy, unasked, warn};
-    return [warn, ...nodes, busy].filter((x): x is Element => x !== null);
+    drawn = {conv: c, sigs, nodes, busySig, busy};
+    return [...nodes, busy].filter((x): x is Element => x !== null);
   }
   /** 把对话区的子节点换成 nodes：只动变了的（沿用的节点不拿下来再放回去） */
   function sync(el: Element, nodes: Node[]){
@@ -271,16 +271,65 @@ export function createAIController({view, plugin, provider, connected}: {view: C
     let ref = el.firstChild;
     for (const n of nodes) { if (n === ref) { ref = ref.nextSibling; continue; } el.insertBefore(n, ref); }
   }
+  // “可能不会先问你”放在对话区外面、上方：不跟着滚，也不盖住卡片。看着这一段对话时才有；同一段里一直是同一个节点，读屏只念一次
+  let warned: {conv: Conv; name: string; el: HTMLElement} | null = null;
+  function warn(){
+    const c = conv, el = thread(), name = el && c && c.ref === c.d.ai.thread ? c.unasked || null : null, box = $('.ai-window');
+    if (!name || warned?.conv !== c || warned.name !== name) { warned?.el.remove(); warned = null; }
+    if (name && box && !warned) { const x = within(box.ownerDocument, () => unaskedEl(name)); warned = {conv: c!, name, el: x}; box.insertBefore(x, box.querySelector('.native-workspace')); }
+    box?.classList.toggle('warned', !!warned);
+  }
   // 画对话区。手绘框（view.frames）只画露在外面的元素：对话区不在版面上时（别的页）沿用的节点上会留着旧框，所以这时不沿用
   function draw(el: HTMLElement, d: ChatModel, reuse: boolean){
     sync(el, within(el.ownerDocument, () => threadNodes(d, reuse && el.getClientRects().length > 0)));
   }
-  // 流式回答时只重画对话区，一帧一次；停在底部时跟着滚
+  // 流式回答时只重画对话区，一帧一次；停在底部时跟着滚。排在对话区所在的窗口里；窗口换了，旧窗口里排着的那次不算
   function refresh(){
-    if (renderQueued) return; renderQueued = true;
-    window.requestAnimationFrame(() => { renderQueued = false; const el = $('#native-content .native-thread'); if (!el || !conv) return;
-      const atEnd = conv.toEnd || el.scrollHeight - el.clientHeight - el.scrollTop < 40; conv.toEnd = false; draw(el, conv.d, true); if (atEnd) el.scrollTop = el.scrollHeight; decorate(); view.frames(); });
+    const win = root.ownerDocument.defaultView ?? window; if (queuedIn === win) return; queuedIn = win;
+    win.requestAnimationFrame(() => { if (queuedIn !== win) return; queuedIn = null; const el = thread(); if (!el || !conv) return; draw(el, conv.d, true); warn(); place(); decorate(); view.frames(); });
   }
+
+  // —— 对话区停在哪里 ——
+  // 整页重画（发送、换页动画结束、数据变了）会换上一个新的对话区，从顶上开始；露在别的页时对话区没有版面。所以跟不跟着走记在对话上，不看这一刻离底部多远
+  const thread = () => $('#native-content .native-thread'), left = (el: HTMLElement) => el.scrollHeight - el.clientHeight - el.scrollTop, sizeOf = (el: HTMLElement) => `${el.clientWidth}|${el.clientHeight}`;
+  let placed: HTMLElement | null = null, placedIn: Document | null = null, size = '', ro: ResizeObserver | null = null;
+  /** 每张等你回答的卡片：按钮现在的高低，和它上次出现或挪动的时刻 */
+  let spots = new Map<string, {top: number; at: number}>();
+  const waitingCards = (el: HTMLElement) => [...el.querySelectorAll<HTMLElement>('.ai-card:not(.done)')], idOf = (card: HTMLElement) => card.dataset.card ?? '';
+  // byUser：人自己滚的，按钮跟着动不算挪位
+  function note(cards: HTMLElement[], byUser = false){
+    const now = performance.now();
+    spots = new Map(cards.map(x => { const id = idOf(x), top = x.querySelector('.ai-card-actions')!.getBoundingClientRect().top, was = spots.get(id); return [id, {top, at: was && (byUser || Math.abs(top - was.top) <= 2) ? was.at : now}]; }));
+  }
+  /** 滚到哪里，这张卡片正好露全；比对话区高时露出按钮，下面留出“等待你的确认”那一行，对话区矮就少留些 */
+  const showing = (el: HTMLElement, card: HTMLElement) => { const r = card.getBoundingClientRect(), y = el.scrollTop - el.getBoundingClientRect().top, room = el.clientHeight; return r.bottom - r.top <= room ? r.top + y : r.bottom + y + Math.min(72, room / 5) - room; };
+  const beyond = (el: HTMLElement, card?: HTMLElement) => !!card && el.scrollTop > showing(el, card) + 1;
+  /** 画完、换上新的对话区、大小变了、搬了窗口或重新露出来之后：跟着走的停到底部，往上翻过的留在原处 */
+  function place(){
+    const el = thread(), c = conv; if (!el || !c || c.ref !== c.d.ai.thread || !el.clientHeight) return;
+    if (el !== placed || el.ownerDocument !== placedIn) { placed = el; placedIn = el.ownerDocument; el.scrollTop = c.top ?? 0; } // 搬了窗口，滚动位置也会回到顶上
+    c.follow ??= left(el) < 40;
+    const cards = waitingCards(el), last = cards.at(-1), changed = cards.map(idOf).join() !== [...spots.keys()].join();
+    if (changed) c.past = false;
+    // 还在等你回答的卡片，不让后面来的内容顶出去；答完下面那张，就回到上面还没答的
+    if (c.follow) el.scrollTop = Math.min(el.scrollTop + left(el), last && !c.past ? showing(el, last) : Infinity);
+    if (!c.follow && left(el) <= 1) { c.follow = true; c.past = beyond(el, last); } // 翻看时内容变短，收到了底部
+    const resized = size !== sizeOf(el); c.top = el.scrollTop; size = sizeOf(el); note(cards);
+    if (resized || left(el) + el.scrollTop > 6 && !el.dataset.r33More) view.more?.update(); // 刚变得能滚动，或上下的提醒来了、走了、变矮了：让“上面 / 下面还有”的小三角重新认一遍
+    else if (changed) view.more?.paint(); // 卡片多了少了、位置却没变时不会报滚动：“卡片上面还有”照样要重算
+  }
+  // 自己滚的：往下滚到底部附近就接着跟，别的都算在翻看。对话区大小变了时，浏览器会自己挪位置（让眼前还是那一段），那不是人滚的
+  view.registerDomEvent(root, 'scroll', e => {
+    const el = e.target as HTMLElement, c = conv; if (!c || el !== placed || el.ownerDocument !== placedIn || !el.clientHeight) return;
+    if (sizeOf(el) !== size) { place(); return; }
+    const top = el.scrollTop, more = left(el), cards = waitingCards(el);
+    if (top !== c.top) { c.follow = more <= 1 || (top > (c.top ?? 0) && more < 40); c.past = c.follow && beyond(el, cards.at(-1)); c.top = top; }
+    note(cards, true);
+  }, {capture: true, passive: true});
+  /** 盯住对话区的大小。观察器只报自己那个窗口里的元素，所以用对话区所在窗口的 */
+  function watchSize(el: HTMLElement){ ro?.disconnect(); ro = new (el.ownerDocument.defaultView?.ResizeObserver ?? ResizeObserver)(place); ro.observe(el); }
+  // 视图搬进弹出窗口，或搬回来
+  view.register?.(root.onWindowMigrated(() => { const el = thread(); if (!el || !ro) return; watchSize(el); place(); if (queuedIn) refresh(); }));
 
   // —— 顶部：对话列表、存成笔记；权限与思考强度（只改这一段对话）——
   function decorate(){
@@ -450,7 +499,7 @@ export function createAIController({view, plugin, provider, connected}: {view: C
     if (!c.title) c.title = text.split(/[\n。！？!?]/)[0].slice(0, 28);
     const after = c.lastAssistant || null, uuid = c.session.send(prompt);
     c.items = c.items.filter(x => x.role !== 'rewind');
-    c.items.push({role: 'user', text, mentions, uuid, after}); c.waiting.add(uuid); c.busy = true; c.current = null;
+    c.items.push({role: 'user', text, mentions, uuid, after}); c.waiting.add(uuid); c.busy = true; c.current = null; c.follow = true;
     refresh(); saveSoon();
   }
   function resolveMentions(text: string): string[]{
@@ -467,6 +516,8 @@ export function createAIController({view, plugin, provider, connected}: {view: C
     const safeMentions = Array.isArray(saved.mentions) ? saved.mentions.filter((x): x is string => typeof x === 'string') : [];
     const safeTitle = typeof saved.title === 'string' ? saved.title : '';
     d.ai.thread = [{role: 'user', text: safeTitle}]; d.ui.aiView = 'chat'; if (typeof saved.label === 'string' && saved.label) d.ai.model = saved.label;
+    // 存下来的卡片带着编号，新卡片接着往后编：编号相同的话，点的会是旧的那张
+    for (const x of safeItems) if (x.role === 'card') cardSeq = Math.max(cardSeq, Number(x.id) || 0);
     conv = {...fresh(d), ...saved, title: safeTitle, items: safeItems, d, ref: d.ai.thread, mentions: new Set(safeMentions), busy: false, waiting: new Set(), unasked: typeof saved.unasked === 'string' ? saved.unasked : null, session: null, current: null, lastAssistant: findLast(safeItems, (x): x is UserItem => x.role === 'user')?.after ?? null};
     conv.lastAssistant = null; // 接着聊时由会话记录接上，下一句的回退点等新回答来了再记
     if (!hasPreset(saved.providerId) || isRemovedGeminiLabel(saved.label)) resetRemovedProvider(conv, d, true);
@@ -476,10 +527,10 @@ export function createAIController({view, plugin, provider, connected}: {view: C
   async function rewindAsk(at: number){
     if (!conv || conv.busy) return; const u = conv.items[at]; if (!u || u.role !== 'user') return;
     conv.items = conv.items.filter(x => x.role !== 'rewind');
-    const r: RewindItem = {role: 'rewind', at, text: u.text, checking: true}; conv.items.push(r); conv.toEnd = true; refresh();
+    const r: RewindItem = {role: 'rewind', at, text: u.text, checking: true}; conv.items.push(r); conv.follow = true; refresh();
     try { const c = ensure(conv.d); if (!c) throw new Error('当前没有已启用的供应商'); const res = await c.session.rewindFiles(u.uuid, true) as RewindResult | null; r.files = res?.filesChanged || []; r.stats = res; if (res && res.canRewind === false && r.files.length) r.error = res.error || '这一句之前的文件留底找不到了，只能回到对话的这个位置'; }
     catch (e) { r.files = []; r.error = '查不到这之后改过的文件（' + String((e as Error | null)?.message || e).slice(0, 80) + '），只能回到对话的这个位置'; }
-    r.checking = false; conv.toEnd = true; refresh();
+    r.checking = false; conv.follow = true; refresh();
   }
   async function rewindGo(){
     const r = conv?.items.find((x): x is RewindItem => x.role === 'rewind'); if (!conv || !r) return; const u = conv.items[r.at] as UserItem;
@@ -548,7 +599,8 @@ export function createAIController({view, plugin, provider, connected}: {view: C
     if (panel && !target.closest('.ai-list-panel,[data-ai="list"]')) { panel = false; renderPanel(); }
     const b = target.closest<HTMLElement>('[data-mention],[data-command],[data-ai-card],[data-ai]'); if (!b) return;
     if (b.dataset.mention || b.dataset.command) { pick(b); return; }
-    if (b.dataset.aiCard) { const c = conv?.items.find((x): x is CardItem => x.role === 'card' && String(x.id) === b.dataset.aiCard); c?.resolve?.(b.dataset.answer as AskAnswer); return; }
+    // 这张卡片的按钮刚出现或刚被滚动挪过来的半秒里，鼠标点到的多半不是想点的那个：不算
+    if (b.dataset.aiCard) { if (e.detail && performance.now() - (spots.get(b.dataset.aiCard)?.at ?? -Infinity) < 500) return; const c = conv?.items.find((x): x is CardItem => x.role === 'card' && !x.answer && String(x.id) === b.dataset.aiCard); c?.resolve?.(b.dataset.answer as AskAnswer); return; }
     const a = b.dataset.ai, d = view.lower?.data as ChatModel | null | undefined;
     if (a === 'stop') { void conv?.session?.interrupt(); for (const x of conv?.items || []) if (x.role === 'card' && !x.answer) x.resolve?.('deny'); }
     else if (a === 'copy') { void navigator.clipboard?.writeText(b.dataset.text || ''); view.frame.feedback('已复制'); }
@@ -569,8 +621,8 @@ export function createAIController({view, plugin, provider, connected}: {view: C
   });
   return {send,
     /** 把对话填进 el（指引页建好的 .native-thread）：整段重建 */
-    threadInto(el: HTMLElement, d: Model){ draw(el, d as ChatModel, false); },
-    decorate, close(){ saveNow(); closeSession(); conv = null; drawn = null; mo.disconnect(); }, get busy(){ return !!conv?.busy; },
+    threadInto(el: HTMLElement, d: Model){ draw(el, d as ChatModel, false); watchSize(el); },
+    warn, decorate, close(){ window.clearTimeout(saveTimer); saveNow(); closeSession(); conv = null; drawn = null; warn(); placed = placedIn = null; spots.clear(); mo.disconnect(); ro?.disconnect(); ro = null; }, get busy(){ return !!conv?.busy; },
     // 疑似问题批 F2：close() 断开了观察器；设置里开关 AI（refreshAI → close）之后由 pages/ai.ts 调这里重新盯住顶部，进指引页时按钮立刻补上。
     // 对同一节点再 observe 只是替换原来的登记，反复开关不会多出回调；回调里先 disconnect 再 decorate，不会因自己插入按钮而循环
     watch(){ watch(); },

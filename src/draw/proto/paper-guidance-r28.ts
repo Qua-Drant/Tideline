@@ -80,6 +80,7 @@ export function createGuidance({data,art,announce,update,openSettings,currentNot
   return h('article',{class:'native-preview'},h('div',{class:'native-prompt-title'},art.symbolEl(p.category,30),h('h2',null,p.title)),h('p',{class:'native-subtitle'},p.subtitle),h('div',{class:'native-prompt-body'},p.body.split('\n').map(s=>h('p',null,s))),
    h('div',{class:'native-scope','aria-label':`操作范围：${['读取','追加','修改','删除'].filter((_,i)=>p.scope[i]).join('、')}`},['book','plus','route','box'].map((ic,i)=>h('span',{style:`opacity:${p.scope[i]?1:.18}`},iconEl(ic,20)))),
    h('div',{class:'native-prompt-actions'},h('button',{class:'outline','data-guidance':'copy','aria-label':'复制提示词'},copyFace(ui.promptCopied===p.id)),on&&h('button',{class:'outline','data-guidance':'use','aria-label':'带入对话'},art.symbolEl('chat',17),h('span',null,'带入对话'))));});
+ HOST.ai?.warn();
  $i('#handoff-input').value=ai.draft;renderError();setNodes($('#native-send')!,()=>art.symbolEl('send',25));
  setNodes($('#handoff-outline')!,()=>L([[5,2],[300,2],[597,2],[599,5],[599,78],[597,81],[5,81],[2,78],[2,5],[5,2]],1.3));
  }

@@ -17,6 +17,7 @@ const badges = p => p.all('.idea-draft-badge').map(b => b.textContent), kept = p
 function sameIds(p, at){ const ids = new Set(p.d.ideas.map(i => i.id)); for (const c of p.all('.idea-card')) { assert(ids.has(c.dataset.ideaCard), `${at}：卡片上是旧编号 ${c.dataset.ideaCard}`); for (const el of [c, ...c.querySelectorAll('[data-fk]')]) if (/^(card|idea-|ph\d)/.test(el.dataset.fk) && el.dataset.fk.includes(':')) assert(el.dataset.fk.endsWith(':' + c.dataset.ideaCard), `${at}：${el.dataset.fk}`); } for (const b of p.all('.star-button')) assert(ids.has(b.dataset.star), `${at}：星星上是旧编号 ${b.dataset.star}`); }
 
 // —— 每个入口：prep 先做的几步，el 要按的那个，ok 按了以后应有的样子，note 最后写进笔记的 ——
+const rebuilt = async p => { await wrote(p); const was = p.d.ideas; await p.tell(P); await until(() => p.d.ideas !== was && p.view.plugin.index.ideas.has(P) && ideaOf(p)?.title === '新的一句 生活', '页面按笔记重建'); };
 const expand = p => { if (!cardWith(p).classList.contains('expanded')) p.click(cardWith(p), '[data-action="idea-open"]'); }, tool = a => p => cardWith(p).querySelector(`[data-action="${a}"]`), fm = f => p => f(p.v.source.frontmatter(named(p, '新的一句')[0]));
 const pinned = {el: tool('idea-pin'), ok: p => assert.equal(ideaOf(p).pinned, true), note: fm(x => assert.equal(x.pinned, true))}, opened = p => { assert.equal(p.d.ui.idea, ideaOf(p).id); assert(cardWith(p).classList.contains('expanded')); };
 const ENTRIES = {
@@ -24,7 +25,7 @@ const ENTRIES = {
   置顶: pinned,
   展开: {el: tool('idea-open'), ok: opened},
   转成任务: {prep: expand, el: p => cardWith(p).querySelector('[data-convert="task"]'), ok: p => { assert.equal(ideaOf(p).stage, 'adopted'); assert.equal(p.d.tasks.filter(t => t.title.includes('新的一句')).length, 1); }, note: p => { fm(x => assert.equal(x.stage, 'adopted'))(p); assert.equal([...p.files.keys()].filter(k => /^任务\/.*新的一句/.test(k)).length, 1); }},
-  转成项目: {prep: expand, el: p => cardWith(p).querySelector('[data-convert="project"]'), ok: p => assert.deepEqual(p.d.projects.find(x => x.title.includes('新的一句')).ideaIds, [ideaOf(p).id]), note: p => { fm(x => assert.equal(x.stage, 'adopted'))(p); assert.equal([...p.files.keys()].filter(k => /^项目\/.*新的一句/.test(k)).length, 1); }},
+  转成项目: {prep: expand, el: p => cardWith(p).querySelector('[data-convert="project"]'), ok: p => { const proj = p.d.projects.find(x => x.title.includes('新的一句')); assert(proj, '找得到转成的项目'); assert.deepEqual(proj.ideaIds, [ideaOf(p).id]); assert.deepEqual(ideaOf(p).projectIds, [proj.id]); }, note: p => { fm(x => assert.equal(x.stage, 'adopted'))(p); const projs = [...p.files.keys()].filter(k => /^项目\/.*新的一句/.test(k)); assert.equal(projs.length, 1); assert.deepEqual(p.v.source.frontmatter(projs[0]).ideas, ['[[新的一句 生活]]']); }},
   阶段: {prep: p => { expand(p); p.click(cardWith(p), '[data-action="idea-stage"]'); }, el: p => cardWith(p).querySelector('[data-stage="growing"]'), ok: p => assert.equal(ideaOf(p).stage, 'growing'), note: fm(x => assert.equal(x.stage, 'growing'))},
   来源: {prep: p => { expand(p); p.click(cardWith(p), '[data-action="idea-link"]'); }, el: p => cardWith(p).querySelector('[data-idea-source-val="论文修改"]'), ok: p => assert.equal(ideaOf(p).source, '论文修改'), note: fm(x => assert.match(String(x.source), /论文修改/))},
   星星: {el: p => p.all('.star-button').find(b => b.getAttribute('title').includes('新的一句')), ok: p => { opened(p); assert(doc.activeElement === cardWith(p), '焦点落在卡片上'); }},
@@ -43,6 +44,7 @@ const TIMES = {
   写得很慢时按_后来写成: async (p, x) => { const w = slow(p); write(p, T); await w.begun(); sameIds(p, '正在写'); x.prep(); x.down(); x.up(); await sleep(20); p.mends(); w.end(false); await wrote(p); return 'ok'; },
   写得很慢时按_后来失败: async (p, x) => { const w = slow(p); write(p, T); await w.begun(); x.prep(); x.down(); x.up(); await sleep(20); p.breaks('create'); w.end(true); await failed(p); return 'fail'; },
   写成后通知还没到时按: async (p, x) => { p.lags(k => k.startsWith('想法/')); write(p, T); await wrote(p); await sleep(10); sameIds(p, '写成了、通知没到'); x.prep(); x.down(); x.up(); await sleep(20); await p.arrive(); return 'ok'; },
+  写成后通知晚到时按: async (p, x) => { p.lags(k => k.startsWith('想法/')); write(p, T); await wrote(p); await sleep(10); sameIds(p, '写成了、通知晚到'); x.prep(); x.down(); x.up(); await sleep(250); const was = p.d.ideas; await p.arrive(); await until(() => p.d.ideas !== was || !p.view.plugin.index.ideas.has(P), '通知晚到后重建'); return 'ok'; },
   写成后别的通知先到时按: async (p, x) => { p.lags(k => k.startsWith('想法/')); write(p, T); await wrote(p); await sleep(10); await p.tell('项目/论文修改.md'); await sleep(10); assert(cardWith(p), '索引里还没有它，也不能从列表里消失'); sameIds(p, '写成了、别的通知先到'); x.prep(); x.down(); x.up(); await sleep(20); await p.arrive(); return 'ok'; },
   按下以后写成并重画再松开: async (p, x) => { write(p, T); x.prep(); x.down(); await wrote(p); await sleep(30); sameIds(p, '写成并重画'); x.up(); return 'ok'; },
 };
@@ -55,12 +57,41 @@ const PARTS = Object.fromEntries(Object.entries(TIMES).map(([when, run]) => [whe
       assert.deepEqual(badges(p), []); p.mends(); p.type(T + '，改好了'); p.fire(p.$('.idea-editor'), 'submit'); await until(() => !p.text(), '存上'); assert.match(p.files.get(named(p, '新的一句')[0]), /新的一句 #生活，改好了\n$/);
     } else {
       await until(() => ideaOf(p), '还在列表里'); e.ok(p); sameIds(p, at); assert.deepEqual(badges(p), [], '在列表里的不另算一条没存的'); if (how === 'fail') { assert.equal(named(p, '新的一句').length, 0); assert.equal(kept(p).length, 1); }
-      p.mends(); p.fire(p.$('#idea-status'), 'click'); await wrote(p); await sleep(200); e.note?.(p); // 随便点一下，自己重试
+      p.mends(); p.fire(p.$('#idea-status'), 'click'); await rebuilt(p); e.note?.(p); e.ok(p); // 等真实自动写回完成、页面按笔记重建后再断言
     }
     assert.deepEqual(named(p, '新的一句').length, 1, '只有一篇'); assert.deepEqual([...p.v.source.frontmatter(named(p, '新的一句')[0]).tags], ['生活']); assert.equal(p.v.source.frontmatter(named(p, '新的一句')[0]).created, `${TODAY} ${NOW}:07`); assert.equal(p.drafts.all().size, 0, '草稿放下了'); p.view.render(); assert.deepEqual(badges(p), []); sameIds(p, at + '，最后');
   } catch (err) { err.message = at + '：' + err.message; throw err; }
   await p.close();
 } console.log(`✓ ${when.replace('_', '，')}：${Object.keys(ENTRIES).length} 个入口都管用，最后只有一篇、没有剩下的草稿`); }]));
+
+PARTS.通知晚到转项目 = async () => {
+  // 新想法马上转成项目（写前就转、写后马上转），想法的通知真实晚到 20ms 与 250ms：项目笔记写文件名，重建后关联不断
+  const projOf = p => [...p.files.keys()].filter(k => /^项目\/.*新的一句/.test(k));
+  for (const afterWrite of [false, true]) for (const lagMs of [20, 250]) {
+    const p = await open({files: few(), live: true}), at = `${afterWrite ? '写后' : '写前'}转项目，通知晚到 ${lagMs}ms`;
+    p.lags(k => k.startsWith('想法/')); write(p, T);
+    if (afterWrite) {
+      await wrote(p); assert.equal(p.view.plugin.index.ideas.has(P), false, at + '：想法落盘后通知到达前索引未入库');
+      await sleep(10); expand(p); p.click(cardWith(p), '[data-convert="project"]');
+      await sleep(lagMs); if (lagMs >= 250) await until(() => projOf(p).length, at + '：项目笔记已落盘');
+    } else {
+      expand(p); p.click(cardWith(p), '[data-convert="project"]');
+      await wrote(p); await until(() => projOf(p).length, at + '：想法与项目均已落盘');
+      assert.equal(p.view.plugin.index.ideas.has(P), false, at + '：落盘后通知被拦截，索引尚未入库');
+      await sleep(lagMs);
+    }
+    assert.equal(p.view.plugin.index.ideas.has(P), false, at + '：通知晚到期间索引仍未入库');
+    await p.arrive(); await rebuilt(p);
+    const projs = projOf(p);
+    assert.equal(projs.length, 1, at + '：只建一篇项目笔记');
+    assert.deepEqual(p.v.source.frontmatter(projs[0]).ideas, ['[[新的一句 生活]]'], at + '：项目笔记里按文件名写链接');
+    const proj = p.d.projects.find(x => x.id === projs[0]);
+    assert(proj, at + '：重建后找得到项目'); assert.deepEqual(proj.ideaIds, [P], at + '：重建后项目的关联还在');
+    assert.deepEqual(ideaOf(p).projectIds, [projs[0]], at + '：重建后想法的反链还在');
+    await p.close();
+  }
+  console.log('✓ 新想法马上转项目，通知晚到 20ms / 250ms：重建后关联不断');
+};
 
 PARTS.别处正在打字 = async () => {
   // 正在别处打字时，新记的一条写失败、随后写成：编辑框和记录框里的字、光标、焦点、滚动都不动

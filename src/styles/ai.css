@@ -94,3 +94,12 @@
 .compass-root .ai-migration-notice{display:flex;align-items:center;justify-content:space-between;gap:6px 12px;flex-wrap:wrap;padding:6px 10px;border-left:2px solid #C8206A;font-size:12.5px;line-height:1.5;color:var(--ink)}
 .compass-root #ai.ai-off .ai-migration-notice{grid-row:2;align-self:center}
 .compass-root .ai-migration-notice-actions{display:inline-flex;align-items:center;gap:10px;flex:none}
+.compass-root .ai-migration-notice code{margin-left:6px;font:12px/1.6 var(--mono);overflow-wrap:anywhere;user-select:text}
+/* 没能让代理用“改动先问”的模式：钉在对话区顶上，滚到哪里都看得见 */
+.compass-root .ai-unasked{position:sticky;top:0;z-index:2;display:flex;flex-direction:column;gap:2px;margin:0 0 18px;padding:8px 0 10px 14px;border-left:2px solid #C8206A;background:var(--paper);box-shadow:0 1px 0 var(--line)}
+.compass-root .ai-unasked strong{font-size:13.5px;font-weight:600;color:var(--ink)}
+.compass-root .ai-unasked small{font-size:12px;line-height:1.6;color:var(--secondary)}
+/* 供应商卡上的版本提醒 */
+.compass-root .sp-version{margin:8px 0 0;padding:8px 0 2px;border-top:1px solid var(--line)}
+.compass-root .sp-version .set-code{margin-left:6px;overflow-wrap:anywhere;white-space:normal}
+.compass-root .sp-version-actions{display:inline-flex;gap:10px;flex:none}

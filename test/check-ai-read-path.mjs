@@ -208,14 +208,14 @@ for (const [name, p, ans, want, extra] of CASES) {
 }
 session.close();
 
-// —— 三、防复发：src/ 里读文件内容的 Node 接口只准出现在 acp.ts 的 fsRead，且参数是 locate 解析出的位置 ——
+// —— 三、防复发：src/ 里读文件内容的 Node 接口只准出现在 acp.ts 的 fsRead，且参数是 locate 解析出的位置。另有一处读使用者自己写的子代理（.claude/agents 里的 .md）：位置由潮线自己拼，不用代理给的 ——
 const SRC = path.resolve('src'), hits = [];
 const walk = d => { for (const e of readdirSync(d, {withFileTypes: true})) { const f = path.join(d, e.name); if (e.isDirectory()) walk(f); else if (/\.(ts|js|mjs)$/.test(e.name)) readFileSync(f, 'utf8').split('\n').forEach((line, i) => { if (/\b(readFileSync|readFile|createReadStream|openSync|readSync)\b|['"](node:)?fs\/promises['"]/.test(line)) hits.push({file: slash(path.relative('.', f)), line: i + 1, text: line}); }); } };
 walk(SRC);
-await ok('读文件的 Node 接口只有登记过的一处', () => {
-  const stray = hits.filter(h => !(h.file === 'src/ai/acp.ts' && (/^interface FsModule\b/.test(h.text) || h.text.includes("fs().readFileSync(loc.at, 'utf8')"))));
+await ok('读文件的 Node 接口只有登记过的两处', () => {
+  const HELPER = ["io.openSync(at, 'r')", 'io.readSync(fd, bytes, n, bytes.length - n, null)'], stray = hits.filter(h => !(h.file === 'src/ai/acp.ts' && (/^interface FsModule\b/.test(h.text) || h.text.includes("fs().readFileSync(loc.at, 'utf8')") || HELPER.some(x => h.text.includes(x)))));
   assert.deepEqual(stray.map(h => `${h.file}:${h.line}`), [], '新加的读文件调用要先经 policy.ts 的 locate 解析并登记到这里');
-  assert.equal(hits.filter(h => h.text.includes("fs().readFileSync(loc.at, 'utf8')")).length, 1);
+  assert.equal(hits.filter(h => h.text.includes("fs().readFileSync(loc.at, 'utf8')")).length, 1); assert.deepEqual(HELPER.map(x => hits.filter(h => h.text.includes(x)).length), [1, 1]);
 });
 await ok('fsRead 只解析一次：定不下来就不读；授权、确认、两个入口都用这一个结果', () => {
   const acp = readFileSync('src/ai/acp.ts', 'utf8'), body = acp.slice(acp.indexOf('async function fsRead'), acp.indexOf('async function fsWrite'));
@@ -228,7 +228,7 @@ await ok('fsRead 只解析一次：定不下来就不读；授权、确认、两
 await ok('fsWrite、权限请求和 fsRead 用同一个判断；写入只用判断过的位置', () => {
   const acp = readFileSync('src/ai/acp.ts', 'utf8'), write = acp.slice(acp.indexOf('async function fsWrite'), acp.indexOf('function update('));
   assert.equal((acp.match(/\bpolicy\(/g) || []).length, 2, '名单判断只在 judge 里做（写的位置一次、实际位置一次）');
-  assert.deepEqual(acp.match(/\bjudge\((?!tool: string)[^,]+/g), ['judge(tc.tool', 'judge(tool', "judge('Bash'", 'judge(tc.tool', "judge('Read'", "judge('Write'"], '权限请求：写明的那个、其余每个文件、说过的命令、命令与认不出的工具');
+  assert.deepEqual(acp.match(/\bjudge\((?!tool: string)[^,]+/g), ['judge(tc.tool', 'judge(tool', "judge('Bash'", 'judge(as', 'judge(tc.tool', "judge('Read'", "judge('Write'"], '权限请求：写明的那个、其余每个文件、说过的命令、等确认时改了的搜索条件、命令与认不出的工具');
   assert.deepEqual(write.match(/files\.(read|write)\([^,)]+/g), ['files.read(loc.rel', 'files.write(loc.rel']);
 });
 

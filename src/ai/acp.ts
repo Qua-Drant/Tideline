@@ -5,18 +5,21 @@
 // askMode：代理自己的“权限模式”里会把每次改动交给客户端问的那一档。有的代理默认自己放行（CodeBuddy 的 auto、Codex 的 agent），
 //   那样 session/request_permission 不会发过来、潮线的保护名单就管不到，所以开会话后先切到这一档。
 //   Claude Code 切不成、确认不了就不发提示；每次发话前再切一次，对话中途变了就切回，切不回就停下。
+//   其他几家切不成、确认不了，对话照常开始，发 mode 事件，由界面在这段对话里一直提醒。
 // 代理程序和它的登录都由使用者自己安装、自己保存，插件不打包任何一家的开发包，也不经手订阅凭据。
 // 权限：代理要用工具时发 session/request_permission，这里先过 policy.ts（三张保护名单 + 三档权限），需要时交给界面出卡片；
 //   代理若请插件读写文件（fs/read_text_file、fs/write_text_file），同样先过 policy.ts，写入经 Obsidian 的接口。
 //   Claude Code 自己读写文件：给它传 Claude Code 的权限规则，每一种工具都先来问插件（ask），不能改的位置直接拒绝（deny）；
 //   读取和搜索由插件按当时的名单判断，不碰“读取前先问”的位置就直接放行，不出卡片；不读写文件也不运行命令的工具按名字决定（policy.ts 的 decideClaude）。
 // 只在电脑上用（插件本身 isDesktopOnly）。测试工具里换成 harness/fake-claude.js。
-import {decide, decideClaude, folder, locate, readSpots, targets} from './policy.ts';
-import {claimOf, editorClaim, given, merge, toolOf} from './tool-files.ts';
+import {decide, decideClaude, folder, locate, ownHelper, readSpots, targets} from './policy.ts';
+import {claimOf, commandsOf, editorClaim, given, merge, toolOf} from './tool-files.ts';
+import {FOLDERS} from '../data/index.ts';
+import type {OwnHelper} from './policy.ts';
 import type {PolicyLists} from '../data/types.ts';
 import type {
   AcpConfigOption, AcpContentItem, AcpInitResult, AcpLegacyModels, AcpPermissionOption, AcpSession, AcpSessionOptions, AcpSessionResult, AcpSessionUpdate,
-  AcpToolCall, AskFile, ModelOption, NormalizedTool, PolicyResult, ProbeResult, ProviderConf, ProviderPreset, ResolvedProvider, RpcMessage, ToolInput, ToolClaim, ToolRecord,
+  AcpToolCall, AskFile, ModelOption, NormalizedTool, PolicyResult, ProbeResult, ProviderConf, ProviderPreset, ResolvedProvider, RpcMessage, SearchClaim, ToolInput, ToolClaim, ToolRecord,
 } from './types.ts';
 import type {AISettings} from '../plugin-types.ts';
 
@@ -35,7 +38,7 @@ interface ChildProcessModule {
   spawn(command: string, args: string[], options: {cwd?: string; env?: NodeEnv; shell?: boolean; windowsHide: boolean; stdio: ['pipe', 'pipe', 'pipe'] | 'ignore'}): NodeChildProcess;
   execFileSync(file: string, args: string[], options: {encoding: 'utf8'; timeout: number; windowsHide: boolean}): string;
 }
-interface FsModule { existsSync(path: string): boolean; readFileSync(path: string, encoding: 'utf8'): string; lstatSync: (path: string) => unknown; realpathSync: {(path: string): string; native(path: string): string} }
+interface FsModule { existsSync(path: string): boolean; readFileSync(path: string, encoding: 'utf8'): string; openSync(path: string, flags: 'r'): number; readSync(fd: number, into: Uint8Array, offset: number, length: number, position: null): number; closeSync(fd: number): void; statSync(path: string): {isDirectory(): boolean}; readdirSync(path: string, options: {withFileTypes: true}): {name: string; isDirectory(): boolean; isSymbolicLink(): boolean}[]; lstatSync: (path: string) => unknown; realpathSync: {(path: string): string; native(path: string): string} }
 interface PathModule { join(...parts: string[]): string }
 interface OsModule { homedir(): string }
 declare const process: {platform: string; env: NodeEnv};
@@ -44,12 +47,14 @@ const nodeRequire = (name: string): unknown => window.require(name);
 const cp = () => nodeRequire('child_process') as ChildProcessModule, fs = () => nodeRequire('fs') as FsModule, pathm = () => nodeRequire('path') as PathModule, os = () => nodeRequire('os') as OsModule;
 const win = () => typeof process !== 'undefined' && process.platform === 'win32';
 
-// 各家的预设：启动命令、安装与登录办法、API 密钥用的环境变量
+// 用 npm 装的：安装命令写明实际测过的最后一个版本，不装最新版。发新版前重新测过，再往后面加
+const npm = (pkg: string, ...tested: string[]) => ({install: `npm install -g ${pkg}@${tested.at(-1)}`, tested});
+// 各家的预设：启动命令、安装与登录办法、测过的版本、API 密钥用的环境变量
 export const PRESETS: Record<string, ProviderPreset> = {
-  claude: {name: 'Claude Agent', vendor: 'Anthropic', command: 'claude-agent-acp', args: [], install: 'npm install -g @agentclientprotocol/claude-agent-acp', login: 'claude auth login', keyEnv: 'ANTHROPIC_API_KEY', claudeRules: true, askMode: 'default'},
-  codex: {name: 'Codex', vendor: 'OpenAI', command: 'codex-acp', args: [], install: 'npm install -g @agentclientprotocol/codex-acp', login: 'codex login', keyEnv: 'OPENAI_API_KEY', askMode: 'read-only'},
-  antigravity: {name: 'Antigravity', vendor: 'Google', command: 'agy', args: ['acp'], install: 'curl -fsSL https://antigravity.google/cli/install.sh | bash', installWin: 'irm https://antigravity.google/cli/install.ps1 | iex', login: 'agy acp --login', keyEnv: 'GEMINI_API_KEY', keyAuthMethod: 'gemini-api-key', askMode: 'default'},
-  codebuddy: {name: 'CodeBuddy', vendor: '腾讯云', command: 'codebuddy', args: ['--acp'], install: 'npm install -g @tencent-ai/codebuddy-code', login: 'codebuddy', keyEnv: 'CODEBUDDY_API_KEY', askMode: 'default'},
+  claude: {name: 'Claude Agent', vendor: 'Anthropic', command: 'claude-agent-acp', args: [], ...npm('@agentclientprotocol/claude-agent-acp', '0.94.0', '0.119.2'), login: 'claude auth login', keyEnv: 'ANTHROPIC_API_KEY', claudeRules: true, askMode: 'default'},
+  codex: {name: 'Codex', vendor: 'OpenAI', command: 'codex-acp', args: [], ...npm('@agentclientprotocol/codex-acp', '2.2.2'), connectOnly: true, login: 'codex login', keyEnv: 'OPENAI_API_KEY', askMode: 'read-only'},
+  antigravity: {name: 'Antigravity', vendor: 'Google', command: 'agy', args: ['acp'], install: 'curl -fsSL https://antigravity.google/cli/install.sh | bash', installWin: 'irm https://antigravity.google/cli/install.ps1 | iex', tested: ['1.6.1', '1.6.4'], connectOnly: true, latestOnly: true, login: 'agy acp --login', keyEnv: 'GEMINI_API_KEY', keyAuthMethod: 'gemini-api-key', askMode: 'default'},
+  codebuddy: {name: 'CodeBuddy', vendor: '腾讯云', command: 'codebuddy', args: ['--acp'], ...npm('@tencent-ai/codebuddy-code', '2.191.6'), connectOnly: true, login: 'codebuddy', keyEnv: 'CODEBUDDY_API_KEY', askMode: 'default'},
   // DeepSeek Harness：官方 README 没写安装命令、也没写 API 密钥的环境变量名。不给可复制的安装命令；
   // 密钥变量名按惯例填 DEEPSEEK_API_KEY，但标明未验证（unverified 里的话会显示在设置的供应商卡上）
   deepseek: {name: 'DeepSeek Harness', vendor: 'DeepSeek', command: 'dsh', args: ['--profile', 'acp'], install: '', login: '', keyEnv: 'DEEPSEEK_API_KEY',
@@ -284,15 +289,15 @@ const isAuthError = (e: {message?: string; rpc?: {code?: number}} | null | undef
   e?.rpc?.code === -32000 || /auth|log ?in|credential|api[_ ]?key|401/i.test(String(e?.message || ''));
 
 // 检查：只做握手（initialize），不开会话、不花用量
-// models: true 时再开一个空会话读模型清单（使用者在设置里点“检查”或打开这一家时；不发提示，不花用量）
-export async function probe(provider: ResolvedProvider, {cwd, apiKey, models = false}: {cwd?: string; apiKey?: string; models?: boolean} = {}): Promise<ProbeResult>{
+// models: true 时再开一个空会话读模型清单（使用者在设置里点“检查”或打开这一家时；不发提示，不花用量）。也可以给一个函数，按它报的版本决定读不读
+export async function probe(provider: ResolvedProvider, {cwd, apiKey, models = false}: {cwd?: string; apiKey?: string; models?: boolean | ((version: string) => boolean)} = {}): Promise<ProbeResult>{
   const f = findCommand(provider.command); if (!f.path) return {ok: false, error: f.error, path: null};
   const env = {...process.env}; if (apiKey && provider.keyEnv) env[provider.keyEnv] = apiKey;
   let stderr = '';
   const c = connect({path: f.path, args: provider.args, cwd: cwd || os().homedir(), env, onRequest: async () => { throw Object.assign(new Error('not supported'), {code: 'NOT_FOUND'}); }, onStderr: s => { stderr += s; }});
   try { const r = await c.call<AcpInitResult>('initialize', CLIENT, 20000);
     let list: ModelOption[] | null = null, authRequired = false;
-    if (models) {
+    if (typeof models === 'function' ? models(r.agentInfo?.version || '') : models) {
       if (apiKey && provider.keyAuthMethod && (r.authMethods || []).some(a => a.id === provider.keyAuthMethod)) {
         try { await c.call('authenticate', {methodId: provider.keyAuthMethod}, 20000); }
         catch (e) { if (isAuthError(e as {message?: string; rpc?: {code?: number}})) authRequired = true; }
@@ -317,6 +322,42 @@ function claudeRules(lists: Partial<PolicyLists>){
   const deny = (lists.noWrite || []).flatMap(f => ['Edit', 'Write', 'MultiEdit', 'NotebookEdit'].map(t => `${t}(${ruleGlob(f)})`));
   return {permissions: {ask: CLAUDE_ASK, deny: [...deny, 'EnterPlanMode', 'ExitPlanMode']}};
 }
+// 给 Claude 的会话说明（接在它自带的说明后面）：列、搜、读笔记用能写明文件夹的工具，少弹窗。只是告诉它怎么做，放不放行仍由上面的规则和 policy.ts 决定
+function claudeNote(cwd: string): string{
+  const have = Object.values(FOLDERS).filter(f => !f.endsWith('.md') && fs().existsSync(pathm().join(cwd, f)));
+  return ['你在 Obsidian 插件“潮线”里，当前目录是使用者的笔记仓库。运行命令，或者查找、搜索时没有写明文件夹，每一次都会弹窗打断使用者。所以：',
+    '- 看文件夹里有什么：用 Glob，把文件夹写在 pattern 最前面，如 pattern 填“想法/**/*.md”；不要以 ** 开头。',
+    '- 搜索内容：用 Grep，一定写明文件夹，如 path 填“想法”。',
+    '- 读笔记：用 Read。',
+    '- 列文件夹、查找、搜索、读笔记，都不要用 Bash、PowerShell 一类的命令。',
+    '- 使用者说的“想法”“任务”等，一般就是同名的文件夹：先看那个文件夹，不要先在整个仓库里找它。' + (have.length ? `这个仓库里有：${have.join('、')}。` : ''),
+    '- 交给子代理做这些事时，把上面几条写进给它的说明里。',
+    '有的位置读之前会先问使用者；没有同意的，不要换别的办法去读。'].join('\n');
+}
+// 使用者自己写的子代理：仓库和它上面各级文件夹的 .claude/agents，以及 Claude 配置文件夹的 agents，连子文件夹。读不出来时为 null。
+// 这里是同步读，不能卡住界面：每份只读开头 HELPER_BYTES 字节，一共只看 HELPER_ITEMS 项（文件、文件夹都算）。到了上限还没看完，也是读不出来
+const HELPER_BYTES = 16384, HELPER_ITEMS = 1000;
+function ownHelpers(cwd: string): OwnHelper[] | null{
+  const io = fs(), join = (...parts: string[]) => pathm().join(...parts), out: OwnHelper[] = [], seen = new Set<string>(), dirs = new Set([join(process.env.CLAUDE_CONFIG_DIR || join(os().homedir(), '.claude'), 'agents')]);
+  let items = 0;
+  // 没有这个文件夹，或链接指着的东西已经没有了：当作没有。其余的错误都算读不出来
+  const unlessGone = <T>(f: () => T): T | null => { try { return f(); } catch (e) { if (['ENOENT', 'ENOTDIR'].includes((e as ConnError).code || '')) return null; throw e; } };
+  const read = (at: string): OwnHelper | null => { const fd = io.openSync(at, 'r'), bytes = new Uint8Array(HELPER_BYTES); let n = 0;
+    try { for (let got = 1; got && n < bytes.length; n += got) got = io.readSync(fd, bytes, n, bytes.length - n, null); } finally { io.closeSync(fd); }
+    return ownHelper(new TextDecoder().decode(bytes.subarray(0, n)), n === bytes.length); };
+  const walk = (dir: string, deeper: number): void => {
+    // 按实际位置记下看过的文件夹：链接绕回来的、几个链接指着同一处的，只看一次
+    const real = unlessGone(() => io.realpathSync(dir)); if (real === null || seen.has(real)) return; seen.add(real);
+    for (const x of unlessGone(() => io.readdirSync(dir, {withFileTypes: true})) || []) { if (++items > HELPER_ITEMS) throw new Error('要看的太多：' + dir);
+      const at = join(dir, x.name), folder = x.isSymbolicLink() ? unlessGone(() => io.statSync(at).isDirectory()) : x.isDirectory();
+      if (folder) { if (!deeper) throw new Error('文件夹套得太深：' + at); walk(at, deeper - 1); } else if (folder === false && /\.md$/i.test(x.name)) { const one = unlessGone(() => read(at)); if (one) out.push(one); } }
+  };
+  try {
+    for (const root of new Set([cwd, io.realpathSync(cwd)])) for (let at = root.replace(/\\/g, '/').replace(/\/+$/, ''), was = ''; at && at !== was && !/^\/\/[^/]*$/.test(at); was = at, at = at.replace(/\/[^/]*$/, '')) dirs.add(join(at + '/', '.claude', 'agents'));
+    for (const dir of dirs) walk(dir, 8);
+    return out;
+  } catch { return null; }
+}
 // 统一部分工具的参数别名与类别，便于通知和权限请求按同一口径判断
 const ALIASES: Record<string, Record<string, string>> = {Grep: {file_path: 'path'}, Write: {path: 'file_path', file_text: 'content', file_content: 'content'}, Edit: {path: 'file_path', old_str: 'old_string', old_text: 'old_string', new_str: 'new_string', new_text: 'new_string'}};
 function canonical<T extends AcpToolCall | AcpSessionUpdate>(tc: T, name: string | undefined): T{
@@ -330,7 +371,7 @@ function canonical<T extends AcpToolCall | AcpSessionUpdate>(tc: T, name: string
 export function asTool(tc: AcpToolCall | AcpSessionUpdate): NormalizedTool{
   const raw = tc.rawInput || {}, name = tc._meta?.claudeCode?.toolName || tc.name || '', loc = tc.locations?.[0]?.path, diff = ((tc.content || []) as AcpContentItem[]).find(c => c.type === 'diff');
   const file = [raw.file_path, raw.path, raw.notebook_path, diff?.path, loc, raw.Path, raw.filePath, raw.TargetFile, raw.target_file, raw.AbsolutePath].find(given);
-  if (tc.kind === 'execute' || /^(Bash|PowerShell|shell|exec)/i.test(name) || /^(run_command|execute_command)$/i.test(name)) return {tool: 'Bash', input: {command: raw.command ?? raw.cmd ?? (Array.isArray(raw.argv) ? raw.argv.join(' ') : (raw.CommandLine ?? tc.title) || '')}};
+  if (tc.kind === 'execute' || /^(Bash|PowerShell|shell|exec)/i.test(name) || /^(run_command|execute_command)$/i.test(name)) return {tool: 'Bash', input: {command: commandsOf(raw)[0] || tc.title || ''}};
   if (tc.kind === 'edit' || tc.kind === 'delete' || tc.kind === 'move' || /^(Write|Edit|MultiEdit|NotebookEdit)$/.test(name) || /^(write_file|write_to_file|edit_file|replace_file_content|multi_replace_file_content)$/i.test(name)) return {tool: /^(Write|Edit|MultiEdit|NotebookEdit)$/.test(name) ? name : 'Write', input: {...raw, file_path: file, ...(raw.content === undefined && raw.Content !== undefined ? {content: raw.Content} : {})}, diff};
   if (tc.kind === 'search' || /^(Grep|Glob|LS)$/.test(name) || /^(grep_search|find_by_name|list_dir|search_files)$/i.test(name)) return {tool: /^(Grep|Glob|LS)$/.test(name) ? name : 'Grep', input: {...raw, path: [raw.path, loc, raw.SearchPath, raw.DirectoryPath, raw.directory, raw.dir, raw.Path].find(given) ?? ''}};
   if (tc.kind === 'read' || name === 'Read' || /^(read_file|view_file)$/i.test(name)) return {tool: 'Read', input: {file_path: file}};
@@ -408,7 +449,7 @@ function stricter(a: PolicyResult, b: PolicyResult): PolicyResult{
 // onEvent({type: 'init'|'delta'|'text'|'tool'|'tool-done'|'result'|'error', …})；ask({tool, input, policy, reason, diff}) → 'once'|'session'|'deny'
 export function createAcpSession({provider, cwd, model, effort, mode, lists, currentLists, apiKey, resume, onEvent, ask, files}: AcpSessionOptions): AcpSession{
   const allowed = new Set<string>(), P = provider; let perm = mode, sessionId: string | null = null, closed = false, ready: Promise<void>, conn: Connection | null = null;
-  let configs: AcpConfigOption[] = [], commands: {name: string; description: string; argumentHint: string}[] = [], msgId: string | null = null, msgText = '', pendingPerm = new Set<{cancelled?: boolean}>(), t0 = 0;
+  let configs: AcpConfigOption[] = [], commands: {name: string; description: string; argumentHint: string}[] = [], msgId: string | null = null, msgText = '', pendingPerm = new Set<{cancelled?: boolean}>();
   // “这次对话都允许”放行的文件夹。移出名单就不再算数，之后加回来要重新问（看的是每次判断时的名单）
   const granted = new Set<string>(), grant = (p: PolicyResult) => { for (const f of p.folders || []) { allowed.add(f); granted.add(f); } };
   const listsNow = (): Partial<PolicyLists> => {
@@ -417,6 +458,8 @@ export function createAcpSession({provider, cwd, model, effort, mode, lists, cur
     return now;
   };
   const policy = (tool: string, input: ToolInput) => decide({tool, input, root: cwd, lists: listsNow(), mode: perm, allowed});
+  // 自己写的子代理：开对话时有的和现在有的都算，Claude 可能还记着刚删掉的
+  let helpersFirst: OwnHelper[] | null = []; const helpersNow = () => { const now = ownHelpers(cwd); return now && helpersFirst && [...helpersFirst, ...now]; };
   const toolNames = new Map<string, string>(); // Claude 的工具名：旧版 claude-agent-acp 的权限请求里没有，从之前的 tool_call 记下来
   // 每次工具调用的通知（tool_call、tool_call_update）里说过的：有的代理在权限请求里只写编号，或只写一部分文件。做完了就只留文件名与类别
   const records = new Map<string, ToolRecord>();
@@ -452,7 +495,8 @@ export function createAcpSession({provider, cwd, model, effort, mode, lists, cur
   const flush = () => { if (msgText) onEvent({type: 'text', text: msgText}); msgText = ''; msgId = null; };
   const option = (cat: string) => configs.find(o => o.category === cat || o.id === cat);
   const choose = (cat: string, want: string | undefined) => pickOption(option(cat), cat, want);
-  const adopt = (o: AcpConfigOption[] | undefined) => { if (o) { configs = o; modeNow = option('mode')?.currentValue ?? modeNow; } };
+  // 它报了现在的配置。以前有模式这一项、这次没有了，就是不知道它在什么模式，不沿用上一次的
+  const adopt = (o: AcpConfigOption[] | undefined) => { if (!o) return; const had = !!option('mode'); configs = o; const now = option('mode')?.currentValue; if (now !== undefined) { modeNow = now; heard++; } else if (had) modeNow = undefined; };
   const setConfig = async (cat: string, want: string | undefined) => { const v = choose(cat, want); if (!v || !sessionId) return; try { const r = await conn!.call<{configOptions?: AcpConfigOption[]} | null>('session/set_config_option', {sessionId, configId: option(cat)!.id, value: v}); adopt(r?.configOptions); } catch { /* 代理不认这一项：保持原样 */ } };
   let legacy: AcpLegacyModels | null = null; // 旧接口的 models（没有 configOptions 里的模型项时用）
   const modelLabel = () => { const o = option('model'), cur = o ? o.currentValue : legacy?.currentModelId; return modelList(configs, legacy).find(m => m.value === cur)?.name || cur || ''; };
@@ -460,30 +504,38 @@ export function createAcpSession({provider, cwd, model, effort, mode, lists, cur
     const all = modelList(null, legacy), hit = all.find(m => m.value === want) || all.find(m => String(m.value).toLowerCase().includes(String(want).toLowerCase()));
     if (hit) try { await conn!.call('session/set_model', {sessionId, modelId: hit.value}); legacy!.currentModelId = hit.value; } catch { /* 代理不认这个模型：保持原样 */ } };
 
-  // Claude 的权限模式：保持在 askMode，由潮线统一确认。modeNow 是它最后报的模式；stray 是切换的同时它又报了别的模式；turns 是这一轮里中途变过几次
-  const strict = P.claudeRules ? P.askMode : undefined; let modeNow: string | undefined, holding: Promise<void> | null = null, stray = false, turns = 0, stops = 0, opened = false, prompting = false;
-  const modeError = (why: string): ConnError => Object.assign(new Error(`${prompting ? `${P.name} 离开了“每次都先问你”的权限模式（${strict}），切不回来，已经停下` : `没能让 ${P.name} 用“每次都先问你”的权限模式（${strict}），这次没有把话交给它`}。原因：${why.slice(0, 120)}。再发一次会重新连接；还是不行，请更新 ${P.command || '代理程序'}`), {code: 'MODE'});
+  // Claude 的权限模式：保持在 askMode，由潮线统一确认。modeNow 是它最后报的模式，heard 是它报过几次；stray 是切换的同时它又报了别的模式。
+  // live 是正在回答的各句（可能连发了两句），各记各的中途变过几次；idle 是没有在回答时变过几次
+  const strict = P.claudeRules ? P.askMode : undefined, live: {changes: number}[] = []; let modeNow: string | undefined, heard = 0, holding: Promise<void> | null = null, stray = false, idle = 0, stops = 0, opened = false;
+  const modeError = (why: string): ConnError => Object.assign(new Error(`${live.length ? `${P.name} 离开了“每次都先问你”的权限模式（${strict}），切不回来，已经停下` : `没能让 ${P.name} 用“每次都先问你”的权限模式（${strict}），这次没有把话交给它`}。原因：${why.slice(0, 120)}。再发一次会重新连接；还是不行，请更新 ${P.command || '代理程序'}`), {code: 'MODE'});
   // 切到 askMode，核对它报的真的是；切不成、确认不了就抛错。同时要切的合成一次
-  const hold = (): Promise<void> => holding ??= (async () => {
+  const until = async (told: () => boolean): Promise<boolean> => { for (let t = 0; !told() && t < 20; t++) await new Promise<void>(done => { window.setTimeout(done, 100); }); return told(); };
+  const hold = (): Promise<void> => holding ??= (async () => { let sure = false;
     for (let i = 0; i < 3; i++) {
-      const o = option('mode'); stray = false;
+      const o = option('mode'), before = heard; stray = false;
       if (o ? !flat(o).some(x => (x.value ?? x.id) === strict) : !modeNow) throw modeError(o ? '它没有这个模式' : '它没有说明自己在什么模式');
       const r = await conn!.call<{configOptions?: AcpConfigOption[]} | null>(o ? 'session/set_config_option' : 'session/set_mode', {sessionId, ...(o ? {configId: o.id, value: strict} : {modeId: strict})}, 20000).catch((e: ConnError) => { throw e.code ? e : modeError(e.message); });
       adopt(r?.configOptions);
-      // 回应里没有写现在是什么模式：等它的通知
-      for (let t = 0; !r?.configOptions && modeNow !== strict && t < 20; t++) await new Promise<void>(done => { window.setTimeout(done, 100); });
-      if (modeNow === strict && !stray) return;
+      // 回应里没有写现在是什么模式：等它的通知。有模式这一项的，这次切换之后说过才算，之前说的不算
+      const told = () => o ? heard > before : modeNow === strict; sure = await until(told) && modeNow === strict;
+      if (sure && !stray) return;
     }
-    throw modeError(modeNow === strict ? '它一再换成别的模式' : `它报的是“${modeNow}”`);
+    throw modeError(sure ? '它一再换成别的模式' : modeNow && modeNow !== strict ? `它报的是“${modeNow}”` : '它没有说现在是什么模式');
   })().finally(() => { holding = null; });
   // 停下：不再同意任何请求，关掉代理程序；下次发话会重新连接
   function halt(e: ConnError){ if (closed || !conn?.alive) return; flush(); closed = true; for (const t of pendingPerm) t.cancelled = true; if (sessionId) conn.notify('session/cancel', {sessionId});
     onEvent({type: 'error', message: e.message, code: e.code, provider: P}); conn.close(); onEvent({type: 'closed'}); }
-  // 它报的模式变了：切回。一轮里变了三次以上就不再切，停下
+  // 正在把模式切回来的，等切好；切不回来（已经停下）返回 false
+  const steady = async (): Promise<boolean> => { while (holding) try { await holding; } catch { return false; } return !closed; };
+  // 它报的模式变了：切回。同一句里变了三次以上就不再切，停下
   function watch(){
-    if (!strict || closed || modeNow === strict) return;
-    if (holding) stray = true; else if (!opened) return; else if (++turns > 3) halt(modeError('它一再换成别的模式')); else hold().catch(halt);
+    if (closed) return; if (!strict) { report(); return; }
+    if (modeNow === strict) return;
+    if (holding) stray = true; else if (!opened) return; else if (Math.max(...live.map(x => ++x.changes), live.length ? 0 : ++idle) > 3) halt(modeError('它一再换成别的模式')); else hold().catch(halt);
   }
+  // 其他几家：开对话时切一次，之后不再切，只看它报的是不是 askMode。asks 是上次告诉界面的；switched 是切换之前它报过几次，之后没有再报就是确认不了
+  let asks: boolean | null = null, switched = 0;
+  function report(){ if (!P.askMode || strict || closed || !opened) return; const now = heard > switched && modeNow === P.askMode; if (now !== asks) { asks = now; onEvent({type: 'mode', asks: now}); } }
 
   // 一次请求里的每个文件都判断，取最严的一个：有一个不许改就拒绝，都允许直接改才直接写，有一个要问就问。
   // tc 是代理写明的那个（asTool），all 是通知与请求并起来的：各处说的类别不同时（一处说读、一处说改），每个文件按每一种类别各判断一次。
@@ -504,31 +556,37 @@ export function createAcpSession({provider, cwd, model, effort, mode, lists, cur
       for (const p of new Set([...(search ? [] : own), ...paths])) if (!done.has(p)) more(kind === 'write' ? 'Write' : kind === 'search' ? 'LS' : 'Read', kind === 'search' ? {path: p} : {file_path: p}, kind !== main);
     }
     for (const d of diffs) (given(d.path) ? at.get(d.path) : files[0])?.changes.push(d);
-    if (all.claims.includes('shell')) ps.push(judge('Bash', {command: String(all.raw?.command ?? '')}).p);
+    if (all.claims.includes('shell')) ps.push(judge('Bash', {command: all.commands.join('\n')}).p);
     if (all.claims.includes('mcp')) ps.push({decision: 'ask', reason: '使用外部工具（MCP）', kind: first.p.kind}); else if (main === 'write' && !own.length && !paths.length) ps.push({decision: 'deny', reason: '没有写明要改哪个文件', kind: 'write'});
     if (all.gap || (all.loose && paths.length > 1)) ps.push({decision: main === 'write' ? 'deny' : 'ask', reason: '有一处没有写明是哪个文件', kind: first.p.kind});
     const top = Math.max(...ps.map(x => RANK[x.decision])), worst = ps.filter(x => RANK[x.decision] === top), folders = [...new Set(ps.flatMap(x => x.folders || []))];
-    // 说法互相矛盾的，照改文件出卡片，不给“这次对话都允许”
-    const p = {...worst[0], ...(kinds.length > 1 ? {kind: first.p.kind, folders: undefined} : ps.length > 1 && folders.length ? {folders} : {})};
-    return {p: files.length < 2 ? p : {...p, reason: [...new Set(worst.map(x => x.reason).filter(Boolean))].join('；'), paths: files.map(f => f.path)}, input: first.input, spots, files, moved: first.moved};
+    // 说法互相矛盾的，照改文件出卡片。矛盾的，还要运行命令或用外部工具的，都不给“这次对话都允许”
+    const outside = all.claims.includes('mcp'), once = kinds.length > 1 || outside || all.claims.includes('shell');
+    const p = {...worst[0], ...(kinds.length > 1 ? {kind: first.p.kind} : {}), ...(once ? {folders: undefined} : ps.length > 1 && folders.length ? {folders} : {})};
+    return {p: files.length < 2 && !outside ? p : {...p, reason: [...new Set(worst.map(x => x.reason).filter(Boolean))].join('；'), ...(files.length < 2 ? {} : {paths: files.map(f => f.path)})}, input: first.input, spots, files, moved: first.moved};
   }
 
-  // 等回答的这段时间里，同一个编号又来了通知，说了新的类别，或（按文件判断的）没判断过的文件
-  function grown(before: ToolRecord, now: ToolRecord, spots: (Spot | null)[]): boolean{
-    if (now.claims.some(c => !before.claims.includes(c)) || (now.gap && !before.gap)) return true;
-    const known = new Set(spots.map(s => s?.id)), fresh = spots.length ? now.paths.filter(p => !before.paths.includes(p)) : []; if (!fresh.length) return false;
+  const unsaid = (now: SearchClaim[], said: SearchClaim[]) => now.filter(s => !said.some(x => x.tool === s.tool && x.pattern === s.pattern && x.path === s.path));
+  // 等回答的这段时间里，同一个编号又来了通知，说了新的类别、没写在卡片上的命令，或（按文件判断的）没判断过的文件。改了搜索条件的，按新条件再判断：范围不在判断过的位置里就算
+  // before 是出卡片时并起来的，now 是现在的；later 是出卡片以后的通知里新说的搜索条件
+  function grown(before: ToolRecord, now: ToolRecord, spots: (Spot | null)[], later: SearchClaim[]): boolean{
+    if (now.claims.some(c => !before.claims.includes(c)) || now.commands.some(c => !before.commands.includes(c)) || (now.gap && !before.gap)) return true;
+    const known = new Set(spots.map(s => s?.id)), searched = unsaid([...now.searches, ...later], before.searches);
+    if (searched.length && before.claims.includes('shell')) return true;
+    if (searched.some(({tool, pattern, path}) => { const as = SEARCH_TOOLS.has(tool) ? tool : 'Grep', input = {pattern, path}, j = judge(as, input); return !readSpots(as, input, cwd) || !j.spots.length || j.spots.some(s => !s?.id || !known.has(s.id)); })) return true;
+    const fresh = spots.length ? now.paths.filter(p => !before.paths.includes(p)) : []; if (!fresh.length) return false;
     try { const disk = places(cwd); return fresh.some(p => { const loc = locate(disk.own(p), cwd); return !loc || !known.has(disk.follow(loc).id); }); } catch { return true; }
   }
 
   async function permission({toolCall: asked, options}: {toolCall: AcpToolCall; options: AcpPermissionOption[]}){
     // 正在把模式切回来：切好了才回答，切不回来就不同意
-    while (holding) try { await holding; } catch { return {outcome: {outcome: 'cancelled'}}; }
+    if (!await steady()) return {outcome: {outcome: 'cancelled'}};
     const name = P.claudeRules ? asked._meta?.claudeCode?.toolName || asked.name || toolNames.get(asked.toolCallId || '') : undefined, toolCall = canonical(asked, name), before = records.get(toolCall.toolCallId || '');
     // 知道名字、又没有哪一处说它改文件、运行命令或是外部工具的：按名字决定
     const all = merge(before, toolCall), plainly = !!name && !toolOf(name) && all.claims.every(c => c === 'read' || c === 'search'), own: NormalizedTool = plainly ? {tool: name, input: toolCall.rawInput || {}, other: true} : asTool(name ? {...toolCall, name} : toolCall), title = toolCall.title || all.title, asks = own.tool === 'Bash' || /^mcp__/.test(own.tool);
     // 请求和同一个编号的通知里，有一处说要改文件就按改文件判断。只有参数像在改的：写明了文件，或说的是读、搜索，才算；命令和 MCP 工具每次都问，不看参数
     const edits = all.claims.includes('write') || (!asks && !all.claims.includes('mcp') && all.writes && (all.clear || SEES.has(own.tool) || all.claims.some(c => c === 'read' || c === 'search'))), found = own.other ? edits && !/^mcp__/.test(all.name || '') ? asWrite(all) : plainly ? null : identify(all) : null;
-    const tc = found ?? (edits && SEES.has(own.tool) ? asWrite(all) : own), apart = asks || !!tc.other, j = apart ? null : judgeAll(tc, name, all), also = apart && edits ? judgeAll(asWrite(all), undefined, all) : null; let p = j ? j.p : plainly ? decideClaude(tc.tool, tc.input, perm) : judge(tc.tool, tc.input).p;
+    const said = found ?? (edits && SEES.has(own.tool) ? asWrite(all) : own), tc = said.tool === 'Bash' && all.commands.length ? {...said, input: {command: all.commands.join('\n')}} : said, apart = asks || !!tc.other, j = apart ? null : judgeAll(tc, name, all), also = apart && edits ? judgeAll(asWrite(all), undefined, all) : null; let p = j ? j.p : plainly ? decideClaude(tc.tool, tc.input, perm, /^(Agent|Task)$/.test(tc.tool) ? helpersNow() : []) : judge(tc.tool, tc.input).p;
     if (also) p = also.p.decision === 'deny' ? also.p : {...p, ...(p.decision === 'deny' ? {} : {decision: 'ask' as const}), ...(also.files.length ? {reason: '还要改：' + also.files.map(f => f.path || '整个仓库').join('、')} : {})};
     // 请求自己没写明、靠通知补齐的：只能让决定更严。本来要出的卡片照出，也不给“这次对话都允许”（这家的下一次请求仍会来问）
     if ((found || (j?.files.length && !targets(own.tool, own.input, cwd).length)) && p.decision !== 'deny') p = {...p, decision: 'ask', folders: undefined};
@@ -542,12 +600,15 @@ export function createAcpSession({provider, cwd, model, effort, mode, lists, cur
     const raw = toolCall.rawInput || {}, bare = !Object.keys(raw).length, listed = tc.other && (bare || all.paths.length > 1 || JSON.stringify(raw).length > 400) ? all.paths : [];
     const files = j ? j.files : listed.map((path): AskFile => ({path: locate(path, cwd)?.rel ?? path, changes: []})), unnamed = !!tc.other && !before && !all.paths.length && !all.name && !all.kind && !all.title;
     const change = files.length === 1 ? files[0].changes[0] : undefined, diff = change && j?.moved ? {...change, path: j.input.file_path || change.path} : change, many = files.length > 1 || (files.length > 0 && (!j || !!found || files[0].changes.length > 1));
+    // 说过要运行命令的：写明过的命令都写在卡片上，请求里的、之前的通知里的都算。标题只是代理的说法，不当成命令；一条命令也没有时，卡片上写明，等回答时标题也不能变
+    const runs = p.kind === 'shell' || all.claims.includes('shell'), shell = p.kind === 'shell' ? {command: all.commands.join('\n')} : {};
     const token: {cancelled?: boolean} = {}; pendingPerm.add(token);
     try {
-      const answer = await ask({tool: tc.tool, input: j ? j.input : tc.other && bare ? all.raw ?? {} : tc.input, policy: p.kind === 'other' || tc.other ? {...p, kind: 'other'} : p, reason: unnamed ? '代理没有说明是哪个文件' : p.reason || title || '', diff, title, ...(many ? {files} : {})});
-      if (token.cancelled) return {outcome: {outcome: 'cancelled'}};
+      const answer = await ask({tool: tc.tool, input: {...(j ? j.input : tc.other && bare ? all.raw ?? {} : tc.input), ...shell}, policy: p.kind === 'other' || tc.other ? {...p, kind: 'other'} : p, reason: unnamed ? '代理没有说明是哪个文件' : p.reason || title || '', diff, title, ...(runs ? {commands: all.commands} : {}), ...(many || (p.kind === 'shell' && files.length) ? {files} : {})});
+      // 卡片开着时模式变了：切回了才算数
+      if (!await steady() || token.cancelled) return {outcome: {outcome: 'cancelled'}};
       // 判断过的位置有一个换了就不算数；写法定不下位置的，读取没有可核对的
-      const spots = [...(j?.spots ?? []), ...(also?.spots ?? [])], kept = spots.every(s => s ? settled(s) : p.kind !== 'write') && !grown(all, merge(records.get(toolCall.toolCallId || ''), toolCall), spots);
+      const spots = [...(j?.spots ?? []), ...(also?.spots ?? [])], since = records.get(toolCall.toolCallId || ''), renamed = runs && !all.commands.length && ![undefined, before?.title, all.title].includes(since?.title), turned = since?.kind === 'execute' && ![before?.kind, toolCall.kind].includes('execute'), kept = !renamed && !turned && spots.every(s => s ? settled(s) : p.kind !== 'write') && !grown(all, merge(since, toolCall), spots, unsaid(since?.searches ?? [], before?.searches ?? []));
       if (answer === 'deny' || !kept) return reject();
       if (answer === 'session') grant(p);
       return allow(false);
@@ -574,13 +635,14 @@ export function createAcpSession({provider, cwd, model, effort, mode, lists, cur
     await files.write(loc.rel, content); return null;
   }
   function update(said: AcpSessionUpdate){
-    const u = P.claudeRules ? canonical(said, said._meta?.claudeCode?.toolName || said.name) : said, k = u.sessionUpdate; if (k === 'tool_call' || k === 'tool_call_update') remember(u);
+    // Claude 的通知里没有工具名的，用同一个编号之前记下的
+    const known = said._meta?.claudeCode?.toolName || said.name || toolNames.get(said.toolCallId || ''), u = P.claudeRules && known ? canonical({...said, name: said.name || known}, known) : said, k = u.sessionUpdate; if (k === 'tool_call' || k === 'tool_call_update') remember(u);
     if (k === 'agent_message_chunk' && u.content?.type === 'text') { if (u.messageId && msgId && u.messageId !== msgId) flush(); msgId = u.messageId || msgId || 'm'; msgText += u.content.text; onEvent({type: 'delta', text: u.content.text}); }
     else if (k === 'tool_call') { flush(); const tc = asTool(u), name = u._meta?.claudeCode?.toolName || u.name; if (P.claudeRules && u.toolCallId && name) toolNames.set(u.toolCallId, name); onEvent({type: 'tool', id: u.toolCallId, name: tc.tool, input: tc.input, title: u.title}); if (u.status === 'completed' || u.status === 'failed') onEvent({type: 'tool-done', id: u.toolCallId, error: u.status === 'failed'}); }
     else if (k === 'tool_call_update') { if (u.rawInput && Object.keys(u.rawInput).length) { const tc = asTool(u); onEvent({type: 'tool-input', id: u.toolCallId, name: tc.tool, input: tc.input, title: u.title}); } if (u.status === 'completed' || u.status === 'failed') onEvent({type: 'tool-done', id: u.toolCallId, error: u.status === 'failed'}); }
     else if (k === 'available_commands_update') commands = (u.availableCommands || []).map(c => ({name: c.name, description: String(c.description || '').replace(/\s*\((user|project|plugin)\)\s*$/, ''), argumentHint: c.input?.hint || ''}));
     else if (k === 'config_option_update') { adopt(u.configOptions); watch(); }
-    else if (k === 'current_mode_update') { modeNow = u.currentModeId ?? modeNow; watch(); }
+    else if (k === 'current_mode_update') { if (u.currentModeId) { modeNow = u.currentModeId; heard++; } watch(); }
   }
   // 启动：握手 → 接着以前的会话（resume / load）或新开 → 按默认选模型与思考强度
   async function start(){
@@ -603,16 +665,20 @@ export function createAcpSession({provider, cwd, model, effort, mode, lists, cur
     if (apiKey && P.keyAuthMethod && (init.authMethods || []).some(a => a.id === P.keyAuthMethod)) {
       await conn.call('authenticate', {methodId: P.keyAuthMethod}, 20000);
     }
-    const caps = init.agentCapabilities || {}, meta = P.claudeRules ? {claudeCode: {options: {settings: claudeRules(lists)}}} : undefined;
+    const caps = init.agentCapabilities || {}, meta = P.claudeRules ? {claudeCode: {options: {settings: claudeRules(lists)}}, systemPrompt: {append: claudeNote(cwd)}} : undefined;
+    if (P.claudeRules) helpersFirst = ownHelpers(cwd);
     let r: AcpSessionResult | null = null;
     if (resume && caps.sessionCapabilities?.resume) { try { r = await conn.call<AcpSessionResult>('session/resume', {sessionId: resume, cwd, mcpServers: [], _meta: meta}); sessionId = resume; } catch { r = null; } }
     if (!sessionId && resume && caps.loadSession) { replaying = true; try { r = await conn.call<AcpSessionResult>('session/load', {sessionId: resume, cwd, mcpServers: [], _meta: meta}); sessionId = resume; } catch { r = null; } replaying = false; }
     if (!sessionId) { r = await conn.call<AcpSessionResult>('session/new', {cwd, mcpServers: [], _meta: meta}); sessionId = r.sessionId; }
     configs = r?.configOptions || []; legacy = r?.models || null; modeNow = option('mode')?.currentValue ?? r?.modes?.currentModeId;
-    if (P.askMode && !strict) { if (option('mode')) await setConfig('mode', P.askMode); else if (r?.modes) try { await conn.call('session/set_mode', {sessionId, modeId: P.askMode}); } catch { /* 代理不认这个模式：保持原样 */ } }
+    let waits = false; // 其他几家：切换请求成了，但回应里没有说现在是什么模式，再等等它的通知
+    if (P.askMode && !strict) { const o = option('mode'), want = o ? choose('mode', P.askMode) : r?.modes ? P.askMode : null; switched = heard;
+      if (want) try { adopt((await conn.call<{configOptions?: AcpConfigOption[]} | null>(o ? 'session/set_config_option' : 'session/set_mode', {sessionId, ...(o ? {configId: o.id, value: want} : {modeId: want})}))?.configOptions); waits = heard === switched; } catch { /* 代理不认这个模式：保持原样，下面提醒 */ } }
     await setModel(model); await setConfig('thought_level', effort);
     if (strict) await hold(); opened = true;
-    onEvent({type: 'init', model: modelLabel(), agent: init.agentInfo?.title || P.name, sessionId, mcp: []});
+    onEvent({type: 'init', model: modelLabel(), agent: init.agentInfo?.title || P.name, version: init.agentInfo?.version, sessionId, mcp: []});
+    if (waits) void until(() => heard > switched || closed).then(report); else report();
   }
   ready = start().catch((e: ConnError & {rpc?: {code?: number}}) => { const auth = isAuthError(e);
     if (e.code === 'MODE') halt(e); else onEvent({type: 'error', message: e.message, code: e.code || (auth ? 'AUTH' : ''), provider: P}); throw e; });
@@ -622,18 +688,18 @@ export function createAcpSession({provider, cwd, model, effort, mode, lists, cur
     caps: {rewind: false},
     send(text, uuid = crypto.randomUUID()){
       // 出错都在里面接住，变成 result 事件
-      void (async () => { const before = stops;
-        try { await ready; } catch { onEvent({type: 'result', ok: false, ms: 0, error: ''}); return; }
-        t0 = performance.now(); msgId = null; msgText = '';
+      void (async () => { const before = stops, turn = {changes: 0}; let t0 = performance.now(); const result = (ok: boolean, error: string, ms = performance.now() - t0) => onEvent({type: 'result', ok, ms, error, uuid});
+        try { await ready; } catch { result(false, '', 0); return; }
+        t0 = performance.now(); if (!live.length) { msgId = null; msgText = ''; }
         if (strict) {
-          try { turns = 0; await hold(); } catch (e) { halt(e as ConnError); return; }
-          if (stops !== before) { onEvent({type: 'result', ok: true, ms: performance.now() - t0, error: '已停下'}); return; } // 切换的时候点了停下：这句不发
-          prompting = true;
+          try { await hold(); } catch (e) { halt(e as ConnError); return; }
+          if (stops !== before) { result(true, '已停下'); return; } // 切换的时候点了停下：这句不发
         }
+        live.push(turn); idle = 0;
         try { const r = await conn!.call<{stopReason?: string} | null>('session/prompt', {sessionId, prompt: [{type: 'text', text}]}); flush();
-          onEvent({type: 'result', ok: r?.stopReason !== 'refusal', ms: performance.now() - t0, error: r?.stopReason === 'cancelled' ? '已停下' : r?.stopReason === 'refusal' ? '代理拒绝了这个请求' : r?.stopReason === 'max_tokens' ? '回答太长，被截断了' : ''}); }
-        catch (e) { flush(); if (!closed) onEvent({type: 'result', ok: false, ms: performance.now() - t0, error: String((e as Error).message || e)}); }
-        prompting = false;
+          result(r?.stopReason !== 'refusal', r?.stopReason === 'cancelled' ? '已停下' : r?.stopReason === 'refusal' ? '代理拒绝了这个请求' : r?.stopReason === 'max_tokens' ? '回答太长，被截断了' : ''); }
+        catch (e) { flush(); if (!closed) result(false, String((e as Error).message || e)); }
+        live.splice(live.indexOf(turn), 1);
       })();
       return uuid;
     },

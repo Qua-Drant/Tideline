@@ -82,6 +82,9 @@ await ok('PROVIDERS 共 6 家（已移除 gemini，完整保留 antigravity 及�
     args: ['acp'],
     install: 'curl -fsSL https://antigravity.google/cli/install.sh | bash',
     installWin: 'irm https://antigravity.google/cli/install.ps1 | iex',
+    tested: ['1.6.1', '1.6.4'],
+    connectOnly: true,
+    latestOnly: true,
     login: 'agy acp --login',
     keyEnv: 'GEMINI_API_KEY',
     keyAuthMethod: 'gemini-api-key',
@@ -107,9 +110,9 @@ await ok('resolveProvider("antigravity") 跨平台返回对应安装命令（ins
 
 await ok('其余 5 家供应商预设与 resolveProvider 基线完全不变', () => {
   const BASELINE = {
-    claude: {name: 'Claude Agent', vendor: 'Anthropic', command: 'claude-agent-acp', args: [], install: 'npm install -g @agentclientprotocol/claude-agent-acp', login: 'claude auth login', keyEnv: 'ANTHROPIC_API_KEY', claudeRules: true, askMode: 'default'},
-    codex: {name: 'Codex', vendor: 'OpenAI', command: 'codex-acp', args: [], install: 'npm install -g @agentclientprotocol/codex-acp', login: 'codex login', keyEnv: 'OPENAI_API_KEY', askMode: 'read-only'},
-    codebuddy: {name: 'CodeBuddy', vendor: '腾讯云', command: 'codebuddy', args: ['--acp'], install: 'npm install -g @tencent-ai/codebuddy-code', login: 'codebuddy', keyEnv: 'CODEBUDDY_API_KEY', askMode: 'default'},
+    claude: {name: 'Claude Agent', vendor: 'Anthropic', command: 'claude-agent-acp', args: [], install: 'npm install -g @agentclientprotocol/claude-agent-acp@0.119.2', tested: ['0.94.0', '0.119.2'], login: 'claude auth login', keyEnv: 'ANTHROPIC_API_KEY', claudeRules: true, askMode: 'default'},
+    codex: {name: 'Codex', vendor: 'OpenAI', command: 'codex-acp', args: [], install: 'npm install -g @agentclientprotocol/codex-acp@2.2.2', tested: ['2.2.2'], connectOnly: true, login: 'codex login', keyEnv: 'OPENAI_API_KEY', askMode: 'read-only'},
+    codebuddy: {name: 'CodeBuddy', vendor: '腾讯云', command: 'codebuddy', args: ['--acp'], install: 'npm install -g @tencent-ai/codebuddy-code@2.191.6', tested: ['2.191.6'], connectOnly: true, login: 'codebuddy', keyEnv: 'CODEBUDDY_API_KEY', askMode: 'default'},
     deepseek: {name: 'DeepSeek Harness', vendor: 'DeepSeek', command: 'dsh', args: ['--profile', 'acp'], install: '', login: '', keyEnv: 'DEEPSEEK_API_KEY',
       unverified: {install: '官方说明没有给出安装命令，请按 DeepSeek Harness 自己的说明安装（潮线没有验证过安装办法）', keyEnv: '这个变量名没有在官方文档里确认；不生效时改用它自己的凭据文件（$DSH_HOME/.credentials.yaml 或 .env）'}},
     custom: {name: '自定义', vendor: '', command: '', args: [], install: '', login: '', keyEnv: ''},

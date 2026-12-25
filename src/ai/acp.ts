@@ -632,6 +632,7 @@ export function createAcpSession({provider, cwd, model, effort, mode, lists, cur
     if (p.decision === 'deny') throw new Error(p.reason);
     if (!loc || loc.rel === null) throw new Error('不能改仓库之外的文件');
     if (p.decision !== 'allow') { const before = await files.read(loc.rel); const a = await ask({tool: 'Write', input: {...input, content}, policy: p, reason: p.reason, diff: {path: input.file_path || path, oldText: before, newText: content}}); if (a === 'deny') throw new Error('用户没有同意写入'); if (!settled(loc)) throw new Error('等确认时这个路径换了位置，不改：' + path); }
+    if (closed) throw new Error('对话已经关了，不改：' + path); // 读原文、等确认的时候会话可能被关掉
     await files.write(loc.rel, content); return null;
   }
   function update(said: AcpSessionUpdate){

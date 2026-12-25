@@ -482,6 +482,8 @@ export function createProjectPlus(view: CompassView){
       const left = 1200 - (performance.now() - lastTypeAt);
       return left > 0 ? Math.ceil(left) : 0;
     },
+    /** 离开前存下正在改的里程碑名 */
+    saveEdit(){ if (editStation) saveStationEdit(true); },
     close(){
       picker = null;
       editStation = null;

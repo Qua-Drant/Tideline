@@ -403,12 +403,23 @@ export function createAIController({view, plugin, provider, connected}: {view: C
       if (!hasPreset(pick.id)) { c.sessionId = null; c.resumeAt = null; return null; }
       if (!hasPreset(prevProviderId) || prevProviderId !== pick.id) { c.sessionId = null; c.resumeAt = null; c.unasked = null; }
       c.providerId = pick.id;
+      const from = stops;
       c.session = provider.create({providerId: pick.id, cwd: vaultRoot(), model: pick.model ?? undefined, effort: c.effort, mode: c.mode, lists: lists(), currentLists: lists, apiKey: plugin.aiApiKey?.(pick.id),
-        resume: c.sessionId || undefined, resumeAt: c.resumeAt || undefined, onEvent: e => onEvent(c, e), ask: q => askUser(c, q)});
+        resume: c.sessionId || undefined, resumeAt: c.resumeAt || undefined, onEvent: e => onEvent(c, e), ask: q => askUser(c, q, () => from !== stops)});
       c.resumeAt = null; // 截断只做一次：之后那段会话记录本身就截好了
       for (const p of c.mentions) c.session.allowed.add(p);
     }
     return c as Conv & {session: AcpSession};
+  }
+  // 停下过几次：在这之前开的会话，再来问什么都不同意
+  let stops = 0;
+  /** 指引页被隐藏：停下回答、关掉会话。还没点的确认都算没有同意；正在准备的那张卡片也不再出（askUser 里核对） */
+  function stop(){
+    const c = conv; if (!c?.session) return;
+    stops++; void c.session.interrupt(); closeSession();
+    for (const x of c.items) if (x.role === 'card' && !x.answer) x.resolve?.('deny');
+    if (c.busy) c.items.push({role: 'note', text: '指引页已隐藏，这段对话停在这里'});
+    c.waiting.clear(); c.busy = false; c.current = null; refresh(); saveSoon(c);
   }
   function closeSession(){ conv?.session?.close(); if (conv) conv.session = null; commandsCache = null; cmdGen++; }
   // 回答按时间顺序分段：出现卡片时这一段结束，之后的话接在卡片下面（不再重复写模型名）
@@ -446,7 +457,7 @@ export function createAIController({view, plugin, provider, connected}: {view: C
     return (TOOL_LABEL[name] || KIND_LABEL[name] || name) + (what ? ' ' + String(what).slice(0, 80) : ''); };
 
   // —— 要你确认的事 ——
-  async function askUser(c: Conv, {tool, input, policy, reason, diff, files, title, commands}: AskRequest): Promise<AskAnswer>{
+  async function askUser(c: Conv, {tool, input, policy, reason, diff, files, title, commands}: AskRequest, stopped: () => boolean): Promise<AskAnswer>{
     const id = ++cardSeq, p = policy, base = {role: 'card' as const, id, tool, input, reason, commands: (commands ?? (p.kind === 'shell' ? [String(input.command || '')] : undefined))?.filter(x => x.trim())}, I = input as EditInput;
     let cardData: CardItem;
     // 从参数算出改后的样子；参数里没有改动内容时返回 null
@@ -468,6 +479,7 @@ export function createAIController({view, plugin, provider, connected}: {view: C
     } else if (p.kind === 'read') cardData = {...base, kind: 'read', title: files && files.length > 1 ? `要读 ${files.length} 处位置` : files ? '要读这个位置' : '要读受保护的位置', paths: files ? files.map(f => f.path) : p.paths || [], folders: p.folders || []};
     else if (p.kind === 'shell') cardData = {...base, kind: 'shell', title: '运行命令', said: title, files: files?.map(({path}) => ({path}))};
     else cardData = {...base, kind: 'other', title: title || TOOL_LABEL[tool] || tool, files: files?.map(({path}) => ({path}))};
+    if (stopped()) return 'deny';
     c.current = null; c.items.push(cardData); refresh();
     const ans = await new Promise<AskAnswer>(res => { cardData.resolve = res; });
     cardData.answer = ans;
@@ -622,7 +634,7 @@ export function createAIController({view, plugin, provider, connected}: {view: C
   return {send,
     /** 把对话填进 el（指引页建好的 .native-thread）：整段重建 */
     threadInto(el: HTMLElement, d: Model){ draw(el, d as ChatModel, false); watchSize(el); },
-    warn, decorate, close(){ window.clearTimeout(saveTimer); saveNow(); closeSession(); conv = null; drawn = null; warn(); placed = placedIn = null; spots.clear(); mo.disconnect(); ro?.disconnect(); ro = null; }, get busy(){ return !!conv?.busy; },
+    warn, decorate, stop, close(){ window.clearTimeout(saveTimer); saveNow(); closeSession(); conv = null; drawn = null; warn(); placed = placedIn = null; spots.clear(); mo.disconnect(); ro?.disconnect(); ro = null; }, get busy(){ return !!conv?.busy; },
     // 疑似问题批 F2：close() 断开了观察器；设置里开关 AI（refreshAI → close）之后由 pages/ai.ts 调这里重新盯住顶部，进指引页时按钮立刻补上。
     // 对同一节点再 observe 只是替换原来的登记，反复开关不会多出回调；回调里先 disconnect 再 decorate，不会因自己插入按钮而循环
     watch(){ watch(); },

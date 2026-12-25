@@ -1118,6 +1118,12 @@ export function createTaskPlus(view: CompassView){
       const left = 1200 - (performance.now() - lastSheetKey);
       return left > 0 ? Math.ceil(left) : 0;
     },
+    /** 离开前存下正在改的任务名或项目名（focusout 的存法要等一拍，那时页面已经换掉了） */
+    saveTitle(){
+      const title = view.page === 'tasks' ? root.querySelector<HTMLElement>('#tasks [data-tp-title]') : null, head = view.page === 'projects' ? root.querySelector<HTMLElement>('#projects [data-pp-title]') : null;
+      if (title && data() && drafts.has('title|' + title.dataset.tpTitle!)) commitTitle(title, false);
+      if (head && projectTitle?.id === head.dataset.ppTitle) commitProjectTitle(head);
+    },
     leave(){ navAdd = null; window.clearTimeout(hoverTimer); syncBody(); if (flushTimer) { window.clearTimeout(flushTimer); flushTimer = 0; touch(); } closeMenu(false); closeSuggest(); closeSlash(); closeRename(false); cleanupDrag(); if (data()) uiOf(data()!).taskSelection = null; },
     destroy(){ editor?.destroy(); editor = null; },
   };

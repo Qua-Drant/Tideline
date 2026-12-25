@@ -20,6 +20,7 @@ import {FOLDERS} from '../data/index.ts';
 import {EXAMPLES, EXAMPLE_DATE} from '../data/examples.ts';
 import {PROVIDERS, dismissGeminiRemovedNotice} from '../ai/acp.ts';
 import {modelsOf, defaultModelOf, aiAutoDetect} from './ai.ts';
+import {isModuleVisible} from '../frame.ts';
 import type {HandFont} from '../frame.ts';
 import type {CompassView} from '../view.ts';
 import type CompassPlugin from '../main.ts';
@@ -37,7 +38,9 @@ interface Voyage {
   ical?: string; ical_state?: 'loading' | 'ok' | 'bad'; ical_cal?: Calendar | null; ical_up?: Upcoming; ical_err?: string;
 }
 /** 导览：先一路飞过各页（fly），再逐页介绍（intro） */
-interface Tour { phase: 'fly' | 'intro'; i: number; timer: number | undefined; hint: HTMLElement | null; card: HTMLElement | null; hover: boolean; end(): void; next(): void; prev(): void }
+interface Tour { stops: Scene[]; phase: 'fly' | 'intro'; i: number; timer: number | undefined; hint: HTMLElement | null; card: HTMLElement | null; hover: boolean; end(): void; next(): void; prev(): void }
+/** 导览的一站 */
+type Scene = [id: string, scene: string, name: string];
 /** 一组按钮的一项：[值, 显示的内容] */
 type Option = [value: string, label: Child];
 
@@ -57,7 +60,9 @@ export function createOnboarding({view, plugin, hand}: {view: CompassView; plugi
   review:{what:'船长室的日志：按日、周、季回头看。',how:['顶部切换日 · 周 · 季，左右箭头翻页','日视图对照往年今日；周视图看七天的趋势','季视图拖动花瓣，给生命之轮各个领域打分']},
   library:{what:'深海：文献和读书笔记按阅读深度沉在测深绳上。',how:['悬停纸签先看一句话结论，点开看详情','把纸签拖到另一段深度，就改了阅读阶段','装了 Zotero Integration 时，“Zotero”按钮导入文献；“打开我的知识库”进入书架']},
   brain:{what:'海底的大脑：所有笔记之间的关系。',how:['顶部按类型筛选，放大镜搜索，±缩放','点一个节点，相邻的节点和连线亮起；“去…页”跳过去','右侧排行列出关联最多的节点']}};
- const SCENES: [id: string, scene: string, name: string][]=[['thought','星空','思索'],['ai','桅顶','指引'],['today','海平线','今日'],['tasks','货舱','任务'],['projects','海图室','项目'],['review','船长室','复盘'],['library','深海','知识库'],['brain','海底','大脑']];
+ const SCENES: Scene[]=[['thought','星空','思索'],['ai','桅顶','指引'],['today','海平线','今日'],['tasks','货舱','任务'],['projects','海图室','项目'],['review','船长室','复盘'],['library','深海','知识库'],['brain','海底','大脑']];
+ // 导览只去没有隐藏的页；今日页始终在，所以至少有一站
+ const stops=()=>SCENES.filter(([id])=>isModuleVisible(id,local().device.hiddenModules)),LAYERS=['','一','两','三','四','五','六','七','八'];
  const PICK: Record<PickKind, string[]>={habits:['阅读','运动','早起','冥想','喝够水'],questions:['今天最重要的三件事','有哪些收获或进步','遇到的困难与应对','下一步计划'],wheel:['身体健康','学习成长','工作与事业','人际关系','家人与朋友','休息与玩耍']};
  let state: Voyage | null=null,tour: Tour | null=null,probed=false;
  /** 画面函数只在起航纸开着（state 有值）时调用 */
@@ -110,8 +115,8 @@ export function createOnboarding({view, plugin, hand}: {view: CompassView; plugi
    h('p',{class:'ob-small'},'可以添加多个订阅。取回的日程存在这台设备上，到了刷新间隔（默认 6 小时）才重新联网，打开潮线时直接用上次取回的；间隔在 设置 › 日历 里改。也可以把日程直接写在 ',h('span',{class:'mono'},FOLDERS.calendar),'。'),
    zoteroRow(),aiServices()),h('figure',{class:'ob-vignette'},art(VA.chartTable())))];
   return [head('5. 起航：导览',SVG([circleEl(12,12,8,1.2),circleEl(12,12,2,1),[0,1,2,3,4,5,6,7].map(i=>{const t=i*Math.PI/4;return inkEl([[12+Math.cos(t)*2,12+Math.sin(t)*2],[12+Math.cos(t)*11,12+Math.sin(t)*11]],1);})],24,24)),
-   h('div',{class:'ob-tour-line'},SCENES.map(([,scene,name],i)=>[i?h('i',null,'·'):null,h('span',null,hand.textEl(name,{size:17}),h('small',null,scene))])),
-   h('button',{class:'ob-go hand-pill','data-ob':'tour'},'开始导览'),h('p',{class:'ob-small'},'先从星空一路驶到海底，再逐页介绍每一层怎么用；按 Esc 随时结束。'),h('div',{class:'ob-art is-small'},art(VA.harbor()))];}
+   h('div',{class:'ob-tour-line'},stops().map(([,scene,name],i)=>[i?h('i',null,'·'):null,h('span',null,hand.textEl(name,{size:17}),h('small',null,scene))])),
+   h('button',{class:'ob-go hand-pill','data-ob':'tour'},'开始导览'),h('p',{class:'ob-small'},stops().length>1?`先从${stops()[0][1]}一路驶到${stops().at(-1)![1]}，再逐页介绍每一层怎么用；按 Esc 随时结束。`:'介绍这一页怎么用；按 Esc 随时结束。'),h('div',{class:'ob-art is-small'},art(VA.harbor()))];}
  // R37：海图页的 AI 服务（第 3 步开着 AI 助手时出现）
  // 0.3：经 ACP 接入的各家预设（0.9.1 起含 CodeBuddy、DeepSeek Harness），各做一次握手（只握手，不开会话）；找不到时给出安装命令
  const AI_IDS=PROVIDERS.filter(id=>id!=='custom');
@@ -178,19 +183,19 @@ export function createOnboarding({view, plugin, hand}: {view: CompassView; plugi
   const z=plugin.zotero?.();if(z?.installed){local().zotero={...(local().zotero||{folder:''}),on:cur().zotero};await plugin.syncZotero?.();if(cur().zotero&&z.folders.length)w.push([`接入了 Zotero 文献（${z.folders.join('、')}/）`,null]);}
   {const O=cur();w.push(['这台设备：配色、过场、打开时停在'+(O.ai?`，AI 助手开（${name}，${AI_PERM.find(x=>x[0]===O.aiPerm)?.[1]}${O.aiAttach?'，自动附带当前页':''}）`:'，AI 助手关'),null]);}
   local().onboarded=true;local().version=plugin.manifest?.version||null;await plugin.saveSettings();view.applyDevice?.();plugin.refreshAI();cur().writes=w;}
- async function startTour(){await applyAll();close();const fast=!moving()||motion()==='off';
-  const hint=within(root.ownerDocument,()=>h('div',{class:'tour-hint',role:'status'},'正在从星空驶向海底 · ',h('kbd',null,'Esc'),' 跳过'));root.appendChild(hint);
-  const t: Tour={phase:'fly',i:0,timer:undefined,hint,card:null,hover:false,end:()=>endTour(),next:()=>introStep(t.i+1),prev:()=>introStep(Math.max(0,t.i-1))};tour=t;
-  const fly=(k: number)=>{if(!tour||tour.phase!=='fly')return;if(k>=SCENES.length){tour.hint?.remove();tour.hint=null;introStep(0);return;}navigate(SCENES[k][0]);tour.timer=window.setTimeout(()=>fly(k+1),fast?450:2500);};
+ async function startTour(){await applyAll();close();const fast=!moving()||motion()==='off',S=stops();
+  const hint=within(root.ownerDocument,()=>h('div',{class:'tour-hint',role:'status'},S.length>1?`正在从${S[0][1]}驶向${S.at(-1)![1]} · `:`正在前往${S[0][1]} · `,h('kbd',null,'Esc'),' 跳过'));root.appendChild(hint);
+  const t: Tour={stops:S,phase:'fly',i:0,timer:undefined,hint,card:null,hover:false,end:()=>endTour(),next:()=>introStep(t.i+1),prev:()=>introStep(Math.max(0,t.i-1))};tour=t;
+  const fly=(k: number)=>{if(!tour||tour.phase!=='fly')return;if(k>=S.length){tour.hint?.remove();tour.hint=null;introStep(0);return;}navigate(S[k][0]);tour.timer=window.setTimeout(()=>fly(k+1),fast?450:2500);};
   fly(0);}
  // 逐页介绍：第 n 页（越界就收尾）
- function introStep(n: number){if(!tour)return;window.clearTimeout(tour.timer);if(n>=SCENES.length){endTour();return;}tour.phase='intro';tour.i=n;const[id,scene,name]=SCENES[n],t=TOUR[id];
+ function introStep(n: number){if(!tour)return;window.clearTimeout(tour.timer);const S=tour.stops;if(n>=S.length){endTour();return;}tour.phase='intro';tour.i=n;const[id,scene,name]=S[n],t=TOUR[id];
   navigate(id);showHelp?.();
   let c=tour.card;if(!c){const card=within(root.ownerDocument,()=>h('section',{class:'tour-card hand-panel',role:'dialog','aria-label':'导览'}));c=card;root.appendChild(card);
    card.addEventListener('pointerenter',()=>{if(tour)tour.hover=true;card.classList.add('is-paused');});card.addEventListener('pointerleave',()=>{if(!tour)return;tour.hover=false;card.classList.remove('is-paused');arm();});tour.card=card;}
   c.dataset.page=id;
-  setNodes(c,()=>[h('p',{class:'tour-count mono'},`${n+1} / ${SCENES.length}`),h('h3',null,hand.textEl(name,{size:22}),h('small',null,scene)),h('p',{class:'tour-what'},t.what),h('ul',null,t.how.map(x=>h('li',null,x))),
-   h('div',{class:'tour-bar'},h('i',{style:`--tour-ms:${INTRO_MS}ms`})),h('div',{class:'tour-actions'},h('button',{class:'ob-link','data-ob':'tour-end'},'结束导览'),h('span',null,n?h('button',{class:'ob-btn hand-pill','data-ob':'tour-prev'},'上一页'):null,h('button',{class:'ob-btn hand-pill','data-ob':'tour-next'},n===SCENES.length-1?'完成':'下一页')))]);
+  setNodes(c,()=>[h('p',{class:'tour-count mono'},`${n+1} / ${S.length}`),h('h3',null,hand.textEl(name,{size:22}),h('small',null,scene)),h('p',{class:'tour-what'},t.what),h('ul',null,t.how.map(x=>h('li',null,x))),
+   h('div',{class:'tour-bar'},h('i',{style:`--tour-ms:${INTRO_MS}ms`})),h('div',{class:'tour-actions'},h('button',{class:'ob-link','data-ob':'tour-end'},'结束导览'),h('span',null,n?h('button',{class:'ob-btn hand-pill','data-ob':'tour-prev'},'上一页'):null,h('button',{class:'ob-btn hand-pill','data-ob':'tour-next'},n===S.length-1?'完成':'下一页')))]);
   c.classList.remove('is-paused');void c.offsetWidth;place(c);onFrames?.();arm();
   // 说明箭头在纸里，过场时随纸滑动；等过场结束（最多 760ms）再按箭头的最终位置选一次
   const me=tour,card=c;window.setTimeout(()=>{if(tour===me&&tour.card===card&&card.dataset.page===id)place(card);},760);}
@@ -202,13 +207,15 @@ export function createOnboarding({view, plugin, hand}: {view: CompassView; plugi
   const best=spots.map((s): [[number, number], number]=>[s,cost(s)]).sort((a,b)=>a[1]-b[1])[0][0];Object.assign(c.style,{left:best[0]+'px',top:best[1]+'px',right:'auto',bottom:'auto'});}
  const INTRO_MS=9000;
  function arm(){if(!tour||tour.phase!=='intro')return;window.clearTimeout(tour.timer);if(tour.card?.matches(':hover')){tour.hover=true;tour.card.classList.add('is-paused');}if(tour.hover)return;const bar=tour.card?.querySelector<HTMLElement>('.tour-bar i');if(bar){bar.classList.add('tl-restart');void bar.offsetWidth;bar.classList.remove('tl-restart');}tour.timer=window.setTimeout(()=>{if(!tour)return;if(tour.card?.matches(':hover')){tour.hover=true;tour.card.classList.add('is-paused');return;}tour.next();},INTRO_MS);}
- function endTour(){if(!tour)return;window.clearTimeout(tour.timer);tour.hint?.remove();tour.card?.remove();tour=null;navigate('today');finale();local().onboarded=true;void plugin.saveSettings();}
+ // 只收起导览，不换页、不出完成卡（打开设置、别处改了可见的页时）
+ function stopTour(){if(!tour)return;window.clearTimeout(tour.timer);tour.hint?.remove();tour.card?.remove();tour=null;view.toggleHelp(false);}
+ function endTour(){if(!tour)return;stopTour();navigate('today');finale();local().onboarded=true;void plugin.saveSettings();}
  // 收尾：完成卡停留约 6 秒后淡出（鼠标停在卡上会等）
  const FINALE_MS=4000;
  function finale(){root.querySelector('.ob-slip')?.remove();const w=state?.writes||[];
   insertNodes(root.querySelector('#sheet')!,'beforeend',()=>h('div',{class:'ob-slip ob-finale hand-popup',role:'status'},h('h3',{class:'ob-finale-title'},hand.textEl('准备好了，起航',{size:22})),
    w.length?[h('p',null,'这次写入了：'),h('ul',null,w.map(([x,p])=>h('li',null,p?h('button',{'data-ob':`open|${p}`},x):h('span',null,x))))]:h('p',null,'这次什么也没有写入。'),
-   h('p',{class:'ob-finale-keys'},'左侧栏在八层之间切换 · 左下舵轮是设置 · 指引页可以请 AI 帮忙')));
+   h('p',{class:'ob-finale-keys'},[stops().length>1?`左侧栏在${LAYERS[stops().length]}层之间切换`:'','左下舵轮是设置',stops().some(([id])=>id==='ai')?'指引页可以请 AI 帮忙':''].filter(Boolean).join(' · '))));
   onFrames?.();const el=root.querySelector<HTMLElement>('.ob-finale')!;let left=FINALE_MS,t0=performance.now(),hold=false,timer=0;
   const go=()=>{timer=window.setTimeout(()=>{if(!el.isConnected)return;el.classList.add('is-leaving');window.setTimeout(()=>el.remove(),800);},left);};
   el.addEventListener('pointerenter',()=>{hold=true;window.clearTimeout(timer);left=Math.max(1200,left-(performance.now()-t0));el.classList.remove('is-leaving');});
@@ -243,4 +250,4 @@ export function createOnboarding({view, plugin, hand}: {view: CompassView; plugi
   const done: string[]=[];for(const [p,text] of Object.entries(EXAMPLES)){const path=move(p);if(plugin.writer.exists?.(path))continue;if(path===CONFIG&&plugin.writer.exists?.(CONFIG))continue;await plugin.writer.create(path,move(text));if(path!==CONFIG)done.push(path);}
   local().examples=[...(local().examples||[]),...done];local().examplesAsked=false;plugin.index.setExamples(local().examples);await plugin.saveSettings();return done.length;}
  const isOpen=()=>!!root.querySelector('.onboarding');
- return{open,close,click,submit,key,isOpen,get touring(){return !!tour;}};}
+ return{open,close(){stopTour();close();},stopTour,click,submit,key,isOpen,get touring(){return !!tour;}};}

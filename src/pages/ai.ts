@@ -150,6 +150,8 @@ export function createAI({core, r12Art, view}: {core: AICore; r12Art: R12Art; vi
     notice(){ renderMigrationNotice(); },
     /** 疑似问题批 F3：设置 › 指引 › 上下文 里列出的 MCP 服务（controller 握手时记下的） */
     mcp(){ return controller.mcp(); },
+    /** 指引页被隐藏：停下正在进行的对话 */
+    stop(){ controller.stop(); },
     close(){ controller.close(); if (HOST.ai === controller) HOST.ai = null; },
   };
 }

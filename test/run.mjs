@@ -1,4 +1,4 @@
-// npm test 的入口：40 个纯 Node 检查（不需要浏览器、不需要本地服务），逐个跑，任何一个失败就整体失败。
+// npm test 的入口：43 个纯 Node 检查（不需要浏览器、不需要本地服务），逐个跑，任何一个失败就整体失败。
 // 检查直接 import src/ 的 .ts（Node 的类型剥离，需要 Node 22.18+ / 24）。都以仓库根为工作目录：node test/run.mjs，或单跑 node test/check-xxx.mjs。
 // 浏览器检查与真实 Obsidian 检查不在这里（私有工具，不随公开仓库发布）。
 import {spawnSync} from 'node:child_process';
@@ -11,16 +11,19 @@ const CHECKS = [
   'check-frontmatter.mjs',  // 属性块切分、CRLF（P1-1）
   'check-persist.mjs',      // 写回：配置快照、部分失败重试、跨午夜（P2-1）、显式删除（P2-10）
   'check-link-merge.mjs',   // 链接列表按差量写回：认得出的与整组写回相同，认不出的原样留着
+  'check-new-links.mjs',    // 刚新建或改名、通知还没到的条目：所有关联一律按实际文件名写链接
   'check-complete.mjs',     // 完成任务的变更，今日页与任务页一致（P1-2）
   'check-model.mjs',        // 笔记 → 数据
   'check-ical.mjs',         // iCal 解析与展开（fixtures/test.ics）
   'check-ai-policy.mjs',    // AI 权限逻辑
   'check-ai-read-path.mjs', // AI 代读文件不越出仓库：仓库外先问或拒绝，fs 只读按仓库根解析好的位置
   'check-ai-claude-read.mjs', // Claude 的读取、搜索与命令：规则一律来问插件，插件按当时的名单与实际位置判断；其他代理不变
-  'check-ai-claude-mode.mjs', // Claude 只在每次都问的模式里工作：开、续、载入后和发话前切换并核对，切不成就不发；每种工具在三档下的结果
+  'check-ai-claude-mode.mjs', // Claude 只在每次都问的模式里工作：开、续、载入后和发话前切换并核对，切不成就不发；每种工具在三档下的结果；自己写的同名子代理，读定义的范围和上限；其他几家切不成时照常开始、一直提醒
+  'check-ai-version.mjs', // 接入程序的版本提醒：安装命令写明测过或试连过的版本，旧的、没测过的各提一次、能关掉；版本变了模型清单自动重读
   'check-ai-real-path.mjs', // 代理读写按写的位置和磁盘上的实际位置（链接、目录联接、短文件名）各判一次，取更严的
-  'check-ai-multi-file.mjs', // 一次权限请求里的每个文件都判断，取最严的；六家代理的写法、只带编号的请求、等确认时换了位置
-  'check-ai-card.mjs',      // 确认卡片：写明“这次对话都允许”会放行哪些文件夹；几个文件时全部列出
+  'check-ai-multi-file.mjs', // 一次权限请求里的每个文件都判断，取最严的；六家代理的写法、只带编号的请求、等确认时换了位置或命令
+  'check-ai-card.mjs',      // 确认卡片：写明“这次对话都允许”会放行哪些文件夹；几个文件、几条命令时全部列出
+  'check-ai-scroll.mjs',    // 对话区停在哪里：停在底部时新卡片的按钮总在眼前（整页重画、换页、改窗口大小、搬进弹出窗口之后也一样），翻看时不被拉走，刚挪过来的按钮点了不算，重开旧对话后新卡片点得动
   'check-ai-agy.mjs',       // Antigravity（agy acp）预设、路径兜底、未登录透出、思考档映射、工具兜底与切源缓存清理
   'check-ai-markdown.mjs',  // AI 回答渲染（P2-3）
   'check-guidance-flags.mjs', // 指引页旗子分页与居中挂点（issue #3）

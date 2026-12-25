@@ -1,6 +1,6 @@
 // 还没写成笔记的新条目（任务、项目、人物、目标）：动笔之前把整条存在这台设备上（Obsidian 的本机存储，每个仓库各一份），写成了才删；不进笔记、不进 data.json。
 // 没写成就关掉的，重开时由 ui/unwritten.ts 列出来，使用者点「写入」才写，不自动补写。
-import {FOLDERS, linkName} from './index.ts';
+import {FOLDERS} from './index.ts';
 import {splitFm} from './frontmatter.ts';
 import {applyFm, BLANK, bodyText, cleanName, fits, newBody} from './persist.ts';
 import type {BodyParts} from './persist.ts';
@@ -51,7 +51,7 @@ export function createUnwritten(store: Store, writer: Writer, parse: (yaml: stri
   function wanted(x: Unwritten, all: Map<string, Unwritten>): Frontmatter{
     const raw = {...x.fm}, fm: Frontmatter = {};
     for (const [k, ids] of Object.entries(x.to ?? {})) {
-      const list = Array.isArray(raw[k]) ? raw[k] as unknown[] : [raw[k]], out = list.flatMap((t, i) => { const id = ids[i]; return !id ? [t] : !id.includes('/') ? all.has(id) ? [t] : [] : here(id) && linkName(t) !== baseOf(id) ? [`[[${baseOf(id)}]]`] : [t]; });
+      const list = Array.isArray(raw[k]) ? raw[k] as unknown[] : [raw[k]], out = list.flatMap((t, i) => { const id = ids[i]; return !id ? [t] : !id.includes('/') ? all.has(id) ? [t] : [] : here(id) ? [`[[${baseOf(id)}]]`] : [t]; });
       raw[k] = Array.isArray(raw[k]) ? out : out[0] ?? null;
     }
     applyFm(fm, raw, {}); return fm;

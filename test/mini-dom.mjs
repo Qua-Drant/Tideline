@@ -232,6 +232,8 @@ class MiniElement extends MiniNode {
   select() {}
   setSelectionRange() {}
   scrollIntoView() { this._scrolled = (this._scrolled || 0) + 1; }
+  /** Obsidian 加在元素上的：搬到别的窗口时叫一声。这里只有一个窗口，不会叫 */
+  onWindowMigrated() { return () => {}; }
   cloneNode(deep = false) {
     const copy = new MiniElement(this.localName, this.ownerDocument);
     for (const [k, v] of this._attrs) copy.setAttribute(k, v);

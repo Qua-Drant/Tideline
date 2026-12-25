@@ -41,9 +41,11 @@ interface AnswerItem { role: 'ai'; model: string; text: string; tools: ToolRow[]
 interface CardItem {
   role: 'card'; id: number; kind: 'write' | 'read' | 'shell' | 'other'; title: string;
   tool?: string; input?: ToolInput; reason?: string; answer?: string; doneText?: string; resolve?: (a: AskAnswer) => void;
-  isNew?: boolean; diff?: Diff; path?: string; paths?: (string | null)[]; folders?: string[]; command?: string;
+  isNew?: boolean; diff?: Diff; path?: string; paths?: (string | null)[]; folders?: string[];
   /** 不止一个文件时逐个列出；没有 diff 的是看不到改动内容。patch：改动只写在补丁文本里 */
   files?: CardFile[]; patch?: string;
+  /** 要运行的命令，写明过的都在；空的是一条也没有写明。卡片问的是别的、但同一次请求还要运行命令时也有。said 是代理写的标题 */
+  commands?: string[]; said?: string;
 }
 interface CardFile { path: string; isNew?: boolean; diff?: Diff }
 type Diff = {rows: DiffRow[]; added: number; removed: number};
@@ -59,10 +61,15 @@ interface Conv {
   id: string; d: ChatModel; ref: ThreadMsg[]; items: ConvItem[]; title: string; created: number; updated: number;
   sessionId: string | null; resumeAt: string | null; model: string; label: string; providerId?: string | null;
   effort: string; mode: PermissionMode; mentions: Set<string>; busy: boolean; session: AcpSession | null; current: AnswerItem | null;
-  toEnd?: boolean; lastAssistant?: string | null;
+  /** 跟着最新的走：停在底部时是 true，往上翻过就是 false；没有的是还没画过。top 是对话区上次停的位置。past：自己往下滚过了还在等回答的卡片，不再为它停下 */
+  follow?: boolean; top?: number; past?: boolean; lastAssistant?: string | null;
+  /** 发出去还没结束的各句（send 的返回值）：可能连发了两句，都结束了才不忙 */
+  waiting: Set<string>;
+  /** 没能让哪一家用“改动先问”的模式：对话顶上一直写着，切成了或换了一家才收起 */
+  unasked?: string | null;
 }
 /** 存在本机的一段对话 */
-interface SavedConv extends Omit<Conv, 'd' | 'ref' | 'mentions' | 'busy' | 'session' | 'current'> { mentions: string[] }
+interface SavedConv extends Omit<Conv, 'd' | 'ref' | 'mentions' | 'busy' | 'session' | 'current' | 'waiting'> { mentions: string[] }
 interface McpInfo { name: string; status: string }
 /** 会话发来的事件：types.ts 的 SessionEvent，外加假 Claude 的 assistant-id 与旧供应商的 stderr */
 type CtlEvent = SessionEvent | {type: 'assistant-id'; uuid: string} | {type: 'stderr'; text: string; code?: string; provider?: ResolvedProvider};
@@ -87,9 +94,10 @@ const preText = (s: string) => { const t = T(s); return t.startsWith('\n') ? t.s
 function findLast<T, S extends T>(list: readonly T[], test: (x: T) => x is S): S | undefined { for (let i = list.length - 1; i >= 0; i--) { const x = list[i]; if (test(x)) return x; } return undefined; }
 const same = (a: Sig, b: Sig): boolean => a.length === b.length && a.every((x, i) => x === b[i] || (Array.isArray(x) && Array.isArray(b[i]) && same(x as Sig, b[i] as Sig)));
 
-export function createAIController({view, plugin, provider}: {view: CompassView; plugin: CompassPlugin; provider: AIProviderFactory}){
+/** connected：开对话时握手成功了（界面据此更新版本提醒） */
+export function createAIController({view, plugin, provider, connected}: {view: CompassView; plugin: CompassPlugin; provider: AIProviderFactory; connected?: () => void}){
   const root = view.root, $ = <E extends Element = HTMLElement>(s: string) => root.querySelector<E>(s);
-  let conv: Conv | null = null, renderQueued = false, cardSeq = 0, panel = false, cmdGen = 0, commandsCache: Promise<{name: string; description?: string; argumentHint?: string}[]> | {name: string; description?: string; argumentHint?: string}[] | null = null, mcpCache: McpInfo[] | null = null, saveTimer = 0;
+  let conv: Conv | null = null, queuedIn: Window | null = null, cardSeq = 0, panel = false, cmdGen = 0, commandsCache: Promise<{name: string; description?: string; argumentHint?: string}[]> | {name: string; description?: string; argumentHint?: string}[] | null = null, mcpCache: McpInfo[] | null = null, saveTimer = 0;
   // 上次画对话区用到的签名与节点（只记当前这段对话；换了对话或走原型的简单列表时作废）
   let drawn: {conv: Conv; sigs: Sig[]; nodes: (Element | null)[]; busySig: Sig | null; busy: Element | null} | null = null;
   // 顶部两个开关上次写的文字（按开关所在的那个 .ai-switches 记；原型重画顶部后是新的一格，自然重写）
@@ -145,7 +153,7 @@ export function createAIController({view, plugin, provider}: {view: CompassView;
     // 回退到一句不剩的对话：从列表里拿掉
     if (!c.items.some(x => x.role === 'user')) { const all = loadAll(); if (all.some(x => x.id === c.id)) try { plugin.localStore.save(STORE, all.filter(x => x.id !== c.id)); } catch { /* 本机存储写不进去：这次不存 */ } return; }
     if (!keepUpdated) c.updated = Date.now();
-    const plain: SavedConv = {id: c.id, title: c.title, created: c.created, updated: c.updated, sessionId: c.sessionId, resumeAt: c.resumeAt || null, model: c.model, label: c.label, providerId: c.providerId || null, effort: c.effort, mode: c.mode, mentions: [...c.mentions],
+    const plain: SavedConv = {id: c.id, title: c.title, created: c.created, updated: c.updated, sessionId: c.sessionId, resumeAt: c.resumeAt || null, model: c.model, label: c.label, providerId: c.providerId || null, effort: c.effort, mode: c.mode, unasked: c.unasked || null, mentions: [...c.mentions],
       items: c.items.map((x): ConvItem => x.role === 'card' ? {role: 'card', id: x.id, kind: x.kind, title: x.title, answer: x.answer || 'deny', doneText: x.doneText || `没有回答：${x.title}`} : x.role === 'ai' ? {role: 'ai', model: x.model, text: x.text, tools: x.tools.map(t => ({...t, state: t.state === 'running' ? 'failed' : t.state})), meta: x.meta, cont: x.cont} : {...x})};
     const all = loadAll().filter(x => x.id !== c.id); all.unshift(plain);
     try { plugin.localStore.save(STORE, all.slice(0, KEEP)); } catch { /* 本机存储写不进去：这次不存 */ }
@@ -174,8 +182,12 @@ export function createAIController({view, plugin, provider}: {view: CompassView;
     return h('div', {class: 'ai-error', role: 'alert'}, h('p', null, T(m.text)),
       m.command ? [h('code', null, T(m.command)), h('button', {class: 'text-button', 'data-ai': 'copy', 'data-text': A(m.command)}, '复制')] : null);
   }
+  // 没能让这一家用“改动先问”的模式：固定在对话区顶上，不随消息滚走
+  const unaskedEl = (name: string) => h('div', {class: 'ai-unasked', role: 'alert'}, h('strong', null, T(`${name} 改笔记或运行命令前，可能不会先问你。`)), h('small', null, T(`没能确认它在“改动先问”的模式里，对话照常进行。可以更新 ${name} 的程序，或者换一家。`)));
   // 认不出的工具：照样写出它的参数，太长时截断并写明；文件名另外全部列出
   const otherText = (c: CardItem) => { const s = JSON.stringify(c.input, null, 1); return s === '{}' ? '' : s.length > 600 ? s.slice(0, 600) + '…（后面还有）' : s; };
+  // 几条命令各占一框；一条也没有写明时不留空框，写一句话
+  const runsEl = (all: string[], one: string, many: string, none: string): Child => [all.length ? all.length > 1 ? h('small', null, many) : one ? h('small', null, one) : null : h('small', null, T(none)), all.map(x => h('pre', {class: 'ai-command'}, preText(x)))];
   function cardEl(c: CardItem){
     if (c.answer) return doneEl(c.doneText);
     const b = (a: string, label: string, primary?: boolean) => h('button', {class: primary ? 'outline' : 'text-button', 'data-ai-card': c.id, 'data-answer': a}, label);
@@ -197,11 +209,12 @@ export function createAIController({view, plugin, provider}: {view: CompassView;
       const paths = c.paths || [], more = (c.folders || []).filter(f => !paths.some(p => (p || '').replace(/\/$/, '') === f.replace(/\/$/, '')));
       body = [h('ul', {class: 'ai-paths'}, paths.map(p => h('li', null, T(p || '整个仓库')))), more.length ? h('small', null, '选“这次对话都允许”会放行：', T(more.join('、'))) : null];
       buttons = [b('once', '允许这一次', true), c.folders?.length ? b('session', '这次对话都允许') : null, b('deny', '拒绝')];
-    } else if (c.kind === 'shell') { body = h('pre', {class: 'ai-command'}, preText(c.command ?? '')); buttons = [b('once', '运行', true), b('deny', '不运行')]; }
+    } else if (c.kind === 'shell') {
+      body = [runsEl(c.commands || [], '', '同一次请求先后写了几条不同的命令，实际运行的可能是其中任何一条：', '代理没有写明要运行什么命令' + (c.said ? `，只写了标题：“${c.said}”` : '')), c.files?.length ? [h('small', null, '同一次请求还提到这些位置：'), h('ul', {class: 'ai-paths'}, c.files.map(f => h('li', null, T(f.path || '整个仓库'))))] : null]; buttons = [b('once', '运行', true), b('deny', '不运行')]; }
     else { const text = otherText(c); body = [c.files ? h('ul', {class: 'ai-paths'}, c.files.map(f => h('li', null, T(f.path || '整个仓库')))) : null, text ? h('pre', {class: 'ai-command'}, preText(text)) : null]; buttons = [b('once', '允许', true), b('deny', '拒绝')]; }
     return h('div', {class: 'ai-card', 'data-card': c.id},
       h('div', {class: 'ai-card-head'}, h('strong', null, T(c.title)), c.reason ? h('small', null, T(c.reason)) : null),
-      body, h('div', {class: 'ai-card-actions'}, buttons));
+      body, c.kind !== 'shell' && c.commands ? runsEl(c.commands, '同一次请求还要运行命令：', '同一次请求还要运行命令，先后写了几条不同的，实际运行的可能是其中任何一条：', '同一次请求还要运行命令，但没有写明是什么命令') : null, h('div', {class: 'ai-card-actions'}, buttons));
   }
   function rewindEl(r: RewindItem, rels: string[]){
     const body: Child = r.checking ? h('small', null, '正在查这之后改过哪些文件…') : r.error ? h('small', null, T(r.error))
@@ -217,7 +230,7 @@ export function createAIController({view, plugin, provider}: {view: CompassView;
     switch (m.role) {
       case 'user': return ['user', i, !busy && rewindable, m.text, m.mentions ? [...m.mentions] : null];
       case 'ai': return ['ai', m.cont, m.model, m.text, m.meta, m.tools.map(t => [t.state, t.detail, t.label])];
-      case 'card': return m.answer ? ['done', m.doneText] : ['card', m.id, m.kind, m.title, m.reason, m.diff, m.isNew, m.paths ? [...m.paths] : null, m.folders ? [...m.folders] : null, m.command, m.kind === 'other' ? otherText(m) : null, m.files, m.patch];
+      case 'card': return m.answer ? ['done', m.doneText] : ['card', m.id, m.kind, m.title, m.reason, m.diff, m.isNew, m.paths ? [...m.paths] : null, m.folders ? [...m.folders] : null, m.commands ? [...m.commands] : null, m.said, m.kind === 'other' ? otherText(m) : null, m.files, m.patch];
       case 'rewind': return ['rewind', m.at, m.text, m.checking, m.error, (m.files || []).map(rel), m.stats ? [m.stats.insertions, m.stats.deletions] : null];
       case 'note': return ['note', m.text];
       case 'error': return ['error', m.text, m.command];
@@ -258,16 +271,65 @@ export function createAIController({view, plugin, provider}: {view: CompassView;
     let ref = el.firstChild;
     for (const n of nodes) { if (n === ref) { ref = ref.nextSibling; continue; } el.insertBefore(n, ref); }
   }
+  // “可能不会先问你”放在对话区外面、上方：不跟着滚，也不盖住卡片。看着这一段对话时才有；同一段里一直是同一个节点，读屏只念一次
+  let warned: {conv: Conv; name: string; el: HTMLElement} | null = null;
+  function warn(){
+    const c = conv, el = thread(), name = el && c && c.ref === c.d.ai.thread ? c.unasked || null : null, box = $('.ai-window');
+    if (!name || warned?.conv !== c || warned.name !== name) { warned?.el.remove(); warned = null; }
+    if (name && box && !warned) { const x = within(box.ownerDocument, () => unaskedEl(name)); warned = {conv: c!, name, el: x}; box.insertBefore(x, box.querySelector('.native-workspace')); }
+    box?.classList.toggle('warned', !!warned);
+  }
   // 画对话区。手绘框（view.frames）只画露在外面的元素：对话区不在版面上时（别的页）沿用的节点上会留着旧框，所以这时不沿用
   function draw(el: HTMLElement, d: ChatModel, reuse: boolean){
     sync(el, within(el.ownerDocument, () => threadNodes(d, reuse && el.getClientRects().length > 0)));
   }
-  // 流式回答时只重画对话区，一帧一次；停在底部时跟着滚
+  // 流式回答时只重画对话区，一帧一次；停在底部时跟着滚。排在对话区所在的窗口里；窗口换了，旧窗口里排着的那次不算
   function refresh(){
-    if (renderQueued) return; renderQueued = true;
-    window.requestAnimationFrame(() => { renderQueued = false; const el = $('#native-content .native-thread'); if (!el || !conv) return;
-      const atEnd = conv.toEnd || el.scrollHeight - el.clientHeight - el.scrollTop < 40; conv.toEnd = false; draw(el, conv.d, true); if (atEnd) el.scrollTop = el.scrollHeight; decorate(); view.frames(); });
+    const win = root.ownerDocument.defaultView ?? window; if (queuedIn === win) return; queuedIn = win;
+    win.requestAnimationFrame(() => { if (queuedIn !== win) return; queuedIn = null; const el = thread(); if (!el || !conv) return; draw(el, conv.d, true); warn(); place(); decorate(); view.frames(); });
   }
+
+  // —— 对话区停在哪里 ——
+  // 整页重画（发送、换页动画结束、数据变了）会换上一个新的对话区，从顶上开始；露在别的页时对话区没有版面。所以跟不跟着走记在对话上，不看这一刻离底部多远
+  const thread = () => $('#native-content .native-thread'), left = (el: HTMLElement) => el.scrollHeight - el.clientHeight - el.scrollTop, sizeOf = (el: HTMLElement) => `${el.clientWidth}|${el.clientHeight}`;
+  let placed: HTMLElement | null = null, placedIn: Document | null = null, size = '', ro: ResizeObserver | null = null;
+  /** 每张等你回答的卡片：按钮现在的高低，和它上次出现或挪动的时刻 */
+  let spots = new Map<string, {top: number; at: number}>();
+  const waitingCards = (el: HTMLElement) => [...el.querySelectorAll<HTMLElement>('.ai-card:not(.done)')], idOf = (card: HTMLElement) => card.dataset.card ?? '';
+  // byUser：人自己滚的，按钮跟着动不算挪位
+  function note(cards: HTMLElement[], byUser = false){
+    const now = performance.now();
+    spots = new Map(cards.map(x => { const id = idOf(x), top = x.querySelector('.ai-card-actions')!.getBoundingClientRect().top, was = spots.get(id); return [id, {top, at: was && (byUser || Math.abs(top - was.top) <= 2) ? was.at : now}]; }));
+  }
+  /** 滚到哪里，这张卡片正好露全；比对话区高时露出按钮，下面留出“等待你的确认”那一行，对话区矮就少留些 */
+  const showing = (el: HTMLElement, card: HTMLElement) => { const r = card.getBoundingClientRect(), y = el.scrollTop - el.getBoundingClientRect().top, room = el.clientHeight; return r.bottom - r.top <= room ? r.top + y : r.bottom + y + Math.min(72, room / 5) - room; };
+  const beyond = (el: HTMLElement, card?: HTMLElement) => !!card && el.scrollTop > showing(el, card) + 1;
+  /** 画完、换上新的对话区、大小变了、搬了窗口或重新露出来之后：跟着走的停到底部，往上翻过的留在原处 */
+  function place(){
+    const el = thread(), c = conv; if (!el || !c || c.ref !== c.d.ai.thread || !el.clientHeight) return;
+    if (el !== placed || el.ownerDocument !== placedIn) { placed = el; placedIn = el.ownerDocument; el.scrollTop = c.top ?? 0; } // 搬了窗口，滚动位置也会回到顶上
+    c.follow ??= left(el) < 40;
+    const cards = waitingCards(el), last = cards.at(-1), changed = cards.map(idOf).join() !== [...spots.keys()].join();
+    if (changed) c.past = false;
+    // 还在等你回答的卡片，不让后面来的内容顶出去；答完下面那张，就回到上面还没答的
+    if (c.follow) el.scrollTop = Math.min(el.scrollTop + left(el), last && !c.past ? showing(el, last) : Infinity);
+    if (!c.follow && left(el) <= 1) { c.follow = true; c.past = beyond(el, last); } // 翻看时内容变短，收到了底部
+    const resized = size !== sizeOf(el); c.top = el.scrollTop; size = sizeOf(el); note(cards);
+    if (resized || left(el) + el.scrollTop > 6 && !el.dataset.r33More) view.more?.update(); // 刚变得能滚动，或上下的提醒来了、走了、变矮了：让“上面 / 下面还有”的小三角重新认一遍
+    else if (changed) view.more?.paint(); // 卡片多了少了、位置却没变时不会报滚动：“卡片上面还有”照样要重算
+  }
+  // 自己滚的：往下滚到底部附近就接着跟，别的都算在翻看。对话区大小变了时，浏览器会自己挪位置（让眼前还是那一段），那不是人滚的
+  view.registerDomEvent(root, 'scroll', e => {
+    const el = e.target as HTMLElement, c = conv; if (!c || el !== placed || el.ownerDocument !== placedIn || !el.clientHeight) return;
+    if (sizeOf(el) !== size) { place(); return; }
+    const top = el.scrollTop, more = left(el), cards = waitingCards(el);
+    if (top !== c.top) { c.follow = more <= 1 || (top > (c.top ?? 0) && more < 40); c.past = c.follow && beyond(el, cards.at(-1)); c.top = top; }
+    note(cards, true);
+  }, {capture: true, passive: true});
+  /** 盯住对话区的大小。观察器只报自己那个窗口里的元素，所以用对话区所在窗口的 */
+  function watchSize(el: HTMLElement){ ro?.disconnect(); ro = new (el.ownerDocument.defaultView?.ResizeObserver ?? ResizeObserver)(place); ro.observe(el); }
+  // 视图搬进弹出窗口，或搬回来
+  view.register?.(root.onWindowMigrated(() => { const el = thread(); if (!el || !ro) return; watchSize(el); place(); if (queuedIn) refresh(); }));
 
   // —— 顶部：对话列表、存成笔记；权限与思考强度（只改这一段对话）——
   function decorate(){
@@ -314,9 +376,9 @@ export function createAIController({view, plugin, provider}: {view: CompassView;
 
   // —— 会话 ——
   function fresh(d: ChatModel): Conv { return {id: uid(), d, ref: d.ai.thread, items: [], title: '', created: Date.now(), updated: Date.now(), sessionId: null, resumeAt: null, model: d.ai.model || 'Claude', label: d.ai.model,
-    effort: settings().effort, mode: settings().permission, mentions: new Set(), busy: false, session: null, current: null}; }
+    effort: settings().effort, mode: settings().permission, mentions: new Set(), busy: false, waiting: new Set(), session: null, current: null}; }
   function resetRemovedProvider(c: Conv, d: ChatModel, persist: boolean){
-    c.sessionId = null; c.resumeAt = null;
+    c.sessionId = null; c.resumeAt = null; c.unasked = null;
     const target = activeTarget();
     const noteText = target
       ? `原供应商预设已移除，已改用 ${target.name} 开始新会话`
@@ -339,7 +401,7 @@ export function createAIController({view, plugin, provider}: {view: CompassView;
       if ((prevProviderId !== undefined && !hasPreset(prevProviderId)) || isRemovedGeminiLabel(c.label)) resetRemovedProvider(c, d, true);
       const pick = pickOf(c.label || d.ai.model);
       if (!hasPreset(pick.id)) { c.sessionId = null; c.resumeAt = null; return null; }
-      if (!hasPreset(prevProviderId) || prevProviderId !== pick.id) { c.sessionId = null; c.resumeAt = null; }
+      if (!hasPreset(prevProviderId) || prevProviderId !== pick.id) { c.sessionId = null; c.resumeAt = null; c.unasked = null; }
       c.providerId = pick.id;
       const from = stops;
       c.session = provider.create({providerId: pick.id, cwd: vaultRoot(), model: pick.model ?? undefined, effort: c.effort, mode: c.mode, lists: lists(), currentLists: lists, apiKey: plugin.aiApiKey?.(pick.id),
@@ -357,7 +419,7 @@ export function createAIController({view, plugin, provider}: {view: CompassView;
     stops++; void c.session.interrupt(); closeSession();
     for (const x of c.items) if (x.role === 'card' && !x.answer) x.resolve?.('deny');
     if (c.busy) c.items.push({role: 'note', text: '指引页已隐藏，这段对话停在这里'});
-    c.busy = false; c.current = null; refresh(); saveSoon(c);
+    c.waiting.clear(); c.busy = false; c.current = null; refresh(); saveSoon(c);
   }
   function closeSession(){ conv?.session?.close(); if (conv) conv.session = null; commandsCache = null; cmdGen++; }
   // 回答按时间顺序分段：出现卡片时这一段结束，之后的话接在卡片下面（不再重复写模型名）
@@ -365,19 +427,21 @@ export function createAIController({view, plugin, provider}: {view: CompassView;
   function onEvent(c: Conv, e: CtlEvent){
     if (c !== conv) return;
     if (e.type === 'init') { c.model = e.agent ? e.agent + (e.model ? ' · ' + e.model : '') : d2label(e.model) || c.model; if (e.sessionId) c.sessionId = e.sessionId; if (e.mcp) mcpCache = e.mcp as McpInfo[];
+      if (e.version && plugin.aiConnected) { plugin.aiConnected(c.providerId!, e.version); connected?.(); }
       // 记下代理自己报的模型清单，模型菜单下次打开时用它
-      void c.session?.models?.().then(ms => { if (!ms?.length) return; if (plugin.rememberModels) void plugin.rememberModels(c.providerId!, ms); else { plugin.ai.models ??= {}; plugin.ai.models[c.providerId!] = ms; } }); }
+      void c.session?.models?.().then(ms => { if (!ms?.length) return; if (plugin.rememberModels) void plugin.rememberModels(c.providerId!, ms, e.version); else { plugin.ai.models ??= {}; plugin.ai.models[c.providerId!] = ms; } }); }
+    else if (e.type === 'mode') { c.unasked = e.asks ? null : (plugin.aiProviderInfo?.(c.providerId!) || PRESETS[c.providerId!])?.name || '这一家'; saveSoon(c); }
     else if (e.type === 'tool-input') { for (const it of c.items) if (it.role === 'ai') for (const t of it.tools) if (t.id === e.id) { t.label = toolLabel(e.name, e.input, e.title); t.detail = JSON.stringify(e.input).slice(0, 300); } }
     else if (e.type === 'assistant-id') c.lastAssistant = e.uuid;
     else if (e.type === 'delta') { const a = answer(c); a.streaming ??= ''; a.streaming += e.text; a.text = (a.done || '') + a.streaming; }
     else if (e.type === 'text') { const a = answer(c); a.done = (a.done ? a.done + '\n\n' : '') + e.text; a.streaming = ''; a.text = a.done; }
     else if (e.type === 'tool') { const a = answer(c); if (a.tools.some(t => t.id === e.id)) { refresh(); return; } a.tools.push({id: e.id, state: 'running', label: toolLabel(e.name, e.input, e.title), detail: JSON.stringify(e.input).slice(0, 300)}); }
     else if (e.type === 'tool-done') { for (const it of c.items) if (it.role === 'ai') for (const t of it.tools) if (t.id === e.id) t.state = e.error ? 'failed' : 'done'; }
-    else if (e.type === 'result') { c.busy = false; const a = findLast(c.items, (x): x is AnswerItem => x.role === 'ai'); if (a) a.meta = e.ok ? `用时 ${(e.ms / 1000).toFixed(1)} 秒` : ''; if (!e.ok && e.error) error(c, e.error); c.current = null; saveSoon(c); }
-    else if (e.type === 'error') { c.busy = false; error(c, e.message, e); }
-    else if (e.type === 'stderr') { c.busy = false; error(c, e.text, e); }
+    else if (e.type === 'result') { if (e.uuid) c.waiting.delete(e.uuid); else c.waiting.clear(); c.busy = c.waiting.size > 0; const a = findLast(c.items, (x): x is AnswerItem => x.role === 'ai'); if (a) a.meta = e.ok ? `用时 ${(e.ms / 1000).toFixed(1)} 秒` : ''; if (!e.ok && e.error) error(c, e.error); c.current = null; saveSoon(c); }
+    else if (e.type === 'error') { c.waiting.clear(); c.busy = false; error(c, e.message, e); }
+    else if (e.type === 'stderr') { c.waiting.clear(); c.busy = false; error(c, e.text, e); }
     // 代理已经关了：还开着的确认卡片算没有同意
-    else if (e.type === 'closed') { c.busy = false; if (c.session) c.session = null; for (const x of c.items) if (x.role === 'card' && !x.answer) x.resolve?.('deny'); }
+    else if (e.type === 'closed') { c.waiting.clear(); c.busy = false; if (c.session) c.session = null; for (const x of c.items) if (x.role === 'card' && !x.answer) x.resolve?.('deny'); }
     refresh();
   }
   const d2label = (m: string | undefined) => m ? 'Claude · ' + (/opus/i.test(m) ? 'Opus' : /haiku/i.test(m) ? 'Haiku' : /sonnet/i.test(m) ? 'Sonnet' : m) : '';
@@ -393,8 +457,8 @@ export function createAIController({view, plugin, provider}: {view: CompassView;
     return (TOOL_LABEL[name] || KIND_LABEL[name] || name) + (what ? ' ' + String(what).slice(0, 80) : ''); };
 
   // —— 要你确认的事 ——
-  async function askUser(c: Conv, {tool, input, policy, reason, diff, files, title}: AskRequest, stopped: () => boolean): Promise<AskAnswer>{
-    const id = ++cardSeq, p = policy, base = {role: 'card' as const, id, tool, input, reason}, I = input as EditInput;
+  async function askUser(c: Conv, {tool, input, policy, reason, diff, files, title, commands}: AskRequest, stopped: () => boolean): Promise<AskAnswer>{
+    const id = ++cardSeq, p = policy, base = {role: 'card' as const, id, tool, input, reason, commands: (commands ?? (p.kind === 'shell' ? [String(input.command || '')] : undefined))?.filter(x => x.trim())}, I = input as EditInput;
     let cardData: CardItem;
     // 从参数算出改后的样子；参数里没有改动内容时返回 null
     const applied = (before: string): string | null => {
@@ -413,13 +477,13 @@ export function createAIController({view, plugin, provider}: {view: CompassView;
       cardData = list.length > 1 || !f.diff ? {...base, kind: 'write', title: list.length > 1 ? `改 ${list.length} 个文件` : '改 ' + f.path, files: list, patch: list.some(x => x.diff) ? undefined : [input.input, input.patch].find((x): x is string => typeof x === 'string')}
         : {...base, kind: 'write', title: (f.isNew ? '新建 ' : '改 ') + f.path, isNew: f.isNew, diff: f.diff, path: f.path};
     } else if (p.kind === 'read') cardData = {...base, kind: 'read', title: files && files.length > 1 ? `要读 ${files.length} 处位置` : files ? '要读这个位置' : '要读受保护的位置', paths: files ? files.map(f => f.path) : p.paths || [], folders: p.folders || []};
-    else if (p.kind === 'shell') cardData = {...base, kind: 'shell', title: '运行命令', command: String(input.command || '')};
+    else if (p.kind === 'shell') cardData = {...base, kind: 'shell', title: '运行命令', said: title, files: files?.map(({path}) => ({path}))};
     else cardData = {...base, kind: 'other', title: title || TOOL_LABEL[tool] || tool, files: files?.map(({path}) => ({path}))};
     if (stopped()) return 'deny';
     c.current = null; c.items.push(cardData); refresh();
     const ans = await new Promise<AskAnswer>(res => { cardData.resolve = res; });
     cardData.answer = ans;
-    cardData.doneText = ans === 'deny' ? `没有同意：${cardData.title}` : cardData.kind === 'write' ? `已同意：${cardData.title}${(cardData.files?.length ?? 0) > 1 ? '：' + cardData.files!.map(f => f.path).join('、') : ''}` : cardData.kind === 'shell' ? `已运行：${(cardData.command ?? '').slice(0, 60)}` : `已允许${ans === 'session' ? '（这次对话）' : ''}：${(cardData.paths || []).join('、') || cardData.title}`;
+    cardData.doneText = ans === 'deny' ? `没有同意：${cardData.title}` : cardData.kind === 'write' ? `已同意：${cardData.title}${(cardData.files?.length ?? 0) > 1 ? '：' + cardData.files!.map(f => f.path).join('、') : ''}` : cardData.kind === 'shell' ? `已运行：${(cardData.commands?.join('；') || '没有写明的命令').slice(0, 60)}` : `已允许${ans === 'session' ? '（这次对话）' : ''}：${(cardData.paths || []).join('、') || cardData.title}`;
     refresh(); return ans;
   }
 
@@ -447,7 +511,7 @@ export function createAIController({view, plugin, provider}: {view: CompassView;
     if (!c.title) c.title = text.split(/[\n。！？!?]/)[0].slice(0, 28);
     const after = c.lastAssistant || null, uuid = c.session.send(prompt);
     c.items = c.items.filter(x => x.role !== 'rewind');
-    c.items.push({role: 'user', text, mentions, uuid, after}); c.busy = true; c.current = null;
+    c.items.push({role: 'user', text, mentions, uuid, after}); c.waiting.add(uuid); c.busy = true; c.current = null; c.follow = true;
     refresh(); saveSoon();
   }
   function resolveMentions(text: string): string[]{
@@ -464,7 +528,9 @@ export function createAIController({view, plugin, provider}: {view: CompassView;
     const safeMentions = Array.isArray(saved.mentions) ? saved.mentions.filter((x): x is string => typeof x === 'string') : [];
     const safeTitle = typeof saved.title === 'string' ? saved.title : '';
     d.ai.thread = [{role: 'user', text: safeTitle}]; d.ui.aiView = 'chat'; if (typeof saved.label === 'string' && saved.label) d.ai.model = saved.label;
-    conv = {...fresh(d), ...saved, title: safeTitle, items: safeItems, d, ref: d.ai.thread, mentions: new Set(safeMentions), busy: false, session: null, current: null, lastAssistant: findLast(safeItems, (x): x is UserItem => x.role === 'user')?.after ?? null};
+    // 存下来的卡片带着编号，新卡片接着往后编：编号相同的话，点的会是旧的那张
+    for (const x of safeItems) if (x.role === 'card') cardSeq = Math.max(cardSeq, Number(x.id) || 0);
+    conv = {...fresh(d), ...saved, title: safeTitle, items: safeItems, d, ref: d.ai.thread, mentions: new Set(safeMentions), busy: false, waiting: new Set(), unasked: typeof saved.unasked === 'string' ? saved.unasked : null, session: null, current: null, lastAssistant: findLast(safeItems, (x): x is UserItem => x.role === 'user')?.after ?? null};
     conv.lastAssistant = null; // 接着聊时由会话记录接上，下一句的回退点等新回答来了再记
     if (!hasPreset(saved.providerId) || isRemovedGeminiLabel(saved.label)) resetRemovedProvider(conv, d, true);
     panel = false; view.lower!.ai?.render?.(); refresh();
@@ -473,10 +539,10 @@ export function createAIController({view, plugin, provider}: {view: CompassView;
   async function rewindAsk(at: number){
     if (!conv || conv.busy) return; const u = conv.items[at]; if (!u || u.role !== 'user') return;
     conv.items = conv.items.filter(x => x.role !== 'rewind');
-    const r: RewindItem = {role: 'rewind', at, text: u.text, checking: true}; conv.items.push(r); conv.toEnd = true; refresh();
+    const r: RewindItem = {role: 'rewind', at, text: u.text, checking: true}; conv.items.push(r); conv.follow = true; refresh();
     try { const c = ensure(conv.d); if (!c) throw new Error('当前没有已启用的供应商'); const res = await c.session.rewindFiles(u.uuid, true) as RewindResult | null; r.files = res?.filesChanged || []; r.stats = res; if (res && res.canRewind === false && r.files.length) r.error = res.error || '这一句之前的文件留底找不到了，只能回到对话的这个位置'; }
     catch (e) { r.files = []; r.error = '查不到这之后改过的文件（' + String((e as Error | null)?.message || e).slice(0, 80) + '），只能回到对话的这个位置'; }
-    r.checking = false; conv.toEnd = true; refresh();
+    r.checking = false; conv.follow = true; refresh();
   }
   async function rewindGo(){
     const r = conv?.items.find((x): x is RewindItem => x.role === 'rewind'); if (!conv || !r) return; const u = conv.items[r.at] as UserItem;
@@ -545,7 +611,8 @@ export function createAIController({view, plugin, provider}: {view: CompassView;
     if (panel && !target.closest('.ai-list-panel,[data-ai="list"]')) { panel = false; renderPanel(); }
     const b = target.closest<HTMLElement>('[data-mention],[data-command],[data-ai-card],[data-ai]'); if (!b) return;
     if (b.dataset.mention || b.dataset.command) { pick(b); return; }
-    if (b.dataset.aiCard) { const c = conv?.items.find((x): x is CardItem => x.role === 'card' && String(x.id) === b.dataset.aiCard); c?.resolve?.(b.dataset.answer as AskAnswer); return; }
+    // 这张卡片的按钮刚出现或刚被滚动挪过来的半秒里，鼠标点到的多半不是想点的那个：不算
+    if (b.dataset.aiCard) { if (e.detail && performance.now() - (spots.get(b.dataset.aiCard)?.at ?? -Infinity) < 500) return; const c = conv?.items.find((x): x is CardItem => x.role === 'card' && !x.answer && String(x.id) === b.dataset.aiCard); c?.resolve?.(b.dataset.answer as AskAnswer); return; }
     const a = b.dataset.ai, d = view.lower?.data as ChatModel | null | undefined;
     if (a === 'stop') { void conv?.session?.interrupt(); for (const x of conv?.items || []) if (x.role === 'card' && !x.answer) x.resolve?.('deny'); }
     else if (a === 'copy') { void navigator.clipboard?.writeText(b.dataset.text || ''); view.frame.feedback('已复制'); }
@@ -566,8 +633,8 @@ export function createAIController({view, plugin, provider}: {view: CompassView;
   });
   return {send,
     /** 把对话填进 el（指引页建好的 .native-thread）：整段重建 */
-    threadInto(el: HTMLElement, d: Model){ draw(el, d as ChatModel, false); },
-    decorate, stop, close(){ saveNow(); closeSession(); conv = null; drawn = null; mo.disconnect(); }, get busy(){ return !!conv?.busy; },
+    threadInto(el: HTMLElement, d: Model){ draw(el, d as ChatModel, false); watchSize(el); },
+    warn, decorate, stop, close(){ window.clearTimeout(saveTimer); saveNow(); closeSession(); conv = null; drawn = null; warn(); placed = placedIn = null; spots.clear(); mo.disconnect(); ro?.disconnect(); ro = null; }, get busy(){ return !!conv?.busy; },
     // 疑似问题批 F2：close() 断开了观察器；设置里开关 AI（refreshAI → close）之后由 pages/ai.ts 调这里重新盯住顶部，进指引页时按钮立刻补上。
     // 对同一节点再 observe 只是替换原来的登记，反复开关不会多出回调；回调里先 disconnect 再 decorate，不会因自己插入按钮而循环
     watch(){ watch(); },

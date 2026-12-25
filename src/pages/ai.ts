@@ -8,6 +8,8 @@ import {createAIController} from '../ai/controller.ts';
 import {HOST} from '../host.ts';
 import {h, svg, setNodes} from '../draw/dom.ts';
 import {PRESETS, PROVIDERS, dismissGeminiRemovedNotice} from '../ai/acp.ts';
+import {versionNotice} from '../ai/versions.ts';
+import type {VersionNotice} from '../ai/versions.ts';
 import type {ModelOption, ProviderConf} from '../ai/types.ts';
 import type {AISettings} from '../plugin-types.ts';
 import type {Model, ModelAI} from '../data/types.ts';
@@ -66,6 +68,12 @@ export function aiProviders(plugin: CompassPlugin){
   return out;
 }
 export const providerName = (plugin: CompassPlugin, id: string): string => id === 'custom' ? (plugin.settings.ai?.providers?.custom?.name || '').trim() || PRESETS.custom.name : PRESETS[id]?.name || id;
+// 接入程序的版本提醒（ai/versions.ts）：按最近一次握手报的版本。设置的供应商卡和指引页都用；点了“知道了”，这一版两处都不再提。关着的那家不提
+export const versionNoticeOf = (plugin: CompassPlugin, id: string): VersionNotice | null => { const st = plugin.ai?.status?.[id], conf = plugin.settings.ai?.providers?.[id]; return st?.ok && conf?.on ? versionNotice(plugin.aiProviderInfo(id), providerName(plugin, id), st.version, conf) : null; };
+export function dismissVersionNotice(plugin: CompassPlugin, id: string): boolean{
+  const n = versionNoticeOf(plugin, id), conf = plugin.settings.ai?.providers?.[id]; if (!n || !conf) return false;
+  conf.versionSeen = [...(Array.isArray(conf.versionSeen) ? conf.versionSeen : []), n.key]; return true;
+}
 /** 不经使用者点按、页面自己去探测本机 AI 代理（找命令、ACP 握手）的前提：使用者开启了 AI 助手（1.0.0 起默认关闭）。指引页与首次起航共用 */
 export const aiAutoDetect = (ai: Partial<Pick<AISettings, 'enabled'>> | null | undefined): boolean => ai?.enabled === true;
 // 插件设置 → 原型读的那份 d.settingsR27.ai
@@ -86,7 +94,7 @@ export function createAI({core, r12Art, view}: {core: AICore; r12Art: R12Art; vi
   const d = core.data as AIModel, plugin = view.plugin;
   HOST.aiProviders = () => { const p = aiProviders(plugin); return Object.keys(p).length ? p : {claude: [PRESETS.claude.name, DEFAULT_MODELS.claude]}; };
   syncSettings(d, plugin);
-  const controller = createAIController({view, plugin, provider: plugin.aiProvider});
+  const controller = createAIController({view, plugin, provider: plugin.aiProvider, connected: () => renderMigrationNotice()});
   HOST.ai = controller;
   const guidance = createGuidance({data: d, art: r12Art, announce: core.announce, currentNote: () => plugin.currentNote?.(),
     // 测试工具里的插件替身没有 openSettings / detectAI（真插件都有）：照原来先看有没有
@@ -98,8 +106,11 @@ export function createAI({core, r12Art, view}: {core: AICore; r12Art: R12Art; vi
     if (!el) return;
     const hasAnyOn = Object.keys(aiProviders(plugin)).length > 0;
     const show = !!plugin.settings.ai?.geminiRemovedNotice && !hasAnyOn;
-    el.hidden = !show;
-    if (!show) { setNodes(el, () => []); return; }
+    // 一次只提一家，默认的那家在前
+    const s = plugin.settings.ai, on = s?.enabled ? Object.keys(aiProviders(plugin)) : [], ids = on.includes(s.provider) ? [s.provider, ...on.filter(id => id !== s.provider)] : on, old = ids.find(id => versionNoticeOf(plugin, id)), v = old ? versionNoticeOf(plugin, old) : null;
+    el.hidden = !show && !v;
+    if (!show) { setNodes(el, () => v ? [h('span', {'data-version-notice': old}, v.text, v.command ? h('code', null, v.command) : null), h('span', {class: 'ai-migration-notice-actions'},
+      v.command ? h('button', {type: 'button', class: 'text-button', 'data-ai-notice': 'copy', 'data-text': v.command}, '复制命令') : null, h('button', {type: 'button', class: 'text-button', 'data-ai-notice': 'version', 'data-id': old}, '知道了'))] : []); return; }
     setNodes(el, () => [
       h('span', null, 'Gemini CLI 预设已移除，请启用其他预设或使用自定义。'),
       h('span', {class: 'ai-migration-notice-actions'},
@@ -114,7 +125,8 @@ export function createAI({core, r12Art, view}: {core: AICore; r12Art: R12Art; vi
       if (typeof view.openSettings === 'function') view.openSettings('guidance');
       else if ('openSettings' in plugin) plugin.openSettings('guidance');
       else core.announce('设置在 Obsidian 的“第三方插件 → 潮线”里');
-    } else if (b.dataset.aiNotice === 'dismiss' && dismissGeminiRemovedNotice(plugin.settings.ai)) {
+    } else if (b.dataset.aiNotice === 'copy') { void navigator.clipboard?.writeText(b.dataset.text || ''); view.frame.feedback('已复制：' + b.dataset.text);
+    } else if (b.dataset.aiNotice === 'version' ? dismissVersionNotice(plugin, b.dataset.id || '') : b.dataset.aiNotice === 'dismiss' && dismissGeminiRemovedNotice(plugin.settings.ai)) {
       if (typeof plugin.saveLocal === 'function') { try { plugin.saveLocal(); } catch { /* 本机存储写不进去 */ } }
       else void plugin.saveSettings?.();
       renderMigrationNotice();
@@ -134,6 +146,8 @@ export function createAI({core, r12Art, view}: {core: AICore; r12Art: R12Art; vi
     refresh(){ detected = false; controller.close(); controller.watch(); syncSettings(d, plugin, true); if (d.ui.page === 'ai') { guidance.render(); renderMigrationNotice(); view.drawScenery(); } else renderMigrationNotice(); void detect(); },
     scenery(box: {left: number; top: number}): Part[]{ return r12Art.guidanceV(box); },
     syncScenery(svg: SVGSVGElement, box: {left: number; top: number}): boolean{ return r12Art.guidanceResize(svg, box); },
+    /** 设置里点了“知道了”：指引页上的提醒跟着收起，不动正在进行的对话 */
+    notice(){ renderMigrationNotice(); },
     /** 疑似问题批 F3：设置 › 指引 › 上下文 里列出的 MCP 服务（controller 握手时记下的） */
     mcp(){ return controller.mcp(); },
     /** 指引页被隐藏：停下正在进行的对话 */

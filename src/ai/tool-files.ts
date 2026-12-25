@@ -86,7 +86,7 @@ export function filesOf(tc: AcpToolCall): Pick<ToolRecord, 'paths' | 'diffs' | '
 
 // 各家的工具名（写法同 plain）→ policy.ts 认得的工具名
 const TOOLS = new Map(Object.entries({Read: 'read readfile viewfile readimage notebookread', Glob: 'glob', Grep: 'grep grepsearch findbyname listdir searchfiles', LS: 'ls', Edit: 'edit', MultiEdit: 'multiedit', NotebookEdit: 'notebookedit',
-  Write: 'write writefile writetofile editfile replacefilecontent multireplacefilecontent applypatch deletefile createfile movefile renamefile', Bash: 'bash powershell pwsh runcommand executecommand'}).flatMap(([tool, names]) => names.split(' ').map(n => [n, tool] as const)));
+  Write: 'write writefile writetofile editfile replacefilecontent multireplacefilecontent applypatch deletefile createfile movefile renamefile', Bash: 'bash powershell pwsh shell exec runcommand executecommand shellcommand execcommand runshellcommand'}).flatMap(([tool, names]) => names.split(' ').map(n => [n, tool] as const)));
 export const toolOf = (name: string | undefined): string => TOOLS.get(plain(name || '')) || '';
 /** 工具名或请求的类别（kind）说的是读、搜索、改还是命令；看不出为空 */
 export function claimOf(name: string | undefined, kind?: string): ToolClaim[]{
@@ -96,11 +96,13 @@ export function claimOf(name: string | undefined, kind?: string): ToolClaim[]{
 }
 /** 既能看又能改的编辑工具：看它的 command。还没有 command 时为空 */
 export const editorClaim = (r: {name?: string; title?: string}, raw: AcpRawInput | undefined): ToolClaim[] => [r.name, r.title].includes('str_replace_editor') && raw?.command ? [raw.command === 'view' ? 'read' : 'write'] : [];
+/** 要运行的命令，照代理的几种写法找，写了几处不同的都算；没有写明时为空 */
+export const commandsOf = (raw: AcpRawInput | undefined): string[] => [...new Set([raw?.command, raw?.cmd, raw?.argv, raw?.CommandLine].map((c: unknown) => (Array.isArray(c) ? c.join(' ') : typeof c === 'string' ? c : '').trim()).filter(Boolean))];
 const filled = (raw: AcpRawInput | undefined): AcpRawInput | undefined => raw && Object.keys(raw).length ? raw : undefined;
 // 后一条的参数是前一条的补全：原有的字段都在，值没变
 const completes = (old: AcpRawInput, now: AcpRawInput): boolean => Object.entries(old).every(([k, v]) => JSON.stringify(v) === JSON.stringify(now[k as keyof AcpRawInput]));
 /**
- * 把同一个编号的又一条通知（或请求本身）并进来：说过的类别、文件、搜索范围取并集，其余以后来的为准。
+ * 把同一个编号的又一条通知（或请求本身）并进来：说过的类别、文件、命令、搜索范围取并集，其余以后来的为准。
  * 参数一路只是在补全的（Claude 收完一个字段报一次，先有 pattern、后有 path），搜索范围只看补全后的；有一条改了、少了字段，或换了工具，说过的就都留着
  */
 export function merge(old: ToolRecord | undefined, tc: AcpToolCall): ToolRecord{
@@ -109,6 +111,6 @@ export function merge(old: ToolRecord | undefined, tc: AcpToolCall): ToolRecord{
   const claims = [...(old?.claims || []), ...claimOf(own || (kind ? '' : tc.title), kind), ...names.slice(1).flatMap(n => claimOf(n)), ...editorClaim({name, title}, raw), ...(now.diffs.length ? ['write' as const] : [])];
   const base = raw && [raw.path, raw.SearchPath, raw.DirectoryPath, raw.directory, raw.dir, raw.Path].find(given) || '', tool = toolOf(name || (kind ? '' : title)), search = raw && (typeof raw.pattern === 'string' || /^(Glob|Grep|LS)$/.test(tool)) ? [{tool, pattern: String(raw.pattern ?? ''), path: base}] : [];
   const said = old?.searches || [], steady = !old || (old.steady && toolOf(old.name || old.title) === toolOf(name || title) && (!tc.rawInput || !old.raw || completes(old.raw, tc.rawInput)));
-  return {kind: kind ?? old?.kind, name, title, raw: raw || old?.raw, claims: [...new Set(claims)], steady, searches: steady && search.length ? search : [...said, ...search.filter(s => !said.some(x => x.tool === s.tool && x.pattern === s.pattern && x.path === s.path))],
+  return {kind: kind ?? old?.kind, name, title, raw: raw || old?.raw, commands: [...new Set([...(old?.commands || []), ...commandsOf(raw)])], claims: [...new Set(claims)], steady, searches: steady && search.length ? search : [...said, ...search.filter(s => !said.some(x => x.tool === s.tool && x.pattern === s.pattern && x.path === s.path))],
     paths: [...new Set([...(old?.paths || []), ...now.paths])], diffs: now.diffs.length ? now.diffs : old?.diffs || [], writes: now.writes || !!old?.writes, clear: now.clear || !!old?.clear, gap: now.gap || !!old?.gap, loose: now.loose || !!old?.loose};
 }

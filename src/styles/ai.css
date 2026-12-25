@@ -91,6 +91,31 @@
 .compass-root .set-migration-notice{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin:6px 0 12px;padding:10px 14px;background:var(--paper);font-size:12.5px;line-height:1.6;color:var(--ink)}
 .compass-root #ai.ai-off .ai-window{grid-template-rows:46px minmax(35px,auto) minmax(0,1fr)}
 @container compass (max-width: 1320px){.compass-root #ai.ai-off .ai-window{grid-template-rows:43px minmax(30px,auto) minmax(0,1fr)}}
-.compass-root .ai-migration-notice{display:flex;align-items:center;justify-content:space-between;gap:6px 12px;flex-wrap:wrap;padding:6px 10px;border-left:2px solid #C8206A;font-size:12.5px;line-height:1.5;color:var(--ink)}
+.compass-root .ai-migration-notice{display:flex;justify-content:space-between;gap:12px;padding:3px 10px;border-left:2px solid #C8206A;font-size:12.5px;line-height:1.5;color:var(--ink)}
+.compass-root .ai-migration-notice > :first-child{min-width:0;padding-right:16px}
 .compass-root #ai.ai-off .ai-migration-notice{grid-row:2;align-self:center}
 .compass-root .ai-migration-notice-actions{display:inline-flex;align-items:center;gap:10px;flex:none}
+.compass-root .ai-migration-notice code{margin-left:6px;font:12px/1.6 var(--mono);overflow-wrap:anywhere;user-select:text}
+/* 没能让代理用“改动先问”的模式：在对话区上方单独占一行，滚到哪里都看得见，也不盖住卡片 */
+.compass-root .ai-unasked{display:flex;flex-direction:column;gap:2px;padding:3px 18px 3px 12px;border-left:2px solid #C8206A}
+.compass-root .ai-unasked strong{font-size:13.5px;line-height:1.45;font-weight:600;color:var(--ink)}
+.compass-root .ai-unasked small{font-size:12px;line-height:1.6;color:var(--secondary)}
+/* 上下两条提醒和对话区分地方：先给对话区留够一张短卡片，剩下的再分给提醒和输入框；提醒放不下时文字在里面滚动，按钮不动 */
+.compass-root .ai .ai-window{--ai-top:46px 35px;--ai-warn: ;--ai-thread:170px;--ai-write:85px;grid-template-rows:var(--ai-top) var(--ai-warn) minmax(min(var(--ai-thread),46%),1fr) minmax(56px,var(--ai-write)) auto}
+.compass-root .ai .ai-window.warned{--ai-warn:auto}
+.compass-root .ai-unasked,.compass-root .ai-migration-notice{min-height:26px}
+.compass-root .ai-unasked,.compass-root .ai-migration-notice > :first-child{overflow-y:auto}
+@container compass (max-width: 1320px){.compass-root .ai .ai-window{--ai-top:43px 30px;--ai-write:80px}}
+@container compass (max-height: 640px){
+  .compass-root .ai .ai-window{--ai-thread:162px}
+  .compass-root .ai #native-content{padding-bottom:3px}
+  .compass-root .ai-unasked,.compass-root .ai-migration-notice{max-height:48px}
+}
+@container compass (max-height: 540px){
+  .compass-root .ai .ai-window{row-gap:5px}
+  .compass-root .ai-unasked strong{font-size:12.5px}
+}
+/* 供应商卡上的版本提醒 */
+.compass-root .sp-version{margin:8px 0 0;padding:8px 0 2px;border-top:1px solid var(--line)}
+.compass-root .sp-version .set-code{margin-left:6px;overflow-wrap:anywhere;white-space:normal}
+.compass-root .sp-version-actions{display:inline-flex;gap:10px;flex:none}

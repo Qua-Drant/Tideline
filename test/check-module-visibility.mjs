@@ -62,7 +62,7 @@ async function plug(hidden = []){
     local: {device: {...DEFAULT_DEVICE, motion: 'off', hiddenModules: [...hidden]}, ai, examples: [], onboarded: true, zotero: {on: false, folder: ''}, lastPage: 'today'}, localStore: {load: () => null, save() {}}, clock: () => ({date: TODAY, time: NOW, seconds: '07'}),
     saveSettings: async () => {}, refreshAI() {}, detectAI: async () => plugin.ai, aiProviderInfo: id => resolveProvider(id), aiModels: () => null, aiApiKey: () => '', vaultRoot: () => 'X:\\Vault', readVaultFile: async p => v.files.get(p) ?? null, zotero: () => ({installed: false, enabled: false, folders: [], imports: []}), calendars: {list: () => []},
     applyDevice() { for (const t of tabs) t.view.applyDevice(); },
-    aiProvider: {caps: {rewind: false}, create(o) { const s = {o, stopped: 0, closed: 0, allowed: new Set(), caps: {rewind: false}, send: () => 'u1', setModel: async () => {}, setEffort: async () => {}, setMode() {}, models: async () => [], commands: async () => [], mcp: async () => [], interrupt: async () => { s.stopped++; }, close() { s.closed++; }}; sessions.push(s); return s; }}};
+    aiProvider: {caps: {rewind: false}, create(o) { const s = {o, sent: 0, stopped: 0, closed: 0, allowed: new Set(), caps: {rewind: false}, send: () => `u${sessions.indexOf(s)}-${++s.sent}`, setModel: async () => {}, setEffort: async () => {}, setMode() {}, models: async () => [], commands: async () => [], mcp: async () => [], interrupt: async () => { s.stopped++; }, close() { s.closed++; }}; sessions.push(s); return s; }}};
   const before = new Map(v.files);
   function tab(){
     const root = doc.createElement('div'), said = [], keys = []; root.id = 'compass-test-root'; root.classList.add('compass-root'); if (tabs.length) doc.body.append(root); else doc.body.replaceChildren(root); HOST.attach(root);
@@ -142,6 +142,7 @@ await ok('隐藏指引页：对话停下、会话关掉；开着的和正在准�
   t.view.go('review'); await t.toggle('ai'); go(); const answer = x => Promise.race([x, sleep(200).then(() => '还等着')]); assert.deepEqual([await answer(open), await answer(preparing)], ['deny', 'deny']); assert.deepEqual([s.stopped, s.closed, HOST.ai.busy], [1, 1, false]);
   assert.equal(await answer(s.o.ask(q('任务/丙.md'))), 'deny', '停下以后再来问的'); p.plugin.readVaultFile = read; assert.deepEqual(p.v.writes, []);
   await t.toggle('ai'); t.view.go('ai'); HOST.ai.send('再来', d); assert.equal(p.sessions.length, 2); const again = p.sessions[1].o.ask(q('任务/丁.md')); assert.equal(await answer(again), '还等着', '新的一段照常出卡片');
+  p.sessions[1].o.onEvent({type: 'result', uuid: 'u1-1', ok: true, ms: 1}); assert.equal(HOST.ai.busy, false, '停下的那句不再算没答完');
 });
 
 /** 开始导览，把一路去过的页记下来，走到完成卡 */

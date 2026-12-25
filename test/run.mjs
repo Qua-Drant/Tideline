@@ -1,4 +1,4 @@
-// npm test 的入口：39 个纯 Node 检查（不需要浏览器、不需要本地服务），逐个跑，任何一个失败就整体失败。
+// npm test 的入口：41 个纯 Node 检查（不需要浏览器、不需要本地服务），逐个跑，任何一个失败就整体失败。
 // 检查直接 import src/ 的 .ts（Node 的类型剥离，需要 Node 22.18+ / 24）。都以仓库根为工作目录：node test/run.mjs，或单跑 node test/check-xxx.mjs。
 // 浏览器检查与真实 Obsidian 检查不在这里（私有工具，不随公开仓库发布）。
 import {spawnSync} from 'node:child_process';
@@ -11,6 +11,7 @@ const CHECKS = [
   'check-frontmatter.mjs',  // 属性块切分、CRLF（P1-1）
   'check-persist.mjs',      // 写回：配置快照、部分失败重试、跨午夜（P2-1）、显式删除（P2-10）
   'check-link-merge.mjs',   // 链接列表按差量写回：认得出的与整组写回相同，认不出的原样留着
+  'check-new-links.mjs',    // 刚新建或改名、通知还没到的条目：所有关联一律按实际文件名写链接
   'check-complete.mjs',     // 完成任务的变更，今日页与任务页一致（P1-2）
   'check-model.mjs',        // 笔记 → 数据
   'check-ical.mjs',         // iCal 解析与展开（fixtures/test.ics）
@@ -39,7 +40,8 @@ const CHECKS = [
   'check-idea-edit.mjs', // 改想法正文：附件收起与接回、标签同步、冲突不覆盖；置顶、新想法的属性、草稿、列表局部更新
   'check-idea-page.mjs', // 想法页整页：次序与筛选、改正文的保存与撤销、编辑中外部改动、保存失败、笔记被删或改名、草稿恢复、记录框
   'check-idea-pending.mjs', // 刚记下、还没写成笔记的想法：写回失败、很慢、通知晚到时每个入口都管用，什么时候关掉都不丢字、不多出一篇
-  'check-write-fail.mjs', // 写失败不丢字、不写两遍：“记一笔”六种类别、人物的 ## 记录，没写、写到一半、写完才报错和磁盘一直坏着；只剩附件的想法草稿、闪烁只管自己这一页
+  'check-write-fail.mjs', // 写失败不丢字、不写两遍：“记一笔”六种类别、今日页的“随手记”、人物的 ## 记录，没写、写到一半、写完才报错和磁盘一直坏着；只剩附件的想法草稿、闪烁只管自己这一页
+  'check-unwritten.mjs', // 新建的任务、项目、人物、目标没写成就关掉：重开时列出来，点「写入」只写一份，链接都对，丢弃前先问；可能只写了一半的提醒条，点「知道了」才收起
   'check-write-effort.mjs', // 今日投入写回：异常 effort 守卫、0–24h 与名称清洗、CRLF 零损、同路径串行队列与跨午夜撤销（#18-4）
   'check-adr1-race.mjs', // 下方页 ADR 1 回声竞态：里程碑增改删与重建撤销、文献双向关联、想法单向关联（#18）
   'check-rework-data-safety.mjs', // 关联差量写回保留未解析链接与纯文本（Z1）、唯一投入归零撤销（G1）、里程碑手写额外字段保留（G2）

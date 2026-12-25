@@ -8,7 +8,7 @@ import {registerHooks} from 'node:module';
 import path from 'node:path';
 
 const OBSIDIAN = 'data:text/javascript,' + encodeURIComponent(`export class Plugin { constructor(app, manifest){ this.app = app; this.manifest = manifest; } async loadData(){ return null; } async saveData(){} addSettingTab(){} registerView(){} addRibbonIcon(){} addCommand(){} registerEvent(){} registerInterval(){} }
-export class PluginSettingTab {} export class Setting {} export class ItemView {} export class Scope {} export class MarkdownView {} export class TFile {} export class Notice {} export const SecretComponent = null, Platform = {isMacOS: false}; export async function requestUrl(){ throw new Error('不联网'); }`);
+export class PluginSettingTab {} export class Setting {} export class ItemView {} export class Scope {} export class MarkdownView {} export class TFile {} export class Notice {} export const SecretComponent = null, Platform = {isMacOS: false}; export function parseYaml(){ return null; } export async function requestUrl(){ throw new Error('不联网'); }`);
 registerHooks({resolve: (spec, ctx, next) => spec === 'obsidian' ? {url: OBSIDIAN, shortCircuit: true} : next(spec, ctx)});
 globalThis.ResizeObserver ??= class { observe(){} disconnect(){} };
 const {open} = await import('./idea-page.mjs'), {default: CompassPlugin} = await import('../src/main.ts'), {createSettingsPage} = await import('../src/pages/settings.ts');

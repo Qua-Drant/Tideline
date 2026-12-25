@@ -34,6 +34,7 @@ export class Notice {}
 export class SecretComponent {}
 export async function requestUrl() { return {status: 200, text: ''}; }
 export function normalizePath(p) { return p; }
+export function parseYaml() { return null; }
 `);
 registerHooks({resolve: (spec, ctx, next) => spec === 'obsidian' ? {url: OBSIDIAN_STUB, shortCircuit: true} : next(spec, ctx)});
 

@@ -22,6 +22,7 @@ class El {
   append(...cs){ cs.forEach(c => this.appendChild(c)); }
   insertBefore(c, ref){ c.remove?.(); c.parent = this; const i = ref ? this.childNodes.indexOf(ref) : -1; if (i < 0) this.childNodes.push(c); else this.childNodes.splice(i, 0, c); return c; }
   remove(){ if (this.parent) this.parent.childNodes = this.parent.childNodes.filter(x => x !== this); this.parent = null; }
+  get classList(){ return {toggle(){}}; }
   is(name){ return (this.attrs.get('class') || '').split(' ').includes(name); }
   all(test){ return this.childNodes.flatMap(c => c.nodeType === 1 ? [...(test(c) ? [c] : []), ...c.all(test)] : []); }
   querySelectorAll(q){ assert.equal(q, '.ai-card:not(.done)'); return this.all(x => x.is('ai-card') && !x.is('done')); }
@@ -56,10 +57,12 @@ const settle = async () => { await new Promise(r => setTimeout(r, 2)); for (let 
 
 const ROOM = 400; let box = null, ask = null, tell = null, sent = 0; const saved = new Map();
 const d = {ai: {thread: [], model: 'Claude Agent · 默认', agent: '', draft: ''}, ui: {}, settingsR27: {ai: {enabled: false}}};
+// 指引页的窗口：提醒（有的话）在装着对话区的那一栏前面
+const page = new El('div'), space = new El('div'), warnings = () => page.childNodes.filter(x => x.is('ai-unasked')); page.append(space); page.querySelector = q => { assert.equal(q, '.native-workspace'); return space; };
 /** 整页重画：换上一个新的对话区，从顶上开始（指引页的 render 就是这样） */
-const redraw = () => { const el = new El('div'); ctl.threadInto(el, d); el.room = box ? box.room : ROOM; el.wide = box ? box.wide : 1; box = el; };
-let migrated = null, paints = 0;
-const view = {register(){}, more: {update(){ paints++; box.dataset.r33More = 'true'; }, paint(){ paints++; }}, root: {get ownerDocument(){ return doc; }, onWindowMigrated(f){ migrated = f; return () => {}; }, querySelector: q => q === '#native-content .native-thread' ? box : null}, lower: {data: d, ai: {render: () => redraw()}}, frame: {feedback(){}}, frames(){}, registerDomEvent(_, type, f){ (events[type] ??= []).push(f); }};
+const redraw = () => { const el = new El('div'); ctl.threadInto(el, d); el.room = box ? box.room : ROOM; el.wide = box ? box.wide : 1; box = el; ctl.warn?.(); };
+let migrated = null, paints = 0, updates = 0;
+const view = {register(){}, more: {update(){ paints++; updates++; box.dataset.r33More = 'true'; }, paint(){ paints++; }}, root: {get ownerDocument(){ return doc; }, onWindowMigrated(f){ migrated = f; return () => {}; }, querySelector: q => q === '#native-content .native-thread' ? box : q === '.ai-window' ? page : null}, lower: {data: d, ai: {render: () => redraw()}}, frame: {feedback(){}}, frames(){}, registerDomEvent(_, type, f){ (events[type] ??= []).push(f); }};
 const plugin = {settings: {ai: {enabled: true, provider: 'claude', effort: 'high', permission: 'confirm', archiveDays: 30, saveFolder: '收件箱/'}}, index: {config: {ai: {askRead: [], noWrite: [], autoWrite: []}}, source: {files: () => []}}, vaultRoot: () => 'X:\\Vault',
   localStore: {load: k => structuredClone(saved.get(k) ?? []), save(k, v){ saved.set(k, structuredClone(v)); }}, aiApiKey: () => '', aiModels: () => null, aiProviderInfo: id => resolveProvider(id), readVaultFile: async () => null};
 const provider = {caps: {rewind: false}, create(o){ ask = o.ask; tell = o.onEvent; return {allowed: new Set(), send: () => 'u' + (++sent), setModel: async () => {}, setEffort: async () => {}, setMode(){}, models: async () => [], commands: async () => [], mcp: async () => [], interrupt: async () => {}, close(){}}; }};
@@ -73,7 +76,7 @@ const reading = () => { const i = box.childNodes.findIndex(x => x.getBoundingCli
 /** 改对话区的大小。浏览器会让眼前最上面那一行留在原处：上面的字多占了多少高，就往下挪多少，并在观察器之前先报滚动 */
 const resize = async (room, wide = box.wide) => { const el = box, was = el.scrollTop, {i, at} = reading(); el.room = room; el.wide = wide; if (was > 0) { const x = el.childNodes[i]; el.scrollTop += x.getBoundingClientRect().top + at * x.tall; } await settle(); };
 /** 视图搬到另一个窗口：节点换了文档，滚动位置回到顶上 */
-const move = async to => { doc = to.document; const all = [box, ...box.all(() => true)]; for (const x of all) x.ownerDocument = doc; box.at = 0; migrated?.(); await settle(); };
+const move = async to => { doc = to.document; const all = [box, ...box.all(() => true), page, ...page.all(() => true)]; for (const x of all) x.ownerDocument = doc; box.at = 0; migrated?.(); await settle(); };
 const card = async (size = 100, input = {a: 'x'.repeat(size)}) => { let got = null; void ask({tool: 'x_tool', input, policy: {decision: 'ask', kind: 'other', reason: ''}, reason: ''}).then(a => { got = a; }); await settle(); return {input, answer: () => got}; };
 const buttons = (i = -1) => box.querySelectorAll('.ai-card:not(.done)').at(i).all(x => x.attrs.has('data-answer'));
 const seen = () => { const r = box.querySelectorAll('.ai-card:not(.done)').at(-1).querySelector('.ai-card-actions').getBoundingClientRect(); return r.top >= 0 && r.bottom <= box.room; };
@@ -132,6 +135,18 @@ await ok('没挪动过的卡片，不因为下面又来一张就点不动', asyn
   await long(); const a = await card(80); await wheel(-60); later(1000); const b = await card(80); await click(buttons(0)[0]); assert.equal(a.answer(), 'once'); await click(buttons()[0]); assert.equal(b.answer(), null); later(600); await click(buttons()[0]); assert.equal(b.answer(), 'once');
 });
 await ok('卡片收起、位置没变：“卡片上面还有”也会重算', async () => { await long(); await card(560); await say('后面的话。'.repeat(120)); await wheel(-30); const was = paints; later(600); await click(buttons()[1]); assert.ok(paints > was); });
+await ok('对话区矮得只放得下一张短卡片：从标题到按钮都露全；比对话区高的卡片，按钮下面不多留空', async () => {
+  const rect = () => box.querySelectorAll('.ai-card:not(.done)').at(-1).getBoundingClientRect();
+  await long(); await card(20); const high = rect().bottom - rect().top; for (const more of [2, 20, 60]) { await resize(high + more); assert.ok(rect().top >= 0 && rect().bottom <= box.room, `多出 ${more}：刚变矮`); await say('后面的话。'.repeat(80)); assert.ok(rect().top >= 0 && rect().bottom <= box.room, `多出 ${more}：后面还在写`); }
+  await resize(ROOM); await answer('deny'); await resize(high); await card(600); await say('后面的话。'.repeat(80)); assert.ok(seen()); assert.ok(box.room - rect().bottom <= box.room / 5 + 1); await resize(ROOM); await answer('deny');
+});
+await ok('对话区的大小变了：“上面 / 下面还有”的小三角重新认一遍', async () => { await long(); for (const room of [ROOM - 100, ROOM]) { const was = updates; await resize(room); assert.ok(updates > was); } });
+await ok('“可能不会先问你”的提醒：一直在对话区外面；来了、走了、整页重画、搬窗口，卡片的按钮都在眼前，翻看的也还在原处', async () => {
+  const kept = x => { assert.deepEqual(page.childNodes, [x, space]); assert.equal(box.all(e => e.is('ai-unasked')).length, 0); };
+  await long(); await card(100); tell({type: 'mode', asks: false}); await settle(); const [x] = warnings(); assert.ok(x); await resize(ROOM - 60); kept(x); assert.ok(seen()); redraw(); await settle(); kept(x); assert.ok(seen());
+  for (const w of [popout, main]) { await move(w); kept(x); assert.ok(seen()); } tell({type: 'mode', asks: true}); await settle(); await resize(ROOM); assert.deepEqual(page.childNodes, [space]); assert.ok(seen()); await answer('deny'); assert.ok(atEnd());
+  await wheel(-500); const at = box.scrollTop; for (const asks of [false, true]) { tell({type: 'mode', asks}); await settle(); assert.equal(warnings().length, asks ? 0 : 1); assert.equal(box.scrollTop, at); await resize(asks ? ROOM : ROOM - 60); assert.equal(box.scrollTop, at); redraw(); await settle(); assert.equal(box.scrollTop, at); }
+});
 await ok('按钮刚出现、刚被挪动的半秒里，鼠标点到的不算；键盘按的、过了半秒的照常', async () => {
   await long(); let c = await card(100); await click(buttons()[0]); assert.equal(c.answer(), null); later(600); await click(buttons()[0]); assert.equal(c.answer(), 'once');
   c = await card(100); await click(buttons()[0], 0); assert.equal(c.answer(), 'once');

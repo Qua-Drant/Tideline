@@ -46,6 +46,8 @@ export interface HostAI {
   send(text: string, d: Model): void;
   /** 把对话填进 el（指引页建好的 .native-thread；整段重建）。第 4b 期：原来的 thread（返回 HTML）与 fillThread（写 innerHTML）合成这一个，建的是节点 */
   threadInto(el: HTMLElement, d: Model): void;
+  /** 指引页画完以后叫一声：对话区上方的提醒跟着眼前的对话出现或收起 */
+  warn(): void;
   decorate(): void;
   close(): void;
   readonly busy: boolean;

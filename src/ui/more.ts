@@ -16,6 +16,8 @@ const COUNT = ':is(li:not(.idea-feed li),.cargo-row,.plan-task,.day-event,.task-
 // 浮层里的滚动区（不在 #sheet > section.page 里，或是叠在页面上的纸条）
 const OVERLAY = '.settings-view .set-column, .onboarding .ob-page, #search-results, .global-search, .ai-list-panel, .hand-popup, .task-option-items';
 const MODAL = '.settings-view, .onboarding';
+// 指引页上下两条提醒：窗口矮时只露一两行，小三角画在右边，不压住字
+const NOTICE = '.ai-unasked, .ai-migration-notice > :first-child';
 // 手绘小三角：三条略带抖动的笔压线（inkEl 按参数记下轮廓，同一形状只算一次）
 const UP: Point[] = [[2.6, 9.6], [8.1, 2.2], [13.5, 9.4], [2.6, 9.6]], DOWN: Point[] = [[2.6, 2.4], [8, 9.8], [13.4, 2.6], [2.6, 2.4]];
 const tri = (up: boolean) => svg('svg', {viewBox: '0 0 16 12', width: 13, height: 10, 'aria-hidden': 'true'}, inkEl(up ? UP : DOWN, 1.15, 'currentColor'));
@@ -45,6 +47,7 @@ export function createMore(root: HTMLElement){
       if (e.scrollHeight - e.clientHeight <= 6 && !e.dataset.r33More && !(e.scrollTop > 0)) continue;
       if (scrolls(e)) list.push(e);
     }
+    for (const e of page ? page.querySelectorAll<HTMLElement>(NOTICE) : []) if (!e.closest('[hidden]') && scrolls(e)) plain.push(e);
   }
   const cutCache = new WeakMap<HTMLElement, {key: string; rel: number; hidden: number}>();
   function cut(e: HTMLElement, top: number, bottom: number, width: number, reuse: boolean){
@@ -86,7 +89,7 @@ export function createMore(root: HTMLElement){
     }
     for (const e of plain) {
       if (!e.isConnected || !e.getClientRects().length) continue;
-      const r = e.getBoundingClientRect(), x = Math.round(r.left - R.left + r.width / 2), bottom = Math.min(r.top + e.clientTop + e.clientHeight, R.bottom);
+      const r = e.getBoundingClientRect(), x = Math.round(e.matches(NOTICE) ? r.right - R.left - 8 : r.left - R.left + r.width / 2), bottom = Math.min(r.top + e.clientTop + e.clientHeight, R.bottom);
       if (e.scrollTop > 6) want.push([x, Math.round(Math.max(r.top, R.top) - R.top + 2), '', 'up', e]);
       if (e.scrollHeight - e.clientHeight - e.scrollTop > 6) want.push([x, Math.round(bottom - R.top - 14), '', 'down', e]);
     }
@@ -112,7 +115,7 @@ export function createMore(root: HTMLElement){
     const m = (e.target as Element).closest<HTMLElement>('i'), el = m && targets[Number(m.dataset.k)]; if (!m || !el) return;
     e.preventDefault(); e.stopPropagation();
     const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches || root.dataset.motion === 'off';
-    el.scrollBy({top: (m.dataset.dir === 'up' ? -1 : 1) * Math.max(60, el.clientHeight * .7), behavior: reduce ? 'auto' : 'smooth'});
+    el.scrollBy({top: (m.dataset.dir === 'up' ? -1 : 1) * Math.min(Math.max(60, el.clientHeight * .7), el.clientHeight - 6), behavior: reduce ? 'auto' : 'smooth'});
   });
   return {update(){ find(); paint(false); }, paint: () => paint(false), reposition};
 }

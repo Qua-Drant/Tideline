@@ -66,7 +66,7 @@ const view = {register(){}, more: {update(){ paints++; updates++; box.dataset.r3
 const plugin = {settings: {ai: {enabled: true, provider: 'claude', effort: 'high', permission: 'confirm', archiveDays: 30, saveFolder: '收件箱/'}}, index: {config: {ai: {askRead: [], noWrite: [], autoWrite: []}}, source: {files: () => []}}, vaultRoot: () => 'X:\\Vault',
   localStore: {load: k => structuredClone(saved.get(k) ?? []), save(k, v){ saved.set(k, structuredClone(v)); }}, aiApiKey: () => '', aiModels: () => null, aiProviderInfo: id => resolveProvider(id), readVaultFile: async () => null};
 const provider = {caps: {rewind: false}, create(o){ ask = o.ask; tell = o.onEvent; return {allowed: new Set(), send: () => 'u' + (++sent), setModel: async () => {}, setEffort: async () => {}, setMode(){}, models: async () => [], commands: async () => [], mcp: async () => [], interrupt: async () => {}, close(){}}; }};
-HOST.aiProviders = () => ({claude: ['Claude Agent', ['默认']]});
+HOST.aiProviders = () => ({claude: ['Claude Agent', ['默认']], codex: ['Codex', ['默认']]});
 let ctl = createAIController({view, plugin, provider});
 
 const send = async text => { ctl.send(text, d); redraw(); await settle(); }; // 指引页的 send：交给这里，随即重画整页
@@ -130,6 +130,12 @@ await ok('先答了下面那张：回到上面还没答的，看得到按钮；�
 await ok('先答了上面那张，下面的卡片还在眼前', async () => { await long(); await card(900); await card(100); await say('后面的话。'.repeat(120)); later(600); assert.ok(seen()); await click(buttons(0)[1]); assert.ok(seen()); await answer('deny'); });
 await ok('往下滚过了等着的卡片：再来内容不拉回去；又来一张、答掉之后，还是要看得到剩下的那张', async () => {
   await long(); await card(100); await say('后面的话。'.repeat(120)); await wheel(9999); assert.ok(atEnd()); await say('再一段。'.repeat(20)); assert.ok(atEnd()); await card(100); assert.ok(seen()); await answer('deny'); assert.ok(seen()); await answer('deny');
+});
+await ok('等你确认时换一家再问：旧卡片收起，不停在它那里；新的回答看得到，新的卡片也看得到', async () => {
+  for (const past of [false, true]) {
+    await long(); const c = await card(300); if (past) { await say('后面的话。'.repeat(120)); await wheel(9999); } d.ai.model = 'Codex · 默认'; await send('换一家再问'); assert.ok(atEnd()); await say('新的一家的回答。'.repeat(80)); assert.ok(atEnd()); assert.equal(c.answer(), 'deny'); assert.equal(box.querySelectorAll('.ai-card:not(.done)').length, 0);
+    await card(300); await say('后面的话。'.repeat(120)); assert.ok(seen()); await answer('deny'); assert.ok(atEnd()); d.ai.model = 'Claude Agent · 默认';
+  }
 });
 await ok('没挪动过的卡片，不因为下面又来一张就点不动', async () => {
   await long(); const a = await card(80); await wheel(-60); later(1000); const b = await card(80); await click(buttons(0)[0]); assert.equal(a.answer(), 'once'); await click(buttons()[0]); assert.equal(b.answer(), null); later(600); await click(buttons()[0]); assert.equal(b.answer(), 'once');

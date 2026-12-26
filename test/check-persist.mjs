@@ -1,5 +1,6 @@
 // 回归配置快照、部分失败后的重试和未知清单关联。全部在内存里，不读写仓库。
 import assert from 'node:assert/strict';
+import YAML from 'yaml';
 import {sandboxFiles, TODAY, NOW} from '../tools/sandbox-spec.mjs';
 import {memVault} from './mem-vault.mjs';
 import {Index, FOLDERS} from '../src/data/index.ts';
@@ -263,4 +264,92 @@ console.log('✓ 重载模型保留未知清单名，其他修改不会清空关
     { const {v, m, per, mine} = await start(); m.ideas.unshift(idea('买菜\n鸡蛋')); cut(v, () => ''); await assert.rejects(per.commit(m)); m.ideas.unshift(idea('买菜\n牛奶和面')); await per.commit(m); assert.deepEqual(mine(), [P2, P]); assert.match(v.files.get(P), /鸡蛋/); assert.match(v.files.get(P2), /牛奶/); }
   } finally { console.error = originalError; }
   console.log('✓ 新想法一次写成；写到一半断掉的接着写或收走，同名的、别人写的不碰');
+}
+
+// 已有的笔记改名没改成：编号退回原来的，下次再改，不在新名字下另建一篇；正文、手写的属性和别处指向它的链接都还在
+{
+  const BODY = '第一段 [[没有这一篇]]\r\n\r\n## 手写的一节\r\n- [[某处|别名]]\r\n', text = fm => `---\n${YAML.stringify(fm)}---\n`.replace(/\n/g, '\r\n') + BODY;
+  // 每类一篇，另有一篇指着它；edit 是和改名一起改的属性：[改模型, 笔记里的键, 新值]
+  const KINDS = {
+    tasks: [{mine: '手写的', status: 'open', priority: 'medium'}, ['任务/指着它.md', {status: 'open', priority: 'medium', parent: '[[旧名]]'}], [x => { x.priority = 'high'; }, 'priority', 'high']],
+    projects: [{mine: '手写的', status: 'active'}, ['任务/指着它.md', {status: 'open', priority: 'medium', project: '[[旧名]]'}], [x => { x.due = '2026-12-31'; }, 'due', '2026-12-31']],
+    goals: [{mine: '手写的', planned: 3}, ['项目/指着它.md', {status: 'active', goals: ['[[没有这个目标]]', '[[旧名]]']}], [x => { x.planned = 5; }, 'planned', 5]],
+    people: [{mine: '手写的', initial: '旧'}, ['任务/指着它.md', {status: 'open', priority: 'medium', people: ['没有链接的人', '[[旧名]]']}], [x => { x.cadence = 7; }, 'cadence', 7]],
+    ideas: [{mine: '手写的', stage: 'seed', created: '2026-10-28'}, ['项目/指着它.md', {status: 'active', ideas: ['[[旧名]]']}], [x => { x.stage = 'growing'; }, 'stage', 'growing']],
+    literature: [{mine: '手写的', stage: 'to-deep'}, ['项目/指着它.md', {status: 'active', literature: ['[[旧名]]']}], [x => { x.stage = 'done'; }, 'stage', 'done']],
+  };
+  console.error = () => {};
+  try { for (const [kind, [fm, [ref, refFm], [edit, key, value]]] of Object.entries(KINDS)) {
+    const OLD = `${FOLDERS[kind]}/旧名.md`, NEW = `${FOLDERS[kind]}/新名.md`, was = text(fm), refWas = text(refFm), nameKey = kind === 'people' ? 'name' : 'title', view = {title: '指着它的', filter: {kind: 'project', project: '[[旧名]]'}};
+    const start = async () => {
+      const v = memVault([...Object.entries(sandboxFiles()), [OLD, was], [ref, refWas]]), moves = []; await v.writer.frontmatter(FOLDERS.config, c => { c.views = [view]; }); const config = v.files.get(FOLDERS.config);
+      const make = v.writer.create; v.writer.create = async (p, s) => { if (v.files.has(p)) throw new Error('File already exists.'); await make(p, s); }; // 和 Obsidian 一样：已经有了就报错
+      const ix = new Index(v.source); await ix.build(); const m = buildModel(ix, {date: TODAY, time: NOW}, null), per = createPersist(v.writer, {moved: (a, b) => moves.push([a, b])}); per.reset(m); v.writes.length = 0;
+      const x = m[kind].find(y => y.id === OLD); m.ui.picked = OLD; assert(x, kind);
+      return {v, m, per, x, moves, call: name => { x[nameKey] = name; }, mine: () => [...v.files.keys()].filter(p => /\/[旧新]名( \d+)?\.md$/.test(p)), points: () => JSON.stringify(v.source.frontmatter(ref)).match(/\[\[[旧新]名\]\]/g), views: () => v.source.frontmatter(FOLDERS.config).views, config,
+        /** 下一次改名报错；moved：其实改成了才报 */ jam(moved = false) { const f = v.writer.rename; v.writer.rename = async (a, b) => { v.writer.rename = f; if (moved) await f(a, b); throw new Error('EBUSY'); }; }};
+    };
+    const done = async (w, path, note) => { assert.deepEqual(w.mine(), [path], note); assert.equal(w.x.id, path, note); assert.equal(w.m.ui.picked, path, note); assert.deepEqual(w.points(), [`[[${path === OLD ? '旧' : '新'}名]]`], note + '：别处的链接'); assert(w.v.files.get(path).endsWith(BODY), note + '：正文'); assert.equal(await w.per.commit(w.m), 0, note + '：之后没有要写的'); };
+    { // 没改成：退回原来的编号，再保存就改过去；名字改回来，每一篇都和原来逐字节相同
+      const w = await start(); w.call('新名'); w.jam(); await assert.rejects(w.per.commit(w.m), /写回失败/); assert.deepEqual(w.mine(), [OLD], kind); assert.equal(w.x.id, OLD, kind + '：编号退回原来的'); assert.equal(w.m.ui.picked, OLD); assert.equal(w.v.files.get(OLD), was); assert(w.per.pending(w.m), kind + '：改名还记着，不按旧笔记重建');
+      await w.per.commit(w.m); assert.equal(w.v.files.get(NEW), was); await done(w, NEW, kind + '：再保存'); if (kind === 'ideas') assert.deepEqual(w.moves, [[OLD, NEW], [NEW, OLD], [OLD, NEW]], '页面跟着换编号');
+      w.call('旧名'); await w.per.commit(w.m); await done(w, OLD, kind + '：名字改回来'); assert.equal(w.v.files.get(OLD), was); assert.equal(w.v.files.get(ref), refWas); assert.equal(w.v.files.get(FOLDERS.config), w.config);
+    }
+    { // 没改成，就把名字改回来：什么都没变过，指着它的也写回来
+      const w = await start(); w.call('新名'); w.jam(); await assert.rejects(w.per.commit(w.m)); w.call('旧名'); await w.per.commit(w.m); await done(w, OLD, kind + '：没改成，改回来'); assert.equal(w.v.files.get(OLD), was); assert.equal(w.v.files.get(ref), refWas); assert.equal(w.v.files.get(FOLDERS.config), w.config);
+    }
+    { // 一起改的属性写进原来那篇
+      const w = await start(); w.call('新名'); edit(w.x); w.jam(); await assert.rejects(w.per.commit(w.m)); assert.deepEqual(w.mine(), [OLD], kind); assert.deepEqual(w.v.source.frontmatter(OLD), {...fm, [key]: value}); await w.per.commit(w.m); await done(w, NEW, kind + '：连属性一起改'); assert.deepEqual(w.v.source.frontmatter(NEW), {...fm, [key]: value});
+    }
+    { // 其实改成了才报错：算改成了
+      const w = await start(); w.call('新名'); edit(w.x); w.jam(true); await w.per.commit(w.m); await done(w, NEW, kind + '：改成了才报错'); assert.deepEqual(w.v.source.frontmatter(NEW), {...fm, [key]: value});
+    }
+    { // 改成了，接着写属性时断了：下次只补属性，不当成新的一篇
+      const w = await start(); w.call('新名'); edit(w.x); w.v.failNext(NEW); await assert.rejects(w.per.commit(w.m)); assert.deepEqual(w.mine(), [NEW]); w.v.writes.length = 0; await w.per.commit(w.m); assert.deepEqual(w.v.writes.filter(([what]) => what !== 'edit'), [['frontmatter', NEW]], kind + '：只补没写成的'); await done(w, NEW, kind + '：属性没写成'); assert.deepEqual(w.v.source.frontmatter(NEW), {...fm, [key]: value});
+    }
+    { // 改成了，接着写属性时断了，又都改回来：每一篇都和原来逐字节相同
+      const w = await start(), kept = structuredClone(w.x); w.call('新名'); edit(w.x); w.v.failNext(NEW); await assert.rejects(w.per.commit(w.m)); w.call('旧名'); w.x[key] = kept[key]; await w.per.commit(w.m); await done(w, OLD, kind + '：都改回来'); assert.equal(w.v.files.get(OLD), was); assert.equal(w.v.files.get(ref), refWas); assert.equal(w.v.files.get(FOLDERS.config), w.config);
+    }
+  } } finally { console.error = originalError; }
+  console.log('✓ 已有的笔记改名没改成：退回原来的编号，再保存只有一篇，正文、属性和指向它的链接都对；其实改成了的不再改一遍');
+}
+
+// 同一批里有改名的：写成的每一处都要记下，改了回去才写得回来。每次写完，磁盘上的和页面上的都一致
+{
+  const [IDEA, NEW, BARE, A, B, Q] = ['想法/来源想法.md', '想法/来源想法新名.md', '想法/没有来源.md', '项目/甲项目.md', '项目/乙项目.md', `${FOLDERS.quarters}/${TODAY.slice(0, 4)}-Q${Math.ceil(Number(TODAY.slice(5, 7)) / 3)}.md`], BOOK = '书籍/一本书.md', TASK = '任务/另一件.md';
+  const text = (fm, body) => `---\n${YAML.stringify(fm)}---\n${body}`, model = async v => { const ix = new Index(v.source); await ix.build(); return buildModel(ix, {date: TODAY, time: NOW}, null); };
+  const start = async () => {
+    const v = memVault([...Object.entries(sandboxFiles()), [IDEA, text({stage: 'seed', created: '2026-10-28', source: '[[甲项目]]'}, '想法的正文\n')], [BARE, text({stage: 'seed', created: '2026-10-28'}, '另一条\n')], [A, text({status: 'active'}, '甲的说明\n')], [B, text({status: 'active'}, '')],
+      [BOOK, text({stage: 'reading'}, '书的结论\n\n## 笔记\n书的笔记\n')], [TASK, text({status: 'open', priority: 'medium'}, '任务的正文\n')], [Q, text({wheel: {health: 6}, harvest: [{title: '一件', done: false}]}, '原来的小结\n')]]);
+    const m = await model(v), per = createPersist(v.writer), was = new Map(v.files), of = (kind, id) => { const x = m[kind].find(y => y.id === id); assert(x, id); return x; }; per.reset(m);
+    const look = d => ({ideas: d.ideas.map(x => [x.id, x.title, x.source || null, x.body, x.stage]).sort(), projects: d.projects.map(x => [x.id, x.title, x.description, x.due || null]).sort(), tasks: d.tasks.map(x => [x.id, x.title, x.priority, x.markdown ?? x.description ?? '']).sort(), books: d.books.map(x => [x.id, x.conclusion, d.libraryMeta['book|' + x.id]?.note || '']).sort(), wheel: d.review.wheel.map(w => w.value), text: d.review.quarterText, harvest: d.review.quarter.harvest});
+    return {v, m, per, was, idea: of('ideas', IDEA), bare: of('ideas', BARE), a: of('projects', A), book: of('books', BOOK), task: of('tasks', TASK),
+      /** 往这里写第 nth 次时报错 */ jam(what, path, nth = 1) { const f = v.writer[what]; v.writer[what] = async (p, ...x) => { if (path && p !== path || --nth) return f(p, ...x); v.writer[what] = f; throw new Error('EBUSY'); }; },
+      async same(note) { assert.deepEqual(look(await model(v)), look(m), note); assert.equal(await per.commit(m), 0, note + '：之后没有要写的'); }};
+  };
+  const note = (w, x) => (w.m.libraryMeta['book|' + BOOK] ??= {}).note = x, health = (w, x) => { w.m.review.wheel.find(y => y.id === 'health').value = x; };
+  // 每项：[改, 改回来, 哪一步没写成（没有的就是都写成了）]
+  const EDITS = {
+    想法的来源: [w => { w.idea.source = '乙项目'; }, w => { w.idea.source = '甲项目'; }],
+    '想法的来源（原来没有）': [w => { w.bare.source = '乙项目'; }, w => { w.bare.source = undefined; }],
+    '想法的来源（清空）': [w => { w.idea.source = undefined; }, w => { w.idea.source = '甲项目'; }],
+    想法的正文: [w => { w.idea.body = '改了'; }, w => { w.idea.body = '想法的正文'; }],
+    任务的属性和正文: [w => { w.task.priority = 'high'; w.task.markdown = '改了'; }, w => { w.task.priority = 'medium'; w.task.markdown = '任务的正文'; }],
+    季度的小结: [w => { w.m.review.quarterText = '改了的小结'; }, w => { w.m.review.quarterText = '原来的小结'; }],
+    季度的属性: [w => { health(w, 9); w.m.review.quarter.harvest[0][1] = true; }, w => { health(w, 6); w.m.review.quarter.harvest[0][1] = false; }],
+    '季度的属性写成，小结没成': [w => { health(w, 9); w.m.review.quarterText = '改了的小结'; }, w => { health(w, 6); w.m.review.quarterText = '原来的小结'; }, ['body', Q]],
+    '书的结论写成，笔记没成': [w => { w.book.conclusion = '改了的结论'; note(w, '改了的笔记'); }, w => { w.book.conclusion = '书的结论'; note(w, '书的笔记'); }, ['body', BOOK, 2]],
+  };
+  console.error = () => {};
+  try {
+    for (const [what, [edit, back, broken]] of Object.entries(EDITS)) for (const renamed of [false, true]) { // 改名没成，或者改名成了、别处没成；随后都改回来
+      const w = await start(), name = `${what}（改名${renamed ? '成了' : '没成'}）`; w.a.title = '甲项目新名'; edit(w); if (!renamed) w.jam('rename'); if (broken) w.jam(...broken); else if (renamed) { w.m.lists.push({id: '新清单', title: '新清单', archived: false}); w.v.failNext(FOLDERS.config); }
+      await assert.rejects(w.per.commit(w.m), /写回失败/, name); w.a.title = '甲项目'; back(w); if (renamed && !broken) w.m.lists.pop(); await w.per.commit(w.m); assert.deepEqual(w.v.files, w.was, name); await w.same(name);
+    }
+    { // 想法自己改名、来源都写成了，正文没成；来源改回来再保存
+      const w = await start(); w.idea.title = '来源想法新名'; w.idea.source = '乙项目'; w.idea.body = '改了'; w.jam('body', NEW); await assert.rejects(w.per.commit(w.m), /写回失败/); assert.equal(w.v.source.frontmatter(NEW).source, '[[乙项目]]');
+      w.idea.source = '甲项目'; await w.per.commit(w.m); assert.equal(w.v.source.frontmatter(NEW).source, '[[甲项目]]'); await w.same('想法改名，来源改回来');
+    }
+  } finally { console.error = originalError; }
+  console.log('✓ 同一批里有改名的：想法的来源、正文、属性、季度写成一处记一处，改回来都写得回去，磁盘和页面一致');
 }

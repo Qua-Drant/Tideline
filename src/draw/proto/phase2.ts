@@ -24,6 +24,8 @@ export interface P2Core {
  circleV: (x: number, y: number, r: number, size?: number, color?: string) => Shape | null;
  render(): void;
  navigate(page: string): void;
+ /** 要去的页被隐藏：打开对应的笔记或提示，返回 true（ui/hidden-page.ts） */
+ divert(page: string, id: string): boolean;
  drawScenery(): void;
  announce: (message: string, undo: () => void) => void;
  openPDF?: (id: string | undefined) => void;
@@ -48,9 +50,11 @@ interface P2Page {
 type DropUI = {drag2?: {kind: string; id: string} | null};
 type Camera = {scale: number; tx: number};
 const tgt = (e: Event) => e.target as HTMLElement;
+/** 每种对象在哪一页 */
+export const OBJECT_PAGE: Record<string,string|undefined>={project:'projects',task:'tasks',person:'tasks',literature:'library',book:'library',idea:'thought',goal:'thought'};
 export function createPhase2(core: P2Core){
  const d=core.data,$=(s: string)=>HOST.querySelector(s) as HTMLElement|null,$$=(s: string)=>[...HOST.querySelectorAll(s)] as HTMLElement[],INK='#1C2A35',SECONDARY='#5B6871',TICK='#B6C0C5',PAPER='#F4F5F2';
- const ui=d.ui as Model['ui']&DropUI&{cargoInitialized?: boolean},cache=d.cache as {projectCamera?: Camera; shallowFrame?: number|null};
+ const ui=d.ui as Model['ui']&DropUI&{cargoInitialized?: boolean},cache=d.cache as {projectCamera?: Camera};
  // 第 3b 期：画笔的几何与输出分开（第 4a 期起只剩描述版）。inkV / dashV 是描述版（见 draw/scene.ts），先按 6 个单位加密取样
  const dense=(points: Point[])=>{const p: Point[]=[];for(let i=1;i<points.length;i++){const from=points[i-1],to=points[i],n=Math.max(1,Math.ceil(Math.hypot(to[0]-from[0],to[1]-from[1])/6));for(let j=0;j<n;j++)p.push([from[0]+(to[0]-from[0])*j/n,from[1]+(to[1]-from[1])*j/n]);}p.push(points.at(-1)!);return p;};
  const inkV=(points: Point[],size=1.4,color=INK,attrs: Attrs|null=null)=>core.inkV(dense(points),size,color,attrs);
@@ -62,7 +66,7 @@ export function createPhase2(core: P2Core){
  function sync(){for(const t of d.tasks){t.peopleIds??=[];t.listId??=null;t.priority??='medium';if(!t.projectId&&t.project)t.projectId=d.projects.find(p=>p.title===t.project)?.id||null;t.project=t.projectId?project(t.projectId)?.title:undefined;}d.summary.inbox=d.tasks.filter(t=>!t.example&&t.status!=='done'&&!t.listId&&!t.projectId).length;d.summary.projects=d.projects.filter(p=>!p.example&&p.status==='active').length;d.summary.doneWeek=d.tasks.filter(t=>!t.example&&t.status==='done'&&(t.completed||t.date)!>=HOST.weekStart(d.clock.date)&&(t.completed||t.date)!<=HOST.weekEnd(d.clock.date)).length;d.summary.literature=d.literature.filter(l=>!l.example&&l.stage==='inbox').length;d.review.trend[11]=d.summary.doneWeek;}
  for(const[id,name]of [['tasks','任务'],['projects','项目'],['review','复盘'],['library','知识库'],['brain','大脑']])if(!$('#'+id))insertNodes($('#help')!,'beforebegin',()=>h('section',{id,class:`page lower-page paper-${id}`,'aria-label':name,hidden:true}));
  const pages: Record<string,P2Page>={tasks:taskPage(api),projects:projectPage(api),review:reviewPage(api),library:libraryPage(api),brain:brainPage(api)};
- function openObject(kind: string,id: string){if(kind==='project'){ui.projectSelected=id;core.navigate('projects');}else if(kind==='task'){ui.taskFilter={kind:'all'};ui.taskDetail=id;core.navigate('tasks');}else if(kind==='person'){ui.taskFilter={kind:'person',id};core.navigate('tasks');}else if(kind==='literature'||kind==='book'){ui.librarySelected={kind,id};if(ui.libraryView==='shelf')ui.libraryTab=kind;core.navigate('library');}else if(kind==='idea'){ui.lamp=false;ui.ideaReveal=id;core.navigate('thought');}else if(kind==='goal'){ui.lamp=true;ui.goal=id;ui.goalFlash=id;ui.goalCal=null;ui.goalPick=null;core.navigate('thought');}}
+ function openObject(kind: string,id: string){const page=OBJECT_PAGE[kind];if(!page||core.divert(page,id))return;if(kind==='project'){ui.projectSelected=id;core.navigate('projects');}else if(kind==='task'){ui.taskFilter={kind:'all'};ui.taskDetail=id;core.navigate('tasks');}else if(kind==='person'){ui.taskFilter={kind:'person',id};core.navigate('tasks');}else if(kind==='literature'||kind==='book'){ui.librarySelected={kind,id};if(ui.libraryView==='shelf')ui.libraryTab=kind;core.navigate('library');}else if(kind==='idea'){ui.lamp=false;ui.ideaReveal=id;core.navigate('thought');}else if(kind==='goal'){ui.lamp=true;ui.goal=id;ui.goalFlash=id;ui.goalCal=null;ui.goalPick=null;core.navigate('thought');}}
  function prepareMeeting(id: string){const who=person(id)!,tasks=d.tasks.filter(t=>t.status!=='done'&&t.discuss&&t.peopleIds.includes(id));const item={id:'prep-'+d.serial++,personId:id,title:`与${who.name}的沟通准备`,date:d.clock.date,text:tasks.map(t=>t.title).join('\n')};d.meetingPreparations.push(item);ui.preparedMeeting=item.id;api.update();}
  function newProject(title: string,ideaId: string|null=null){const p={id:'p-new-'+d.serial++,title,status:'planned',goalIds:[],peopleIds:[],ideaIds:ideaId?[ideaId]:[],literatureIds:[],stations:[],description:''} as unknown as ModelProject;d.projects.push(p);return p;}
  HOST.addEventListener('click',e=>{const b=tgt(e).closest<HTMLButtonElement>('[data-p2]');if(!b||b.disabled)return;e.preventDefault();e.stopImmediatePropagation();const action=b.dataset.p2!,id=b.dataset.id!;if(action==='open-object'){openObject(b.dataset.kind!,id);return;}if(action==='prepare-meeting'){prepareMeeting(id);return;}for(const p of Object.values(pages))if(p.action?.(action,id,b,e))return;},true);
@@ -76,7 +80,6 @@ export function createPhase2(core: P2Core){
  HOST.addEventListener('dragover',e=>{const b=dropTarget(e as DragEvent);if(b&&ui.drag2){e.preventDefault();$$('.p2-drop-active').forEach(x=>x.classList.remove('p2-drop-active'));b.classList.add('p2-drop-active');}});
  HOST.addEventListener('drop',e=>{const b=dropTarget(e as DragEvent);if(!b||!ui.drag2)return;e.preventDefault();e.stopImmediatePropagation();const drag=ui.drag2;ui.drag2=null;for(const p of Object.values(pages))if(p.drop?.(drag,b.dataset.p2Drop!))return;},true);
  HOST.addEventListener('dragend',()=>{ui.drag2=null;$$('.p2-drop-active').forEach(x=>x.classList.remove('p2-drop-active'));});
- HOST.addEventListener('scroll',e=>{if(ui.page!=='today'||!tgt(e).closest?.('#journal,#trail,.above'))return;if(cache.shallowFrame)HOST.cancelFrame(cache.shallowFrame);cache.shallowFrame=HOST.requestFrame(()=>{cache.shallowFrame=null;core.drawScenery();});},true);
  HOST.addEventListener('contextmenu',e=>{const plan=tgt(e).closest('[data-plan]');if(plan){e.preventDefault();return;}for(const p of Object.values(pages))if(p.context?.(e)){e.preventDefault();return;}});
  for(const type of ['pointerover','pointerout','focusin','focusout','pointerdown'])HOST.addEventListener(type,e=>{for(const p of Object.values(pages))(p[type] as ((e: Event) => void)|undefined)?.(e);});
  // 性能批：文字与控件的避让框。原来每个文字矩形、每个控件都逐层对祖先 getComputedStyle + getBoundingClientRect；这里每个祖先只量一次，

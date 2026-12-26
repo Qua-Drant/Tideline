@@ -212,9 +212,9 @@ export function createPersist(writer: Writer, {keep, entries, ...news}: IdeaNews
   }
   // 人物的 ## 记录只往后添，重写一遍就会多一行；新条目写成了也不该再写。所以人物和新条目写成一步就记进旧快照（别的笔记没写成时，下次不再写它），写到一半的先放回去（safe-write.ts）
   const safe = createSafeWrite(writer);
-  /** 人物和还没写完的新条目改名：没改成就退回原来的编号，下次再改，不会在新名字下另建一篇；改成了，旧快照也跟着换编号，下次不会把整份再写一遍 */
+  /** 笔记改名：没改成就退回原来的编号，下次再改，不会在新名字下另建一篇；改成了，旧快照也跟着换编号，下次不会把整份再写一遍 */
   async function move(d: Model, kind: EntityKind, x: Entity, from: string, to: string, title: unknown, previous: Capture){
-    try { await writer.rename(from, to); } catch (e) { if (writer.exists?.(from) !== false || !writer.exists(to)) { rename(d, x, from); throw e; } }
+    try { await writer.rename(from, to); } catch (e) { if (writer.exists?.(from) !== false || !writer.exists(to)) { rename(d, x, from); if (kind === 'ideas') news.moved?.(to, from); throw e; } }
     safe.moved(from, to); const was = previous[kind].get(from)!; previous[kind].delete(from); previous[kind].set(to, {...was, title: title as Snap['title']});
   }
   /** 新条目换个名字另写。renamed 记着原来的编号和名字，新名字也没写成时退回去：那一篇读得出来以后还认得 */
@@ -310,15 +310,19 @@ export function createPersist(writer: Writer, {keep, entries, ...news}: IdeaNews
           }
           const from = moved.get(x), b = before.get(from ?? path)!;
           const f = fresh.get(path), own = kind === 'people' || !!f; // 人物，和写了一部分的新条目：写成一步记一步
-          const wrote = (part: Partial<Snap>, at = previous) => { if (!own) return; const y = {...at[kind].get(x.id)!, ...part}; at[kind].set(x.id, y); if (y.fm === a.fm && y.body === a.body) landed(x.id); };
+          // 别的笔记重写一遍结果相同，不用记。这次有改名的例外：链接已经写成新名字，名字又改了回来时，要认得出写回来
+          const wrote = (part: Partial<Snap>, at = previous) => { if (!own && !moved.size) return; const y = {...at[kind].get(x.id)!, ...part}; at[kind].set(x.id, y); if (y.fm === a.fm && y.body === a.body) landed(x.id); };
           const guard = async (run: () => Promise<void>) => { try { await run(); } catch (e) { if (f) { const now = await peek(writer, x.id); f.left = now === f.left || safe.holds(x.id, now) ? now : undefined; } throw e; } };
-          if (from) jobs.push({path: from, run: () => own ? move(d, kind, x, from, path, a.title, previous) : writer.rename(from, path)});
+          if (from) jobs.push({path: from, run: () => move(d, kind, x, from, path, a.title, previous)});
           // 改名没成的编号退回去了（move），所以动笔时再看 x.id
-          if (a.fm !== b.fm) jobs.push({path, run: async () => { const fn = (fm: Frontmatter) => applyFm(fm, a.fmObj, b.fmObj, linkMerges(d, kind, x.id, spelled, keep)); const part = {fm: a.fm, fmObj: a.fmObj};
+          if (a.fm !== b.fm) jobs.push({path, run: async () => { const fn = (fm: Frontmatter) => applyFm(fm, a.fmObj, b.fmObj, linkMerges(d, kind, x.id, spelled, keep)); const part = {fm: a.fm, fmObj: a.fmObj, source: a.source};
             // 写没写进去说不准的那几个属性，旧快照里当作不知道，下次照模型再写一遍（改回原样的也写）
             const redo = () => { const was = last![kind].get(x.id); if (was) last![kind].set(x.id, {...was, fm: '', fmObj: {...was.fmObj, ...Object.fromEntries(Object.keys(a.fmObj).filter(k => snap(a.fmObj[k]) !== snap(b.fmObj[k])).map(k => [k, undefined]))}}); };
             await guard(() => own ? safe.props(x.id, fn, redo) : writer.frontmatter(x.id, fn)); wrote(part); }});
-          if (a.body !== b.body) jobs.push({path, run: async () => { const part = {body: a.body, bodyObj: a.bodyObj}; await guard(() => writeBody((p, fn) => own ? safe.body(p, fn, '', () => wrote(part, last!)) : writer.body(p, fn), x.id, a.bodyObj, b.bodyObj)); wrote(part); }});
+          if (a.body !== b.body) jobs.push({path, run: async () => { const part = {body: a.body, bodyObj: a.bodyObj};
+            // 书和文献的正文分两处写，写成一处就记一处
+            const step = (y: BodyParts) => { const bodyObj = {...previous[kind].get(x.id)!.bodyObj, ...y}; wrote({body: snap(bodyObj), bodyObj}); };
+            await guard(() => writeBody((p, fn) => own ? safe.body(p, fn, '', () => wrote(part, last!)) : writer.body(p, fn), x.id, a.bodyObj, b.bodyObj, own ? undefined : step)); wrote(part); }});
         }
         // P2-10：只删显式登记过的（d.trash，见 trash.ts），且不在撤销期（hold）里。只是从数组里消失、没登记的不删笔记，快照里也留着
         if (kind === 'tasks' || kind === 'goals' || kind === 'people') for (const id of before.keys()) {
@@ -334,9 +338,10 @@ export function createPersist(writer: Writer, {keep, entries, ...news}: IdeaNews
       for (const id of [...trash]) if (!trashed.has(id) && !hold?.has(id) && (present(id) || !(['tasks', 'goals', 'people'] as const).some(k => previous[k].has(id)))) trash.delete(id);
       for (const [path, {left}] of unmade) if (!jobs.some(j => j.path === path)) { if (left !== undefined && writer.exists?.(path)) jobs.push({path, run: () => sweep(path, left)}); else unmade.delete(path); }
       for (const path of safe.left()) if (!safe.taken(path) && !jobs.some(j => j.path === path)) jobs.push({path, run: () => safe.mend(path)});
-      if (now.config !== previous.config) jobs.push({path: FOLDERS.config, run: () => writer.frontmatter(FOLDERS.config, fm => applyFm(fm, now.configObj, previous.configObj))});
+      if (now.config !== previous.config) jobs.push({path: FOLDERS.config, run: async () => { await writer.frontmatter(FOLDERS.config, fm => applyFm(fm, now.configObj, previous.configObj)); if (moved.size) { previous.config = now.config; previous.configObj = now.configObj; } }});
       if (now.quarter !== last.quarter) { const q = `${FOLDERS.quarters}/${d.clock.date.slice(0, 4)}-Q${Math.floor((Number(d.clock.date.slice(5, 7)) - 1) / 3) + 1}.md`, {text, ...fmA} = now.quarterObj, {text: textB, ...fmB} = last.quarterObj;
-        jobs.push({path: q, run: async () => { await writer.frontmatter(q, fm => applyFm(fm, fmA, fmB)); if (text !== textB) await writer.body(q, s => setLead(s, text)); }}); }
+        const done = (y: Capture['quarterObj']) => { if (moved.size) { previous.quarter = snap(y); previous.quarterObj = y; } };
+        jobs.push({path: q, run: async () => { await writer.frontmatter(q, fm => applyFm(fm, fmA, fmB)); done({...fmA, text: textB}); if (text !== textB) { await writer.body(q, s => setLead(s, text)); done(now.quarterObj); } }}); }
       if (!jobs.length) { last = keepHeld(now); return 0; }
       stash(d); // 在动笔之前
       last = keepHeld(now);
@@ -354,10 +359,11 @@ export function applyFm(fm: Frontmatter, want: Frontmatter, had: Frontmatter | n
     if (merge[k]) { const out = merge[k](fm[k], (v || []) as string[], (had?.[k] || []) as string[]); if (out) { if (out.length) fm[k] = out; else delete fm[k]; } continue; }
     if (v === null || v === undefined || (Array.isArray(v) && !v.length)) delete fm[k]; else fm[k] = v; }
 }
-async function writeBody(write: (path: string, fn: (text: string) => string) => Promise<void>, path: string, want: BodyParts, had: BodyParts | null){
-  if (want.all !== undefined && want.all !== had?.all) await write(path, s => setBody(s, want.all!));
-  if (want.lead !== undefined && want.lead !== had?.lead) await write(path, s => setLead(s, want.lead!));
-  for (const [t, v] of Object.entries(want.sections || {})) if (v !== had?.sections?.[t]) await write(path, s => setSection(s, t, v));
+/** step：每写成一处就收到这一处 */
+async function writeBody(write: (path: string, fn: (text: string) => string) => Promise<void>, path: string, want: BodyParts, had: BodyParts | null, step?: (part: BodyParts) => void){
+  if (want.all !== undefined && want.all !== had?.all) { await write(path, s => setBody(s, want.all!)); step?.({all: want.all}); }
+  if (want.lead !== undefined && want.lead !== had?.lead) { await write(path, s => setLead(s, want.lead!)); step?.({lead: want.lead}); }
+  const sections = {...had?.sections}; for (const [t, v] of Object.entries(want.sections || {})) if (v !== sections[t]) { await write(path, s => setSection(s, t, v)); sections[t] = v; step?.({sections: {...sections}}); }
   for (const [t, v] of Object.entries(want.log || {})) if (snap(v) !== snap(had?.log?.[t])) await write(path, s => editLog(s, t, had?.log?.[t] || [], v));
 }
 /** 属性写好了的新笔记，接着写正文。没写成时 left 收到留在那里的内容：只认动笔前那样，或者出错后看到的那半份；别的可能是别人刚放进来的，不认 */

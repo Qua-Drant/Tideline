@@ -13,6 +13,7 @@ import type {Child} from '../draw/dom.ts';
 import {HOST} from '../host.ts';
 import type {ProtoButtonEl} from '../host.ts';
 import {markDeleted, restoreDeleted} from '../data/trash.ts';
+import {divertHidden} from './hidden-page.ts';
 import type {Model, ModelGoal, ModelProject, UIState} from '../data/types.ts';
 import type {CompassView} from '../view.ts';
 
@@ -201,7 +202,7 @@ export function createGoals({core, view, render}: {core: GoalsCore; view: Compas
     if (ds.goalDay !== undefined && g) { if (ui.goalCal === 'due') g.due = ds.goalDay || null; else { g.resumeDate = ds.goalDay || null; g.resume = g.resumeDate ? md(g.resumeDate) : undefined; } ui.goalCal = null; ui.goalCalMonth = null; touch(); render(); return true; }
     if (ds.goalUnlink && g) { const p = d.projects.find(x => x.id === ds.goalUnlink); if (p) p.goalIds = p.goalIds.filter(id => id !== g.id); touch(); rerender(); return true; }
     if (ds.goalPick && g) { const p = d.projects.find(x => x.id === ds.goalPick); if (p && !p.goalIds.includes(g.id)) p.goalIds = [...(p.goalIds || []), g.id]; ui.goalPick = null; ui.goalPickQuery = ''; touch(); rerender(); return true; }
-    if (ds.goalOpenProject) { ui.goal = null; view.lower!.openObject('project', ds.goalOpenProject); return true; }
+    if (ds.goalOpenProject) { if (divertHidden(view, 'projects', ds.goalOpenProject)) return true; ui.goal = null; view.lower!.openObject('project', ds.goalOpenProject); return true; }
     if (ds.goalEffort !== undefined) {
       ui.goal = null; ui.goalCal = null; ui.goalPick = null;
       view.openEffortFor(ds.goalEffort || undefined);

@@ -13,9 +13,34 @@ import {aiShell} from './pages/ai.ts';
 /** 侧栏的一项：[页名, 显示名, 图标] */
 export type NavItem = [id: string, name: string, icon: string];
 export const NAV: NavItem[] = [['thought', '思索', 'star'], ['ai', '指引', 'flag'], ['today', '今日', 'sunrise'], ['tasks', '任务', 'box'], ['projects', '项目', 'route'], ['review', '复盘', 'book'], ['library', '知识库', 'lead'], ['brain', '大脑', 'nodes']];
+export const CORE_MODULE = 'today';
+export const OPTIONAL_MODULES: NavItem[] = NAV.filter(([id]) => id !== CORE_MODULE);
+const OPTIONAL_IDS = new Set(OPTIONAL_MODULES.map(([id]) => id));
 /** 罗盘指针指向每一页的角度（度） */
 export const ANGLE: Record<string, number> = {thought: 0, ai: 45, today: 90, tasks: 108, projects: 126, review: 144, library: 162, brain: 180};
 const READY = new Set(['thought', 'ai', 'today', 'tasks', 'projects', 'review', 'library', 'brain']); // 已经做好的页；其余在侧栏里置灰
+
+export function normalizeHiddenModules(hidden: unknown): string[]{
+  if (!Array.isArray(hidden)) return [];
+  const set = new Set(hidden.filter((id): id is string => typeof id === 'string' && OPTIONAL_IDS.has(id)));
+  return OPTIONAL_MODULES.map(([id]) => id).filter(id => set.has(id));
+}
+export function isModuleVisible(id: string, hidden?: readonly string[] | null): boolean{
+  if (id === CORE_MODULE) return true;
+  return OPTIONAL_IDS.has(id) && !hidden?.includes(id);
+}
+export function visibleNav(hidden?: readonly string[] | null): NavItem[]{
+  return NAV.filter(([id]) => isModuleVisible(id, hidden));
+}
+export function resolveVisiblePage(page: string | null | undefined, hidden?: readonly string[] | null): string{
+  return page && isModuleVisible(page, hidden) ? page : CORE_MODULE;
+}
+export function toggleHiddenModule(hidden: readonly string[] | null | undefined, id: string): string[]{
+  const set = new Set(normalizeHiddenModules(hidden));
+  if (!OPTIONAL_IDS.has(id)) return [...set];
+  if (set.has(id)) set.delete(id); else set.add(id);
+  return OPTIONAL_MODULES.map(([k]) => k).filter(k => set.has(k));
+}
 
 /** 手写字（原型 paper-handfont-r28.ts 的 createHandFont）：框只用它写“记录”两个字 */
 export interface HandFont {
@@ -29,6 +54,7 @@ export interface FeedbackAction { label: string; run: () => unknown }
 /** buildFrame 返回的框：改当前页、日期时刻、罗盘，显示反馈条 */
 export interface Frame {
   nav(page: string): void;
+  modules(hidden?: readonly string[] | null): void;
   clock(date: string, time: string): void;
   compass(page: string): void;
   /** 反馈条：一句话，可带“撤销”（undo）、前面的小图标（result 是 icon 的名字）、另一个按钮（action；有它时纸条多留一会儿） */
@@ -117,6 +143,13 @@ export function buildFrame(root: HTMLElement, hand: HandFont): Frame{
       current?.removeAttribute('aria-current');
       next?.setAttribute('aria-current', 'page');
       current = next;
+    },
+    modules(hidden){
+      for (const [id, button] of modules) {
+        if (!id) continue;
+        const hide = !isModuleVisible(id, hidden);
+        if (button.hidden !== hide) button.hidden = hide;
+      }
     },
     clock(date, time){ if (same('clock', [date, time])) return;
       root.querySelector('.date-block .day')!.textContent = String(Number(date.slice(8)));

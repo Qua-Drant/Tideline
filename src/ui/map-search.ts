@@ -6,9 +6,10 @@
 // 第 3c 期：DOM 构建（draw/dom.ts），不再拼 HTML 字符串；小地图与搜索纸条的固定外壳（mapShell / searchShell）从 frame.ts 搬回这里。
 import {iconEl} from '../draw/ink.ts';
 import {h, setNodes} from '../draw/dom.ts';
-import {NAV} from '../frame.ts';
+import {isModuleVisible, visibleNav} from '../frame.ts';
 import {HOST} from '../host.ts';
 import {ideaTitle} from '../data/ideas.ts';
+import {divertHidden} from './hidden-page.ts';
 import type {CompassView} from '../view.ts';
 import type CompassPlugin from '../main.ts';
 
@@ -25,11 +26,11 @@ export function searchShell(){
       h('button', {class: 'icon-button', 'data-action': 'close-search', type: 'button', 'aria-label': '关闭搜索'}, '×')),
     h('div', {id: 'search-results'}));
 }
-const order = () => NAV.map(n => n[0]);
 const LIMIT = 40;
 
 export function createMapSearch({view, plugin}: {view: CompassView; plugin: CompassPlugin}){
   const root = view.root, $ = <T extends HTMLElement = HTMLElement>(s: string) => root.querySelector<T>(s)!;
+  const hidden = () => plugin.local?.device?.hiddenModules, visible = () => visibleNav(hidden()), order = () => visible().map(n => n[0]);
   let results: SearchResult[] = [];
   // —— 小地图 ——
   function counts(): Record<string, number>{
@@ -41,7 +42,7 @@ export function createMapSearch({view, plugin}: {view: CompassView; plugin: Comp
   }
   function renderMap(){
     const c = counts();
-    setNodes($('#map'), () => NAV.map(([id, name, ic]) => h('button', {class: 'map-row', 'data-page': id, 'aria-label': name + (c[id] !== undefined ? ' ' + c[id] : ''), 'aria-current': id === view.page ? 'true' : null},
+    setNodes($('#map'), () => visible().map(([id, name, ic]) => h('button', {class: 'map-row', 'data-page': id, 'aria-label': name + (c[id] !== undefined ? ' ' + c[id] : ''), 'aria-current': id === view.page ? 'true' : null},
       iconEl(ic), h('b', {class: 'map-name'}, view.hand.textEl(name, {size: 18})), h('span', null, c[id] ?? ''))));
   }
   function toggleMap(on = $('#map').hidden){
@@ -62,7 +63,7 @@ export function createMapSearch({view, plugin}: {view: CompassView; plugin: Comp
   function renderSearch(q: string){
     const s = q.trim().toLowerCase();
     if (view.page === 'brain') view.lower?.brainSearch?.(q);
-    const all = candidates().filter(x => x.title.toLowerCase().includes(s)).sort((a, b) => order().indexOf(a.page) - order().indexOf(b.page));
+    const all = candidates().filter(x => isModuleVisible(x.page, hidden()) && x.title.toLowerCase().includes(s)).sort((a, b) => order().indexOf(a.page) - order().indexOf(b.page));
     results = all.slice(0, LIMIT);
     setNodes($('#search-results'), () => results.length
       ? [results.map((r, i) => h('button', {class: 'search-result', 'data-search-result': i}, iconEl(r.icon), h('span', null, r.title))),
@@ -74,6 +75,7 @@ export function createMapSearch({view, plugin}: {view: CompassView; plugin: Comp
   function closeSearch(){ if ($('#search').hidden) return; $('#search').hidden = true; if (view.page === 'brain' && view.lower?.data?.ui?.brainQuery) { view.lower.brainSearch?.(''); } }
   // 跳过去并打开它（原型 search-result 的点击）
   function open(r: SearchResult){
+    if (divertHidden(view, r.page, r.id)) return;
     closeSearch();
     if (r.kind === 'today') { view.go('today'); view.ui.detail = r.id; view.render(true); return; }
     if (r.kind === 'idea' || r.kind === 'prompt') {
@@ -104,7 +106,7 @@ export function createMapSearch({view, plugin}: {view: CompassView; plugin: Comp
     if (e.key === 'Escape') { if (!$('#search').hidden) { e.preventDefault(); closeSearch(); } else if (!$('#map').hidden) { e.preventDefault(); toggleMap(false); } return; }
     if (typing) return;
     if (e.key === '/' && !e.ctrlKey && !e.metaKey && !e.altKey) { e.preventDefault(); showSearch(); return; }
-    if (e.altKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) { e.preventDefault(); const O = order(), i = O.indexOf(view.page); view.go(O[Math.max(0, Math.min(O.length - 1, i + (e.key === 'ArrowDown' ? 1 : -1)))]); }
+    if (e.altKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) { e.preventDefault(); const O = order(), i = O.indexOf(view.page); view.go(O[i < 0 ? 0 : Math.max(0, Math.min(O.length - 1, i + (e.key === 'ArrowDown' ? 1 : -1)))]); }
   });
-  return {toggleMap, showSearch, closeSearch, refresh(){ if (!$('#map').hidden) renderMap(); }};
+  return {toggleMap, showSearch, closeSearch, refresh(){ if (!$('#map').hidden) renderMap(); if (!$('#search').hidden) renderSearch($<HTMLInputElement>('#global-query').value); }};
 }

@@ -155,10 +155,10 @@ node /absolute/path/to/Tideline/mcp/dist/tideline-mcp.mjs --vault /path/to/your-
 - `projects: {add, remove}` 只改对应 `项目/*.md` 的 `goals` 列表（增量合并，其他链接原样保留），不在目标笔记里写 `projects`；所有文件先整体预检（`ai.noWrite`、路径、项目存在、并发冲突），任一不通过则一个文件都不写；撤销快照覆盖每个被改文件。
 
 #### 想法 `list_ideas` / `upsert_idea` / `convert_idea`
-- `list_ideas`：按 `stage`、`review`、`tag`（带不带 `#` 均可）、`source`、`project`、`query`、`limit` 过滤；列表模式只给元数据、`bodyLength` 与不超过 160 字的摘要（不截断字符），传 `id` 才返回完整正文。
-- `upsert_idea`：`stage`（新建默认 `seed`）、`review`（`false` 删除该键）、`tags`（去 `#`、去重）、`source`（项目或目标名写成 `[[名称]]`，已有 `[[...]]` 保留，`null` 或空串删除，不传则原样）、`created`（`YYYY-MM-DD` 或 `YYYY-MM-DD HH:MM`，新建默认当天）。
+- `list_ideas`：按 `stage`、`review`、`tag`（带不带 `#` 均可）、`source`、`project`、`query`、`limit` 过滤；列表模式只给元数据、`bodyLength` 与不超过 160 字的摘要（不截断字符），传 `id` 才返回完整正文。没有标题的想法（笔记里有 `untitled: true`）返回 `untitled: true`，这时 `title` 只是文件名，正文第一句话才是它的内容。
+- `upsert_idea`：`stage`（新建默认 `seed`）、`review`（`false` 删除该键）、`tags`（去 `#`、去重）、`source`（项目或目标名写成 `[[名称]]`，已有 `[[...]]` 保留，`null` 或空串删除，不传则原样）、`created`（`YYYY-MM-DD`、`YYYY-MM-DD HH:MM` 或 `YYYY-MM-DD HH:MM:SS`，新建默认当天）。
 - 正文由 `body_mode` 控制：`keep`（默认，正文逐字节不变）、`append`（在原正文后追加，保留原有字节与换行风格）、`replace`。`body_mode` 为 `keep` 时传 `body` 视为参数错误；新建带正文请用 `replace`。
-- `convert_idea`：`target: task` 在 `任务/` 新建任务（`status: open`、`priority: medium`，默认收件箱，可选 `scheduled` / `project` / `list` / `priority`，正文为想法正文，不写回链）；`target: project` 在 `项目/` 新建项目（`status: planned`、`ideas: ["[[想法]]"]`，正文仅在传 `description` 时写入）。想法只改 `stage: adopted`；两个文件先预检再写；已 `adopted` 的想法拒绝（`INVALID_OPERATION`）。
+- `convert_idea`：`target: task` 在 `任务/` 新建任务（`status: open`、`priority: medium`，默认收件箱，可选 `scheduled` / `project` / `list` / `priority`，正文为想法正文，不写回链）；`target: project` 在 `项目/` 新建项目（`status: planned`、`ideas: ["[[想法]]"]`，正文仅在传 `description` 时写入）。没有标题的想法，新笔记用正文第一句话起名；只有图片或音频时用 `created` 的时间。想法只改 `stage: adopted`；两个文件先预检再写；已 `adopted` 的想法拒绝（`INVALID_OPERATION`）。
 
 #### 复盘 `get_review`
 - `period: week`：`date` 所在周（周一至周日）的完成任务、12 周完成趋势、目标周计划与按日记统计的投入；日记字段（习惯、评分均值、投入、成就、感恩、语录）仅对 `ai.askRead` 允许读的日子返回，并给出 `readable_diary_days`（共 7 天）。

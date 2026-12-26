@@ -81,9 +81,11 @@ async function plug(hidden = []){
   return {plugin, v, opened, sessions, tab, before, async done() { for (const t of tabs) await t.view.lower?.settle(); }};
 }
 const ALL = NAV.map(([id]) => id);
-/** 对话区现在画着什么：每条一句（我说的、AI 答的、提示），最后是“正在回答” */
+/** 对话区现在画着什么：每条一句（我说的、AI 答的、提示），最后是“正在回答”或“等待你的确认” */
 const thread = d => { const el = doc.createElement('div'); HOST.ai.threadInto(el, d); return el; };
-const talk = d => [...thread(d).childNodes].map(x => x.classList.contains('ai-user') ? '我：' + x.querySelector('p').textContent : x.classList.contains('ai-answer') ? 'AI：' + x.querySelector('.ai-md').textContent.trim() + (x.querySelector('.ai-meta')?.textContent ?? '') : x.classList.contains('ai-busy') ? '正在回答' : x.textContent);
+const talk = d => [...thread(d).childNodes].map(x => x.classList.contains('ai-user') ? '我：' + x.querySelector('p').textContent : x.classList.contains('ai-answer') ? 'AI：' + x.querySelector('.ai-md').textContent.trim() + (x.querySelector('.ai-meta')?.textContent ?? '') : x.classList.contains('ai-busy') ? x.querySelector('.ai-busy-label').textContent : x.textContent);
+/** 代理要写一篇笔记，来问你 */
+const write = path => ({tool: 'Write', input: {file_path: path, content: '新'}, policy: {decision: 'ask', kind: 'write', reason: ''}, reason: ''}), answer = x => Promise.race([x, sleep(100).then(() => '还等着')]);
 const pick = (p, map) => [...p.plugin.index[map].keys()][0];
 
 await ok('设置里的开关：侧栏、小地图、搜索一起变；正在看的页被隐藏就回到今日；再点一次恢复。仓库一个字节不变', async () => {
@@ -182,6 +184,39 @@ await ok('回答到一半点“停下”、换一家、开新对话：写出来�
     const SAID = ['我：讲一下', 'AI：答到一半', '换到 Codex，从这里开始是新的一段会话', '我：再来']; assert.deepEqual(talk(d), [...SAID, '正在回答']); tell(1, {type: 'text', text: '好'}, {type: 'result', uuid: 'u1-1', ok: true, ms: 100}); assert.deepEqual(talk(d), [...SAID, 'AI：好用时 0.1 秒']); assert.equal(HOST.ai.busy, false, '关掉的那一家不会再答，不等它'); }
   { const {p, d, tell} = await start(); d.ai.thread = []; HOST.ai.send('另一段', d); assert.deepEqual([p.sessions.length, p.sessions[0].closed], [2, 1]); tell(0, {type: 'text', text: '迟到'}, {type: 'result', uuid: 'u0-1', ok: true, ms: 300}); assert.deepEqual(talk(d), ['我：另一段', '正在回答']);
     tell(1, {type: 'text', text: '好'}, {type: 'result', uuid: 'u1-1', ok: true, ms: 100}); assert.equal(HOST.ai.busy, false); assert.deepEqual(talk(d), ['我：另一段', 'AI：好用时 0.1 秒']); }
+});
+
+await ok('等你确认时、正在准备确认时换一家：旧卡片收起，再点也不算同意，准备好的不再出；新的回答照常答完，新的卡片照常出', async () => {
+  for (const preparing of [false, true]) {
+    const p = await plug(); p.plugin.settings.ai.providers.codex = {on: true}; const t = p.tab(); t.view.go('ai'); const d = t.view.lower.data; let ready; const read = new Promise(r => { ready = () => r(null); }); p.plugin.readVaultFile = () => read;
+    HOST.ai.send('改一下', d); const [s] = p.sessions, tell = (i, ...es) => es.forEach(e => p.sessions[i].o.onEvent(e)), old = s.o.ask(write('任务/甲.md')); if (!preparing) { ready(); await sleep(5); }
+    const el = thread(d), yes = el.querySelector('[data-answer="once"]'); t.root.append(el); assert.deepEqual([!!yes, talk(d).at(-1)], preparing ? [false, '正在回答'] : [true, '等待你的确认']);
+    d.ai.model = 'Codex · 默认'; HOST.ai.send('再来', d); ready(); if (yes) t.click(yes); await sleep(5); const SAID = ['我：改一下', ...preparing ? [] : ['没有同意：新建 任务/甲.md'], '换到 Codex，从这里开始是新的一段会话', '我：再来'];
+    assert.deepEqual(talk(d), [...SAID, '正在回答']); assert.deepEqual([await answer(old), await answer(s.o.ask(write('任务/乙.md'))), s.closed], ['deny', 'deny', 1]);
+    tell(0, {type: 'text', text: '迟到'}, {type: 'error', message: '代理程序已退出（1）', code: 'EXIT'}, {type: 'closed'}, {type: 'result', uuid: 'u0-1', ok: true, ms: 300}, {type: 'result', ok: true, ms: 1}); assert.deepEqual([HOST.ai.busy, talk(d)], [true, [...SAID, '正在回答']], '旧会话再来的');
+    const again = p.sessions[1].o.ask(write('任务/丙.md')); await sleep(5); assert.equal(talk(d).at(-1), '等待你的确认'); const now = thread(d); t.root.append(now); t.click(now.querySelector('[data-answer="once"]')); assert.equal(await answer(again), 'once');
+    tell(1, {type: 'text', text: '好'}, {type: 'result', uuid: 'u1-1', ok: true, ms: 100}); assert.equal(HOST.ai.busy, false); assert.deepEqual(talk(d), [...SAID, '已同意：新建 任务/丙.md', 'AI：好用时 0.1 秒']); assert.deepEqual(p.v.writes, []);
+  }
+});
+
+await ok('关掉会话的别的几处（开新对话、新对话里换权限、打开以前的对话、回到某句之前、停用这一家、关掉页面）：没答的都算没有同意，正在准备的不再出，旧会话再来的都不算', async () => {
+  const OLD = {id: 'old', title: '以前的', created: 1, updated: 1, sessionId: null, model: 'Claude Agent · 默认', label: 'Claude Agent · 默认', providerId: 'claude', effort: 'high', mode: 'confirm', mentions: [], items: [{role: 'user', text: '以前的', uuid: 'x', after: null}]};
+  const press = (t, name, x = {}) => { const b = doc.createElement('button'); Object.assign(b.dataset, {ai: name, ...x}); t.root.append(b); t.click(b); b.remove(); };
+  // 每处之后，对话区里该有什么
+  const WAYS = {
+    开新对话: [(t, d) => { d.ai.thread = []; HOST.ai.send('另一段', d); }, ['我：另一段', '正在回答']],
+    新对话里换权限: [(t, d) => { d.ai.thread = []; press(t, 'perm'); }, []],
+    打开以前的对话: [t => press(t, 'open', {id: 'old'}), ['我：以前的']],
+    回到某句之前: [async (t, d) => { press(t, 'rewind', {at: thread(d).querySelectorAll('.ai-rewind').at(-1).dataset.at}); await sleep(5); press(t, 'rewind-go'); }, ['我：改一下', '没有同意：新建 任务/甲.md', '已回到“顺便问一句”之前']],
+    停用这一家: [async t => { t.view.openSettings('guidance'); t.click('[data-set="ai.providers.claude.on|toggle"]'); await sleep(5); }, null],
+    关掉页面: [t => t.view.lower.close(), null],
+  };
+  for (const [how, [leave, left]] of Object.entries(WAYS)) {
+    const p = await plug(); p.plugin.aiProvider.caps.rewind = how === '回到某句之前'; p.plugin.settings.ai.providers.codex = {on: true}; p.plugin.localStore.load = () => [structuredClone(OLD)]; const t = p.tab(); p.plugin.refreshAI = () => t.view.refreshAI(); t.view.go('ai'); const d = t.view.lower.data;
+    HOST.ai.send('改一下', d); const [s] = p.sessions; s.rewindFiles = async () => ({canRewind: true, filesChanged: []}); const open = s.o.ask(write('任务/甲.md')); await sleep(5); HOST.ai.send('顺便问一句', d); let ready; const read = new Promise(r => { ready = () => r(null); }); p.plugin.readVaultFile = () => read; const preparing = s.o.ask(write('任务/乙.md'));
+    s.o.onEvent({type: 'result', ok: true, ms: 1}); await leave(t, d); ready(); assert.deepEqual([await answer(open), await answer(preparing), await answer(s.o.ask(write('任务/丙.md'))), s.closed], ['deny', 'deny', 'deny', 1], how); // 答完了还开着的确认：后台的任务会来问
+    if (left) { for (const e of [{type: 'text', text: '迟到'}, {type: 'result', ok: true, ms: 1}, {type: 'closed'}]) s.o.onEvent(e); assert.deepEqual(talk(d), left, how); }
+  }
 });
 
 /** 开始导览，把一路去过的页记下来，走到完成卡 */

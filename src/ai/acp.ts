@@ -712,6 +712,7 @@ export function createAcpSession({provider, cwd, model, effort, mode, lists, cur
     mcp: async () => [],
     async rewindFiles(){ return {canRewind: false, filesChanged: [], error: '通过 ACP 接入时不能还原文件'}; },
     interrupt(){ stops++; for (const t of pendingPerm) t.cancelled = true; if (sessionId) conn?.notify('session/cancel', {sessionId}); return Promise.resolve(); },
-    close(){ closed = true; for (const t of pendingPerm) t.cancelled = true; conn?.close(); },
+    // 代理程序退出之前还有话在路上：关掉以后一律不报
+    close(){ closed = true; onEvent = () => {}; for (const t of pendingPerm) t.cancelled = true; conn?.close(); },
   };
 }

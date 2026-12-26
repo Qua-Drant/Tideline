@@ -48,7 +48,7 @@ await ok('toggleHiddenModule 不可变切换且忽略今日与未知项', () => 
 // —— 真实的视图 ——
 const STUB = 'data:text/javascript,' + ['ItemView', 'Scope', 'Notice', 'SecretComponent', 'PluginSettingTab', 'Setting', 'TFile'].map(x => `export class ${x} {}`).join(';') + ';export const requestUrl = null';
 registerHooks({resolve: (spec, ctx, next) => spec === 'obsidian' ? {url: STUB, shortCircuit: true} : next(spec, ctx)});
-globalThis.matchMedia ??= () => ({matches: true, addEventListener() {}}); window.matchMedia ??= globalThis.matchMedia;
+globalThis.ResizeObserver ??= class { observe() {} disconnect() {} }; globalThis.matchMedia ??= () => ({matches: true, addEventListener() {}}); window.matchMedia ??= globalThis.matchMedia;
 Object.assign(Object.getPrototypeOf(doc.body), {getAnimations: () => [], isEqualNode: () => false, getAttributeNames() { return this.attributes.map(a => a.name); }}); doc.getSelection ??= () => ({rangeCount: 0, removeAllRanges() {}, addRange() {}}); doc.createRange ??= () => ({selectNodeContents() {}, collapse() {}}); window.setInterval = () => 0; window.requestAnimationFrame = () => 0;
 const [{CompassView}, {buildFrame}, {createSettingsPage}, {createMapSearch}, {createOnboarding}, {createTaskPlus}, {createProjectPlus}, {createPeople}, {createTaskOverlays}, {DEFAULT_AI, DEFAULT_DEVICE}, {resolveProvider}] = await Promise.all(
   ['view', 'frame', 'pages/settings', 'ui/map-search', 'pages/onboarding', 'ui/task-plus', 'ui/project-plus', 'ui/people', 'ui/task-overlays', 'settings', 'ai/acp'].map(x => import(`../src/${x}.ts`)));
@@ -81,6 +81,9 @@ async function plug(hidden = []){
   return {plugin, v, opened, sessions, tab, before, async done() { for (const t of tabs) await t.view.lower?.settle(); }};
 }
 const ALL = NAV.map(([id]) => id);
+/** 对话区现在画着什么：每条一句（我说的、AI 答的、提示），最后是“正在回答” */
+const thread = d => { const el = doc.createElement('div'); HOST.ai.threadInto(el, d); return el; };
+const talk = d => [...thread(d).childNodes].map(x => x.classList.contains('ai-user') ? '我：' + x.querySelector('p').textContent : x.classList.contains('ai-answer') ? 'AI：' + x.querySelector('.ai-md').textContent.trim() + (x.querySelector('.ai-meta')?.textContent ?? '') : x.classList.contains('ai-busy') ? '正在回答' : x.textContent);
 const pick = (p, map) => [...p.plugin.index[map].keys()][0];
 
 await ok('设置里的开关：侧栏、小地图、搜索一起变；正在看的页被隐藏就回到今日；再点一次恢复。仓库一个字节不变', async () => {
@@ -143,6 +146,33 @@ await ok('隐藏指引页：对话停下、会话关掉；开着的和正在准�
   assert.equal(await answer(s.o.ask(q('任务/丙.md'))), 'deny', '停下以后再来问的'); p.plugin.readVaultFile = read; assert.deepEqual(p.v.writes, []);
   await t.toggle('ai'); t.view.go('ai'); HOST.ai.send('再来', d); assert.equal(p.sessions.length, 2); const again = p.sessions[1].o.ask(q('任务/丁.md')); assert.equal(await answer(again), '还等着', '新的一段照常出卡片');
   p.sessions[1].o.onEvent({type: 'result', uuid: 'u1-1', ok: true, ms: 1}); assert.equal(HOST.ai.busy, false, '停下的那句不再算没答完');
+});
+
+await ok('回答到一半隐藏指引页：写出来的字留着，迟到的文字、工具、结果和报错都不算，不多出一条；重新显示后再发一句，正常答完', async () => {
+  for (const late of ['cancelled', 'exit']) {
+    const p = await plug(), t = p.tab(); t.view.go('ai'); const d = t.view.lower.data; HOST.ai.send('讲一下', d); const [s] = p.sessions, tell = e => s.o.onEvent(e);
+    tell({type: 'tool', id: 't1', name: 'Read', input: {file_path: '任务/甲.md'}}); tell({type: 'delta', text: '第一段'}); tell({type: 'text', text: '第一段'}); tell({type: 'delta', text: '答到一半'}); const SAID = '第一段答到一半';
+    assert.deepEqual(talk(d), ['我：讲一下', 'AI：' + SAID, '正在回答']);
+    t.view.go('review'); await t.toggle('ai'); const STOPPED = ['我：讲一下', 'AI：' + SAID, '指引页已隐藏，这段对话停在这里']; assert.deepEqual(talk(d), STOPPED);
+    // 关掉的会话，后来的话还在路上：代理答“取消了”，或者进程退出
+    const after = late === 'cancelled' ? [{type: 'delta', text: '迟到'}, {type: 'text', text: '答到一半迟到'}, {type: 'tool', id: 't2', name: 'Read', input: {}}, {type: 'result', uuid: 'u0-1', ok: true, ms: 300, error: '已停下'}] : [{type: 'text', text: '答到一半'}, {type: 'error', message: '代理程序已退出（1）', code: 'EXIT'}, {type: 'closed'}, {type: 'result', uuid: 'u0-1', ok: false, ms: 300, error: '代理程序已退出（1）'}];
+    for (const e of after) { tell(e); assert.deepEqual(talk(d), STOPPED, e.type); } assert.equal(HOST.ai.busy, false);
+    await t.toggle('ai'); t.view.go('ai'); assert.deepEqual(talk(d), STOPPED, '重新显示'); HOST.ai.send('再来', d); const again = p.sessions[1]; assert.equal(p.sessions.length, 2);
+    for (const e of [...after, {type: 'mode', asks: false}, {type: 'result', ok: true, ms: 1}]) { tell(e); assert.deepEqual([HOST.ai.busy, talk(d)], [true, [...STOPPED, '我：再来', '正在回答']], '旧会话的' + e.type); }
+    again.o.onEvent({type: 'delta', text: '新的'}); again.o.onEvent({type: 'text', text: '新的回答'}); again.o.onEvent({type: 'result', uuid: 'u1-1', ok: true, ms: 200});
+    assert.equal(HOST.ai.busy, false); assert.deepEqual(talk(d), [...STOPPED, '我：再来', 'AI：新的回答用时 0.2 秒']); assert.deepEqual([s.stopped, s.closed, again.stopped, again.closed], [1, 1, 0, 0]);
+  }
+});
+
+await ok('回答到一半点“停下”、换一家、开新对话：写出来的字都留着，后面照常答完', async () => {
+  const start = async () => { const p = await plug(); p.plugin.settings.ai.providers.codex = {on: true}; const t = p.tab(); t.view.go('ai'); const d = t.view.lower.data; HOST.ai.send('讲一下', d); p.sessions[0].o.onEvent({type: 'delta', text: '答到一半'}); return {p, t, d, tell: (i, ...es) => es.forEach(e => p.sessions[i].o.onEvent(e))}; };
+  { const {p, t, d, tell} = await start(); t.root.append(thread(d)); t.click('[data-ai="stop"]'); assert.deepEqual([p.sessions[0].stopped, p.sessions[0].closed], [1, 0]);
+    tell(0, {type: 'text', text: '答到一半'}, {type: 'result', uuid: 'u0-1', ok: true, ms: 300, error: '已停下'}); assert.equal(HOST.ai.busy, false); assert.deepEqual(talk(d), ['我：讲一下', 'AI：答到一半用时 0.3 秒']);
+    HOST.ai.send('再来', d); assert.equal(p.sessions.length, 1); tell(0, {type: 'text', text: '好'}, {type: 'result', uuid: 'u0-2', ok: true, ms: 100}); assert.equal(HOST.ai.busy, false); assert.deepEqual(talk(d).slice(2), ['我：再来', 'AI：好用时 0.1 秒']); }
+  { const {p, d, tell} = await start(); d.ai.model = 'Codex · 默认'; HOST.ai.send('再来', d); assert.deepEqual([p.sessions.length, p.sessions[0].closed, p.sessions[1].o.providerId], [2, 1, 'codex']);
+    const SAID = ['我：讲一下', 'AI：答到一半', '换到 Codex，从这里开始是新的一段会话', '我：再来']; assert.deepEqual(talk(d), [...SAID, '正在回答']); tell(1, {type: 'text', text: '好'}, {type: 'result', uuid: 'u1-1', ok: true, ms: 100}); assert.deepEqual(talk(d), [...SAID, 'AI：好用时 0.1 秒']); assert.equal(HOST.ai.busy, false, '关掉的那一家不会再答，不等它'); }
+  { const {p, d, tell} = await start(); d.ai.thread = []; HOST.ai.send('另一段', d); assert.deepEqual([p.sessions.length, p.sessions[0].closed], [2, 1]); tell(0, {type: 'text', text: '迟到'}, {type: 'result', uuid: 'u0-1', ok: true, ms: 300}); assert.deepEqual(talk(d), ['我：另一段', '正在回答']);
+    tell(1, {type: 'text', text: '好'}, {type: 'result', uuid: 'u1-1', ok: true, ms: 100}); assert.equal(HOST.ai.busy, false); assert.deepEqual(talk(d), ['我：另一段', 'AI：好用时 0.1 秒']); }
 });
 
 /** 开始导览，把一路去过的页记下来，走到完成卡 */

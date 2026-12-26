@@ -48,7 +48,7 @@ async function open({id = 'claude', start = 'default', set, configs = true, lega
     if (/^session\/(new|resume|load)$/.test(m.method)) return state();
     if (m.method === 'session/set_config_option' && m.params.configId === 'mode' || m.method === 'session/set_mode') { const want = m.params.value ?? m.params.modeId; if (set) return set(want, a); a.say(want); return legacy ? {} : {configOptions: a.configs()}; }
     if (m.method === 'session/set_config_option') return a.setModel ? a.setModel(m.params.value) : {configOptions: a.configs()};
-    if (m.method === 'session/prompt') return new Promise(done => prompts.push({text: m.params.prompt[0].text, end: () => done({stopReason: 'end_turn'})}));
+    if (m.method === 'session/prompt') return new Promise((done, no) => prompts.push({text: m.params.prompt[0].text, end: () => done({stopReason: 'end_turn'}), fail: () => no(new Error('断了'))}));
     return {};
   };
   current = {stdout: {setEncoding(){}, on(ev, f){ if (ev === 'data') out.push(f); }}, stderr: {setEncoding(){}, on(){}}, on(){}, kill(){ killed = true; },
@@ -105,6 +105,15 @@ await ok('对话开成以后，下一次发话前切不成：这句不发，停�
   let fail = false; const a = await open({set: async (want, a) => { if (fail) throw new Error('busy'); a.say(want); return {configOptions: a.configs()}; }});
   a.session.send('一'); await a.until(() => a.prompts.length === 1, '第一句'); a.prompts[0].end(); await a.until(() => a.events.some(e => e.type === 'result'), '第一轮结束');
   fail = true; a.session.send('二'); await stopped(a, /busy/, 1);
+});
+await ok('回答到一半关掉对话：之后到的文字、工具和结果都不再报；没关的照常报', async () => {
+  const chunk = text => ({sessionUpdate: 'agent_message_chunk', content: {type: 'text', text}});
+  for (const shut of [true, false]) for (const refuse of [false, true]) {
+    const a = await open(); a.session.send('一'); await a.until(() => a.prompts.length, '提示'); a.notify(chunk('答到')); a.notify(chunk('一半')); await a.until(() => a.events.filter(e => e.type === 'delta').length === 2, '文字');
+    current.kill = () => {}; const before = a.events.length; if (shut) { void a.session.interrupt(); a.session.close(); } // 代理程序退出之前，还有话在路上
+    a.notify(chunk('迟到')); a.notify({sessionUpdate: 'tool_call', toolCallId: 't9', kind: 'read', title: '读', rawInput: {}}); a.notify({sessionUpdate: 'tool_call_update', toolCallId: 't9', status: 'completed'}); if (refuse) a.prompts[0].fail(); else a.prompts[0].end(); await tick(30);
+    assert.deepEqual(a.events.slice(before).map(e => e.type + (e.text ? '：' + e.text : '')), shut ? [] : ['delta：迟到', 'text：答到一半迟到', 'tool', 'tool-done', 'result']);
+  }
 });
 await ok('切换的时候点了停下：这句不发，对话还在，下一句照常', async () => {
   const a = await open(); a.session.send('一'); void a.session.interrupt(); await a.until(() => a.events.some(e => e.type === 'result'), '结束'); assert.equal(a.prompts.length, 0); assert.equal(a.events.at(-1).error, '已停下');

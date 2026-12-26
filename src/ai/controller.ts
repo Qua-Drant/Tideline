@@ -405,13 +405,13 @@ export function createAIController({view, plugin, provider, connected}: {view: C
       c.providerId = pick.id;
       const from = stops;
       c.session = provider.create({providerId: pick.id, cwd: vaultRoot(), model: pick.model ?? undefined, effort: c.effort, mode: c.mode, lists: lists(), currentLists: lists, apiKey: plugin.aiApiKey?.(pick.id),
-        resume: c.sessionId || undefined, resumeAt: c.resumeAt || undefined, onEvent: e => onEvent(c, e), ask: q => askUser(c, q, () => from !== stops)});
+        resume: c.sessionId || undefined, resumeAt: c.resumeAt || undefined, onEvent: e => { if (from === stops) onEvent(c, e); }, ask: q => askUser(c, q, () => from !== stops)});
       c.resumeAt = null; // 截断只做一次：之后那段会话记录本身就截好了
       for (const p of c.mentions) c.session.allowed.add(p);
     }
     return c as Conv & {session: AcpSession};
   }
-  // 停下过几次：在这之前开的会话，再来问什么都不同意
+  // 停下过几次：在这之前开的会话，再来问什么都不同意，再报什么都不算
   let stops = 0;
   /** 指引页被隐藏：停下回答、关掉会话。还没点的确认都算没有同意；正在准备的那张卡片也不再出（askUser 里核对） */
   function stop(){
@@ -419,7 +419,7 @@ export function createAIController({view, plugin, provider, connected}: {view: C
     stops++; void c.session.interrupt(); closeSession();
     for (const x of c.items) if (x.role === 'card' && !x.answer) x.resolve?.('deny');
     if (c.busy) c.items.push({role: 'note', text: '指引页已隐藏，这段对话停在这里'});
-    c.waiting.clear(); c.busy = false; c.current = null; refresh(); saveSoon(c);
+    c.waiting.clear(); c.busy = false; c.current = null; c.past = false; spots.clear(); refresh(); saveSoon(c);
   }
   function closeSession(){ conv?.session?.close(); if (conv) conv.session = null; commandsCache = null; cmdGen++; }
   // 回答按时间顺序分段：出现卡片时这一段结束，之后的话接在卡片下面（不再重复写模型名）
@@ -496,7 +496,7 @@ export function createAIController({view, plugin, provider, connected}: {view: C
     // 模型菜单里换了模型：同一家就地换；换了一家，就关掉旧会话、新开一段（旧代理记得的上下文带不过去）
     if (d.ai.model && d.ai.model !== c.label) {
       const pick = pickOf(d.ai.model);
-      if (hasPreset(pick.id) && pick.id !== c.providerId) { closeSession(); c.sessionId = null; c.label = d.ai.model; c.items.push({role: 'note', text: `换到 ${d.ai.model.split(' · ')[0]}，从这里开始是新的一段会话`}); c = ensure(d); if (!c) { refresh(); return; } }
+      if (hasPreset(pick.id) && pick.id !== c.providerId) { closeSession(); c.waiting.clear(); c.sessionId = null; c.label = d.ai.model; c.items.push({role: 'note', text: `换到 ${d.ai.model.split(' · ')[0]}，从这里开始是新的一段会话`}); c = ensure(d); if (!c) { refresh(); return; } }
       else if (hasPreset(pick.id)) { c.label = d.ai.model; if (pick.model) void c.session.setModel?.(pick.model); }
     }
     for (const p of mentions) { c.mentions.add(p); c.session.allowed.add(p); }

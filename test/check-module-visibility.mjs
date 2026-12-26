@@ -139,6 +139,15 @@ await ok('从另一个标签页隐藏：正在改的任务名、项目名、里�
     await other.toggle('projects'); await p.done(); assert([...p.v.files].some(([k, x]) => (k + x).includes('改到一半的项目名')), '项目名'); }
 });
 
+await ok('隐藏时正在改的任务名、项目名没能改成：笔记还是原来那篇，再保存就改过去，不多出一篇', async () => {
+  for (const [page, kind, box] of [['tasks', 'task', '[data-tp-title]'], ['projects', 'project', '[data-pp-title]']]) {
+    const p = await plug(), other = p.tab(), t = p.tab(), NEW = '改到一半的名字', mine = id => [...p.v.files.keys()].filter(k => k === id || k.includes(NEW)); t.view.go(page); const x = t.view.lower.data[page].find(y => y.id.includes('/') && y.status !== 'done'), {id} = x, was = p.v.files.get(id); t.view.lower.openObject(kind, id); const el = t.$(`#${page} ${box}`); el.focus(); el.textContent = NEW; t.fire(el, 'input');
+    const {rename} = p.plugin.writer, error = console.error; p.plugin.writer.rename = async () => { p.plugin.writer.rename = rename; throw new Error('EBUSY'); }; console.error = () => {};
+    try { await other.toggle(page); await t.view.lower.settle(); } finally { console.error = error; } assert.equal(p.plugin.writer.rename, rename, '改过一次名'); assert.deepEqual([mine(id), x.id, p.v.files.get(id)], [[id], id, was], page); assert.match(t.said.at(-1), /写回失败/);
+    await p.done(); const to = id.replace(/[^/]+$/, NEW + '.md'); assert.deepEqual([mine(id), x.id, p.v.files.get(to)], [[to], to, was], page + '：再保存');
+  }
+});
+
 await ok('隐藏指引页：对话停下、会话关掉；开着的和正在准备的确认都算没有同意；重新显示后能再开一段', async () => {
   const p = await plug(), t = p.tab(); t.view.go('ai'); const d = t.view.lower.data; HOST.ai.send('改一下', d); const s = p.sessions[0], policy = {decision: 'ask', kind: 'write', reason: ''}, q = path => ({tool: 'Write', input: {file_path: path, content: '新'}, policy, reason: ''});
   const open = s.o.ask(q('任务/甲.md')); await sleep(5); assert(HOST.ai.busy); let go; const slow = new Promise(r => { go = r; }), read = p.plugin.readVaultFile; p.plugin.readVaultFile = async () => { await slow; return null; }; const preparing = s.o.ask(q('任务/乙.md'));

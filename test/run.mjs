@@ -9,7 +9,7 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const CHECKS = [
   'check-escapes.mjs',      // 被吃掉反斜杠的正则（P2-2）
   'check-frontmatter.mjs',  // 属性块切分、CRLF（P1-1）
-  'check-persist.mjs',      // 写回：配置快照、部分失败重试、跨午夜（P2-1）、显式删除（P2-10）
+  'check-persist.mjs',      // 写回：配置快照、部分失败重试、跨午夜（P2-1）、显式删除（P2-10）、已有的笔记改名没改成
   'check-link-merge.mjs',   // 链接列表按差量写回：认得出的与整组写回相同，认不出的原样留着
   'check-new-links.mjs',    // 刚新建或改名、通知还没到的条目：所有关联一律按实际文件名写链接
   'check-complete.mjs',     // 完成任务的变更，今日页与任务页一致（P1-2）

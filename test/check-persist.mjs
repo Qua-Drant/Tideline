@@ -313,3 +313,43 @@ console.log('✓ 重载模型保留未知清单名，其他修改不会清空关
   } } finally { console.error = originalError; }
   console.log('✓ 已有的笔记改名没改成：退回原来的编号，再保存只有一篇，正文、属性和指向它的链接都对；其实改成了的不再改一遍');
 }
+
+// 同一批里有改名的：写成的每一处都要记下，改了回去才写得回来。每次写完，磁盘上的和页面上的都一致
+{
+  const [IDEA, NEW, BARE, A, B, Q] = ['想法/来源想法.md', '想法/来源想法新名.md', '想法/没有来源.md', '项目/甲项目.md', '项目/乙项目.md', `${FOLDERS.quarters}/${TODAY.slice(0, 4)}-Q${Math.ceil(Number(TODAY.slice(5, 7)) / 3)}.md`], BOOK = '书籍/一本书.md', TASK = '任务/另一件.md';
+  const text = (fm, body) => `---\n${YAML.stringify(fm)}---\n${body}`, model = async v => { const ix = new Index(v.source); await ix.build(); return buildModel(ix, {date: TODAY, time: NOW}, null); };
+  const start = async () => {
+    const v = memVault([...Object.entries(sandboxFiles()), [IDEA, text({stage: 'seed', created: '2026-10-28', source: '[[甲项目]]'}, '想法的正文\n')], [BARE, text({stage: 'seed', created: '2026-10-28'}, '另一条\n')], [A, text({status: 'active'}, '甲的说明\n')], [B, text({status: 'active'}, '')],
+      [BOOK, text({stage: 'reading'}, '书的结论\n\n## 笔记\n书的笔记\n')], [TASK, text({status: 'open', priority: 'medium'}, '任务的正文\n')], [Q, text({wheel: {health: 6}, harvest: [{title: '一件', done: false}]}, '原来的小结\n')]]);
+    const m = await model(v), per = createPersist(v.writer), was = new Map(v.files), of = (kind, id) => { const x = m[kind].find(y => y.id === id); assert(x, id); return x; }; per.reset(m);
+    const look = d => ({ideas: d.ideas.map(x => [x.id, x.title, x.source || null, x.body, x.stage]).sort(), projects: d.projects.map(x => [x.id, x.title, x.description, x.due || null]).sort(), tasks: d.tasks.map(x => [x.id, x.title, x.priority, x.markdown ?? x.description ?? '']).sort(), books: d.books.map(x => [x.id, x.conclusion, d.libraryMeta['book|' + x.id]?.note || '']).sort(), wheel: d.review.wheel.map(w => w.value), text: d.review.quarterText, harvest: d.review.quarter.harvest});
+    return {v, m, per, was, idea: of('ideas', IDEA), bare: of('ideas', BARE), a: of('projects', A), book: of('books', BOOK), task: of('tasks', TASK),
+      /** 往这里写第 nth 次时报错 */ jam(what, path, nth = 1) { const f = v.writer[what]; v.writer[what] = async (p, ...x) => { if (path && p !== path || --nth) return f(p, ...x); v.writer[what] = f; throw new Error('EBUSY'); }; },
+      async same(note) { assert.deepEqual(look(await model(v)), look(m), note); assert.equal(await per.commit(m), 0, note + '：之后没有要写的'); }};
+  };
+  const note = (w, x) => (w.m.libraryMeta['book|' + BOOK] ??= {}).note = x, health = (w, x) => { w.m.review.wheel.find(y => y.id === 'health').value = x; };
+  // 每项：[改, 改回来, 哪一步没写成（没有的就是都写成了）]
+  const EDITS = {
+    想法的来源: [w => { w.idea.source = '乙项目'; }, w => { w.idea.source = '甲项目'; }],
+    '想法的来源（原来没有）': [w => { w.bare.source = '乙项目'; }, w => { w.bare.source = undefined; }],
+    '想法的来源（清空）': [w => { w.idea.source = undefined; }, w => { w.idea.source = '甲项目'; }],
+    想法的正文: [w => { w.idea.body = '改了'; }, w => { w.idea.body = '想法的正文'; }],
+    任务的属性和正文: [w => { w.task.priority = 'high'; w.task.markdown = '改了'; }, w => { w.task.priority = 'medium'; w.task.markdown = '任务的正文'; }],
+    季度的小结: [w => { w.m.review.quarterText = '改了的小结'; }, w => { w.m.review.quarterText = '原来的小结'; }],
+    季度的属性: [w => { health(w, 9); w.m.review.quarter.harvest[0][1] = true; }, w => { health(w, 6); w.m.review.quarter.harvest[0][1] = false; }],
+    '季度的属性写成，小结没成': [w => { health(w, 9); w.m.review.quarterText = '改了的小结'; }, w => { health(w, 6); w.m.review.quarterText = '原来的小结'; }, ['body', Q]],
+    '书的结论写成，笔记没成': [w => { w.book.conclusion = '改了的结论'; note(w, '改了的笔记'); }, w => { w.book.conclusion = '书的结论'; note(w, '书的笔记'); }, ['body', BOOK, 2]],
+  };
+  console.error = () => {};
+  try {
+    for (const [what, [edit, back, broken]] of Object.entries(EDITS)) for (const renamed of [false, true]) { // 改名没成，或者改名成了、别处没成；随后都改回来
+      const w = await start(), name = `${what}（改名${renamed ? '成了' : '没成'}）`; w.a.title = '甲项目新名'; edit(w); if (!renamed) w.jam('rename'); if (broken) w.jam(...broken); else if (renamed) { w.m.lists.push({id: '新清单', title: '新清单', archived: false}); w.v.failNext(FOLDERS.config); }
+      await assert.rejects(w.per.commit(w.m), /写回失败/, name); w.a.title = '甲项目'; back(w); if (renamed && !broken) w.m.lists.pop(); await w.per.commit(w.m); assert.deepEqual(w.v.files, w.was, name); await w.same(name);
+    }
+    { // 想法自己改名、来源都写成了，正文没成；来源改回来再保存
+      const w = await start(); w.idea.title = '来源想法新名'; w.idea.source = '乙项目'; w.idea.body = '改了'; w.jam('body', NEW); await assert.rejects(w.per.commit(w.m), /写回失败/); assert.equal(w.v.source.frontmatter(NEW).source, '[[乙项目]]');
+      w.idea.source = '甲项目'; await w.per.commit(w.m); assert.equal(w.v.source.frontmatter(NEW).source, '[[甲项目]]'); await w.same('想法改名，来源改回来');
+    }
+  } finally { console.error = originalError; }
+  console.log('✓ 同一批里有改名的：想法的来源、正文、属性、季度写成一处记一处，改回来都写得回去，磁盘和页面一致');
+}

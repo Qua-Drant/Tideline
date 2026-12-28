@@ -184,6 +184,12 @@ await ok('规则：没有列到的工具也先问；改文件的几种工具都�
   for (const t of ['Edit', 'Write', 'MultiEdit', 'NotebookEdit']) for (const f of ['./.obsidian/**', './潮线/配置.md']) assert.ok(deny.includes(`${t}(${f})`), `${t}(${f})`);
   for (const t of ['EnterPlanMode', 'ExitPlanMode']) assert.ok(deny.includes(t), t);
 });
+await ok('发给 Claude 的会话说明：只写仓库里有的潮线文件夹，使用者自己的文件夹名、“读取前先问”和“不能改”的名单都不写进去', async () => {
+  for (const p of ['想法', '任务', '私人文件夹']) DISK.set(`X:/Vault/${p}/a.md`, '');
+  const a = await open({lists: {askRead: ['日记/', '私人文件夹/'], noWrite: ['.obsidian/', '潮线/配置.md', '项目/保密合同.md'], autoWrite: ['收件箱/']}}); DISK.clear();
+  const said = a.sent.find(m => m.method === 'session/new').params._meta.systemPrompt.append; for (const x of ['想法', '任务']) assert.ok(said.includes(x), x);
+  for (const x of ['私人文件夹', '保密合同', '日记', '收件箱', '.obsidian', '配置.md', '文献']) assert.ok(!said.includes(x), x);
+});
 const V = 'X:\\Vault\\';
 const TOOLS = [
   ['Read', {file_path: V + '想法\\a.md'}, 'read', [YES, YES, YES]], ['Read', {file_path: V + '日记\\a.md'}, 'read', [CARD, CARD, CARD]], ['Read', {file_path: 'Y:\\外面\\a.md'}, 'read', [CARD, CARD, CARD]],

@@ -211,6 +211,18 @@ await check('a protected note with the name of a readable one: its link stays, t
 
 const EMPTY = [null, '', '  '];
 
+await check('update_project: returned names without a note may be sent back, a name that is neither is still NOT_FOUND', async () => {
+  const files = {'项目/写回.md': ['status: active', 'ideas:', '  - "[[还没建的条目]]"', '  - "[[想法一]]"', '  - "[[暗号条目]]"']};
+  await withVault(files, async (svc, fm) => {
+    const before = fm('项目/写回.md').ideas;
+    await svc.updateProject({id: '写回', ideas: ['还没建的条目', '想法一']});
+    assert.deepEqual(fm('项目/写回.md').ideas, before);
+    for (const x of ['从没写过的条目', '暗号条目']) await expectCode(svc.updateProject({id: '写回', ideas: ['想法一', x]}), 'NOT_FOUND', x);
+    await expectCode(svc.updateProject({id: '写回', ideas: {add: ['还没建的条目']}}), 'NOT_FOUND', 'add');
+    assert.deepEqual(fm('项目/写回.md').ideas, before);
+  });
+});
+
 await check('update_task project, upsert_idea source: sending back the empty value keeps what is in the note, a new value replaces it', async () => {
   for (const [kind, yaml] of Object.entries(KEPT)) {
     if (kind === '没有笔记的链接') continue; // returned as written, so null clears it (T8)

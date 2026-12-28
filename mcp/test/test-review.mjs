@@ -172,6 +172,21 @@ const QUARTER = [
   '',
 ].join('\r\n');
 
+await check('日记的分数和用时：空、空格、是否、列表和文字都不算，不会当成 0；数字文字照算，写回时别的行不动', async env => {
+  const raw = "---\nscores:\n  q1: 8\n  q2: null\n  q3: ''\n  q4: '  '\n  q5: true\n  q6: [ 1 ]\n  q7: abc\n  q8: '7'\n  q9: 0\neffort:\n  实验设计: '1.5'\n  未填项: null\n  布尔项: false\n---\n";
+  writeVaultFile(env.vaultDir, '日记/2026-10-28.md', raw);
+  const svc = makeService(env, ['--allow-ask-read-paths', '日记/']);
+  const {diary} = await svc.getToday({date: '2026-10-28'});
+  assert.deepEqual(diary.scores, {q1: 8, q8: 7, q9: 0});
+  assert.deepEqual(diary.effort, {实验设计: 1.5});
+  const day = (await svc.getReview({period: 'week', date: D})).days[2];
+  assert.equal(day.scores_avg, 5);
+  assert.equal(day.effort_total, 1.5);
+  const logged = await svc.logTodayEffort({date: '2026-10-28', name: '实验设计', hours: 3});
+  assert.deepEqual([logged.before.effort, logged.after.effort], [{实验设计: 1.5}, {实验设计: 3}]);
+  assert.equal(readBytes(env.vaultDir, '日记/2026-10-28.md').toString('utf8'), raw.replace("实验设计: '1.5'", '实验设计: 3'));
+});
+
 await check('季度：八个字段和导语，日期决定哪一季，没有笔记就说没有，路径样的季度拒绝', async env => {
   writeVaultFile(env.vaultDir, '潮线/季度/2026-Q4.md', QUARTER);
   const before = readBytes(env.vaultDir, '潮线/季度/2026-Q4.md');

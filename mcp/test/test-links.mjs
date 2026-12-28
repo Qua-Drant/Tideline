@@ -307,11 +307,13 @@ await check('list entries and paths compare the same in composed and decomposed 
   }
 });
 
-await check('整个文件夹受保护：指进去的链接即使还没有笔记也不返回', async env => {
+await check('整个文件夹受保护：指进去的链接即使还没有笔记也不返回；明确允许读这个文件夹时，照原样返回、不计数', async env => {
   setPolicy(env, {askRead: ['想法/'], noWrite: DEFAULT_NO_WRITE});
   const p = await makeService(env).getProject({id: '实验设计'});
   assert.deepEqual([p.ideas, p.ideas_redacted_count], [[], 3]);
   assert.deepEqual(p.goals, ['年度研究目标']);
+  const open = await makeService(env, ['--allow-ask-read-paths', '想法/']).getProject({id: '实验设计'});
+  assert.deepEqual([open.ideas, open.ideas_redacted_count], [['想法一', '已删掉的想法', '纯文本想法备忘'], undefined]);
 });
 
 await check('名单改了，下一次调用就按新的', async env => {

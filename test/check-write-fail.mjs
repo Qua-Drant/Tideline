@@ -337,7 +337,8 @@ async function ideas(){
   console.log('✓ 想法页：只剩附件的草稿不误删');
 }
 
-// 一组一组排着跑太久：每组一个进程，照样全跑
+// 一组一组排着跑太久：每组一个进程，照样全跑；同时最多三组，连同这个进程一共四个
 const PARTS = {capture, captureHands, journal, people, peopleUndo, careful, whole, again, ideas}, only = process.argv[2];
 if (only) await quiet(PARTS[only]);
-else { const bad = []; await Promise.all(Object.keys(PARTS).map(name => new Promise(done => { let out = ''; const c = spawn(process.execPath, [fileURLToPath(import.meta.url), name]); for (const s of [c.stdout, c.stderr]) s.on('data', x => { out += x; }); c.on('close', code => { if (code || !out.startsWith('✓')) bad.push(name); console.log(out.trimEnd()); done(); }); }))); assert.deepEqual(bad, [], '没通过的'); }
+else { const bad = [], left = Object.keys(PARTS), one = name => new Promise(done => { let out = ''; const c = spawn(process.execPath, [fileURLToPath(import.meta.url), name]); for (const s of [c.stdout, c.stderr]) s.on('data', x => { out += x; }); c.on('close', code => { if (code || !out.startsWith('✓')) bad.push(name); console.log(out.trimEnd()); done(); }); });
+  await Promise.all(Array.from({length: 3}, async () => { while (left.length) await one(left.shift()); })); assert.deepEqual(bad, [], '没通过的'); }

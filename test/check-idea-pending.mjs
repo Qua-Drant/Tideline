@@ -150,8 +150,8 @@ PARTS.两个页面与存不下 = async () => {
   p = await start(p => p.fullStore(true)); write(p, T); await wrote(p); await sleep(20); assert.deepEqual(badges(p), []); await p.close(); console.log('✓ 两个潮线页面、草稿存不下：不重复，说明白');
 };
 
-// 都在等真实的 150 毫秒，每组一个进程，同时跑四组
+// 都在等真实的 150 毫秒，每组一个进程，同时最多三组，连同这个进程一共四个
 const only = process.argv[2];
 if (only) await quiet(PARTS[only]);
 else { const left = Object.keys(PARTS), bad = [], one = name => new Promise(done => { let out = ''; const c = spawn(process.execPath, [fileURLToPath(import.meta.url), name]); for (const s of [c.stdout, c.stderr]) s.on('data', x => { out += x; }); c.on('close', code => { if (code || !out.startsWith('✓')) bad.push(name); console.log(out.trimEnd()); done(); }); });
-  await Promise.all(Array.from({length: 4}, async () => { while (left.length) await one(left.shift()); })); assert.deepEqual(bad, [], '没通过的'); }
+  await Promise.all(Array.from({length: 3}, async () => { while (left.length) await one(left.shift()); })); assert.deepEqual(bad, [], '没通过的'); }

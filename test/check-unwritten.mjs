@@ -249,8 +249,8 @@ PARTS.提醒条 = async () => {
   console.log('✓ 提醒条：当场列出、不自己消失、不被别的提示顶掉；能点开、接着列、跟着改名、关掉再打开还在；弄清楚了自己撤下去，点「知道了」才收起');
 };
 
-// 都在等真实的 150 毫秒：每组一个进程，照样全跑
+// 都在等真实的 150 毫秒：每组一个进程，照样全跑；同时最多三组，连同这个进程一共四个
 const only = process.argv[2];
 if (only) await quiet(PARTS[only]);
 else { const bad = [], left = Object.keys(PARTS), one = name => new Promise(done => { let out = ''; const c = spawn(process.execPath, [fileURLToPath(import.meta.url), name]); for (const s of [c.stdout, c.stderr]) s.on('data', x => { out += x; }); c.on('close', code => { if (code || !out.startsWith('✓')) bad.push(name); console.log(out.trimEnd()); done(); }); });
-  await Promise.all(Array.from({length: 8}, async () => { while (left.length) await one(left.shift()); })); assert.deepEqual(bad, [], '没通过的'); }
+  await Promise.all(Array.from({length: 3}, async () => { while (left.length) await one(left.shift()); })); assert.deepEqual(bad, [], '没通过的'); }

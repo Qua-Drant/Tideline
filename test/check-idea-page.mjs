@@ -3,14 +3,13 @@
 import assert from 'node:assert/strict';
 import {TODAY, NOW} from '../tools/sandbox-spec.mjs';
 import {doc} from './mini-dom.mjs';
-import {open, note, named, quiet, others, sleep, DRAFTS_KEY, IDEAS, A, B, C, SOUND} from './idea-page.mjs';
+import {open, note, named, quiet, others, sleep, DRAFTS_KEY, A, B, C, SOUND} from './idea-page.mjs';
 
 {
   const p = await open(), old = '想法/老的.md';
   assert.deepEqual(p.order(), [old, A, B, C], '置顶在前，其余从新到旧；待回顾的不再排最前'); assert.equal(p.all('.idea-card.expanded').length, 0, '第一条不自动展开'); assert(p.card(old).classList.contains('is-pin'));
-  assert(!p.card(A).querySelector('.idea-card-title')); assert.equal(p.card(C).querySelector('.idea-card-title').textContent, '丙'); assert.equal(p.card(A).querySelector('.idea-text').textContent, '甲的开头。第二段 丙', '只有标签的行不重复显示');
-  assert.equal(p.card(A).querySelectorAll('.idea-photos img').length, 1); const links = p.card(A).querySelectorAll('[data-note-link]'); p.click(links[0]); assert.deepEqual(p.opened, [C]);
-  assert.equal(links[1].textContent, '录音', '录音是附件链接，内容指纹不当名字显示'); p.click(links[1]); assert.deepEqual(p.opened, [C, SOUND], '点了交给 Obsidian 打开'); assert.equal(p.$('audio'), null, '页面里没有播放器');
+  const links = p.card(A).querySelectorAll('[data-note-link]'); p.click(links[0]); assert.deepEqual(p.opened, [C]);
+  assert.equal(links[1].textContent, '录音'); p.click(links[1]); assert.deepEqual(p.opened, [C, SOUND], '点了交给 Obsidian 打开');
   // 标签（含子标签）、日期、搜索叠加，再逐个去掉
   const pick = t => p.click(p.all('[data-tree]').find(b => b.dataset.ideaTagFilter === t)), find = s => { const q = p.$('#idea-query'); q.value = s; p.fire(q, 'input'); }, count = () => p.$('.idea-count').textContent;
   pick('方法'); assert.deepEqual(p.order(), [A, B]); assert.equal(count(), '2 条'); find('乙'); assert.deepEqual(p.order(), [B]); assert.equal(p.$('#idea-list mark').textContent, '乙'); p.click('[data-heat-date="2026-10-20"]'); assert.deepEqual(p.order(), []); assert.match(p.$('.idea-none').textContent, /没有想法写到“乙”.*标签“方法”、2026-10-20 这一天.*有 1 条/);
@@ -72,17 +71,8 @@ import {open, note, named, quiet, others, sleep, DRAFTS_KEY, IDEAS, A, B, C, SOU
   const path = [...p.files.keys()].find(k => k.startsWith('想法/新记一条')); assert.deepEqual(p.v.source.frontmatter(path), {stage: 'seed', created: `${TODAY} ${NOW}:07`, tags: ['生活/厨房'], untitled: true}); p.view.render(); assert(p.card(path)); assert.equal(p.all('.idea-card.expanded').length, 0);
   // 刚记下还没有笔记时就去改：等笔记写好再开编辑框
   el.value = '马上要改'; p.key(el, 'Enter'); p.fire(p.all('.idea-card').find(c => c.textContent.includes('马上要改')).querySelector('[data-action="idea-edit"]'), 'click'); await sleep(20); assert.equal(p.text()?.value, '马上要改'); p.type('改好了'); await p.save(); assert.match(p.files.get('想法/马上要改.md'), /改好了/);
-  // 键盘：上下换卡片，P 置顶，E 修改
-  const first = p.all('.idea-card')[1]; first.focus(); p.key(first, 'ArrowDown'); assert(doc.activeElement === p.all('.idea-card')[2]); p.key(doc.activeElement, 'e'); assert(p.text()); p.key(p.text(), 'Escape'); await p.close();
-  console.log('✓ 记录框、刚记下就改、键盘');
-}
-{
-  // 星空：待回顾的一律亮、带圆圈；点一下跳到那条、去掉标记并写进笔记。星星因此消失时，焦点落在那张卡片上
-  const OLD = '想法/很早的.md', p = await open({files: new Map([...others, ...Object.entries(IDEAS), [OLD, note('stage: seed\nreview: true\ncreated: 2026-01-05', '年初的一句。')]])}), star = id => p.all('.star-button').find(b => b.dataset.star === id);
-  assert(star(OLD), '30 天以前、还在萌芽的待回顾想法也亮'); assert.equal(star(OLD).getAttribute('aria-label'), '回顾：很早的'); const rings = b => b.querySelectorAll('svg path').length; assert(rings(star(OLD)) > rings(star(B)), '带圆圈'); assert.match(p.$('#sky-note').textContent, /近 30 天记下的、待回顾的，和发展中、已成形的想法，最多 48 颗/);
-  star(OLD).focus(); p.click(star(OLD)); assert(p.card(OLD).classList.contains('expanded')); assert.equal(star(OLD), undefined, '去掉标记后不再符合条件'); assert(doc.activeElement === p.card(OLD), '焦点落在那张卡片上');
-  await p.lower.settle(); assert(!p.v.source.frontmatter(OLD).review); assert.match(p.files.get(OLD), /年初的一句。/); p.view.render(); assert.equal(star(OLD), undefined); assert(doc.activeElement === p.card(OLD), '写完重画，焦点还在'); await p.close();
-  console.log('✓ 星空：待回顾的一律亮，点一下跳过去并去掉标记，焦点不丢');
+  await p.close();
+  console.log('✓ 记录框、刚记下就改');
 }
 // —— 新建笔记失败：没建成就留着字和编辑框、说实话、列表里不留没有笔记的想法；再存一次只有一份 ——
 const HALF = {

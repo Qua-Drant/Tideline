@@ -18,7 +18,7 @@
 | `src/draw/proto/` | 从纸本原型移植的页面模块。文件名里的 `rNN` 是原型的设计轮次，不是版本号 | `vendor/` 不准手改；`asset-shapes.js` 由 `node tools/make-asset-shapes.mjs` 从 `assets.js` 生成，构建前会 `--check` 校验 |
 | `src/styles/` | 六个 CSS，按 `tools/build.mjs` 的 `STYLE_FILES` 顺序拼成 `dist/styles.css` | 见下方 CSS 规则 |
 | `tools/` | 构建、沙盒、生成脚本、升版本号 `release-version.mjs`（`npm run bump`）与钩子 `version-bump.mjs`、发版核对 `check-release-tag.mjs` | |
-| `test/` | `npm test` 的 10 个纯 Node 检查（`run.mjs` 依次跑）、内存仓库 `mem-vault.mjs`、夹具 `fixtures/` | 直接 import `src/` 的 `.ts`（Node 类型剥离）；夹具只放虚构数据；路径样例用虚构盘符 |
+| `test/` | `npm test` 的 33 个纯 Node 检查（`run.mjs` 登记并依次跑）、内存仓库 `mem-vault.mjs`、夹具 `fixtures/` | 直接 import `src/` 的 `.ts`（Node 类型剥离）；夹具只放虚构数据；路径样例用虚构盘符 |
 | `.github/workflows/` | `ci.yml`（PR 与 main）、`release.yml`（推版本 tag 后建草稿 release） | |
 | `docs/` | 文档、`笔记格式.md`、宣传素材 | |
 | `dist/` `sandbox-vault/` `node_modules/` `dev/` | 构建产物 / 生成的沙盒仓库 / 依赖 / 私有测试工具 | 都被 git 忽略：不手改、不提交 |
@@ -30,14 +30,14 @@ npm ci                  # 新 worktree 先装依赖（不要用 npm install，�
 npm run watch           # 改动后自动重建 dist/
 npm run typecheck       # tsc --noEmit
 npm run lint            # eslint . --max-warnings 0，必须 0 错误 0 警告；含与官方预检对齐的规则（ARCHITECTURE ADR 17）
-npm test                # 跑 test/run.mjs（10 个纯 Node 检查）
+npm test                # 跑 test/run.mjs（33 个纯 Node 检查）
 npm run build           # 先校验 asset-shapes.js，再构建 dist/main.js、styles.css、manifest.json
 npm run check           # typecheck + lint + test + build，提交前必须全过
 npm run sandbox         # 生成 sandbox-vault/（虚构数据）
 node tools/build.mjs --deploy <沙盒仓库路径>   # 构建并装进该仓库 .obsidian/plugins/tideline/；路径不含 sandbox 会拒绝
 ```
 
-`npm test` 跑 `test/` 的 10 项（escapes、frontmatter、persist、complete、model、ical、ai-policy、ai-markdown、guidance-flags、ai-default-off），新 worktree 里 `npm ci` 后就能跑，不会跳过；浏览器与真实 Obsidian 检查仍在私有 `dev/`。
+`npm test` 跑 `test/run.mjs` 登记的 33 项（只留核心：笔记写回与防丢字、改名与撤销、导入与撤销导入、AI 权限与确认、不可信内容和越界路径、笔记和日历解析；每项管什么写在登记表里），新 worktree 里 `npm ci` 后就能跑，不会跳过；浏览器与真实 Obsidian 检查仍在私有 `dev/`。
 
 **CI**：PR 和推到 main 都跑 `.github/workflows/ci.yml`（`npm ci` → typecheck → lint → test → build → `git diff --exit-code`）。CI 红了不合并。
 

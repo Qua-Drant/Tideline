@@ -23,7 +23,7 @@
 | `05be706` | lint 与弹出窗口 | eslint 129 错 / 185 警 → 0 / 0；剩余 `.js` 转 `.ts`；键盘、拖动、动画帧、过场跟随视图所在窗口；固定行内样式与注入的 `<style>` 改成 CSS 类 |
 | `e3fb7a5` | 性能 | 500 条任务（Obsidian 实测）：打开 517→370ms、勾选 412→277、点开一行 437→293、回到全部 431→319；勾选/点开/改名/拖动快 26–59%；滚动帧间隔 86.5→27.4ms（−68%） |
 
-各批都以“画面与行为不变”为验收：构建前后对比、私有测试工具的逐步 DOM/计算样式比较、真实 Obsidian 走查。这些工具在私有 `dev/`，公开仓库里没有（公开的只有 `test/` 的 10 个纯 Node 检查）。
+各批都以“画面与行为不变”为验收：构建前后对比、私有测试工具的逐步 DOM/计算样式比较、真实 Obsidian 走查。这些工具在私有 `dev/`，公开仓库里没有（公开的只有 `test/` 的纯 Node 检查）。
 
 ## 已知问题
 
@@ -36,7 +36,7 @@
 4. **季度复盘页可能不随季度笔记更新**：未核实。相关代码：`data/index.ts` 的 `quarter` 分支、`data/model.ts`、`pages/lower.ts` 的页签名（含 `index.version`）。
 5. **同等排序的项目启动后先后不定**：私有测试记录里观察到真实 Obsidian 每次读索引的先后不同。推断原因：`Index.loadAll` 用 `Promise.all` 并发 `load()`，需要 `await read` 的笔记写进 Map 的先后取决于读完的先后，排序键相同时保持插入顺序（未逐一核实各页的排序函数）。
 6. ~~测试不在公开仓库~~：已解决（T-003）。8 项纯 Node 检查在 `test/`，CI 每次都跑。
-7. 文档小错：`docs/笔记格式.md` 仍写 `src/data/index.js`（现为 `index.ts`）。~~README 说 AI 助手“默认关闭”，而 `DEFAULT_AI.enabled` 是 `true`、首次起航一打开就探测 5 家本机代理~~：已修复（T-005）。`DEFAULT_AI.enabled` 改为 `false`；首次起航只在 AI 助手开着（之前在设置里开启过，或第 3 步打开）时探测，指引页同样只在开启后探测（`pages/ai.ts` 的 `aiAutoDetect`）；`test/check-ai-default-off.mjs` 覆盖。已保存过 `enabled: true` 的设备保持原样。
+7. 文档小错：`docs/笔记格式.md` 仍写 `src/data/index.js`（现为 `index.ts`）。~~README 说 AI 助手“默认关闭”，而 `DEFAULT_AI.enabled` 是 `true`、首次起航一打开就探测 5 家本机代理~~：已修复（T-005）。`DEFAULT_AI.enabled` 改为 `false`；首次起航只在 AI 助手开着（之前在设置里开启过，或第 3 步打开）时探测，指引页同样只在开启后探测（`pages/ai.ts` 的 `aiAutoDetect`）；`test/check-ai-provider.mjs` 覆盖。已保存过 `enabled: true` 的设备保持原样。
 
 ## 技术债
 

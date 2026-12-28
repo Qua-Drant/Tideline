@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import {createRichTempVault, DEFAULT_NO_WRITE, makeService, readVaultFile, setPolicy, suite, writeVaultFile} from './batch-a-helpers.mjs';
+import {createRichTempVault, DEFAULT_NO_WRITE, makeService, readVaultFile, setPolicy, suite, writeVaultFile} from './helpers.mjs';
 
 const {check, done} = suite('test-entry-paths');
 const DATE = '2026-10-29';
@@ -86,7 +86,7 @@ async function survey(form) {
   }
 }
 
-await check('E0 the content is there: with the folder allowed, the same call returns it', async () => {
+await check('the content is there: with the folder allowed, the same call returns it', async () => {
   const env = vault();
   try {
     const r = await makeService(env, ['--allow-ask-read-paths', `任务/${FOLDER}/`]).getTask({id: `任务/${FOLDER}/${NOTE}.md`});
@@ -95,16 +95,16 @@ await check('E0 the content is there: with the folder allowed, the same call ret
     env.cleanup();
   }
 });
-await check('E1 the path and the bare name of a protected note', async () => {
+await check('the path and the bare name of a protected note', async () => {
   await survey(f => `${f}/${FOLDER}/${NOTE}.md`);
   await survey(() => NOTE);
 });
-await check('E2 other case, backslashes, ./ and an absolute path', async () => {
+await check('other case, backslashes, ./ and an absolute path', async () => {
   await survey(f => `${f}/${FOLDER.toUpperCase()}/${NOTE.toUpperCase()}.MD`);
   await survey(f => `.\\${f}\\${FOLDER}\\${NOTE}.md`);
   await survey((f, root) => path.join(root, f, FOLDER, `${NOTE}.md`));
 });
-await check('E3 a folder link inside the vault', async () => {
+await check('a folder link inside the vault', async () => {
   await survey(f => `${f}/linked/${NOTE}.md`);
   await survey(f => `[[${f}/linked/${NOTE}]]`);
 });
@@ -123,7 +123,7 @@ if (hasShortNames) {
     const dir = path.join(root, f, FOLDER);
     return [shortOf(dir), shortOf(path.join(dir, `${NOTE}.md`))];
   };
-  await check('E4 Windows short names of the folder, the note and both', async () => {
+  await check('Windows short names of the folder, the note and both', async () => {
     await survey((f, root) => `${f}/${shortRel(root, f)[0]}/${NOTE}.md`);
     await survey((f, root) => `${f}/${shortRel(root, f).join('/')}`);
     await survey((f, root) => shortRel(root, f)[1]);

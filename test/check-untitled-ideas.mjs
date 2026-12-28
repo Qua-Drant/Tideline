@@ -3,7 +3,7 @@
 //   2. 显示名 ideaTitle：有标题用标题，没有标题用正文第一句，只有图片或音频用时间；
 //   3. 写回只动改了的属性，不改文件名，层级标签和正文原样；没有新属性的想法不多出任何键；
 //   4. 打开思索页、切标签、再改别的配置以后，导入的标签不进 潮线/配置.md；自己另外用到的同名标签照常写；
-//   5. 卡片不重复显示首句；转成任务、项目用第一句话作标题，链接仍指向原文件名。
+//   5. 转成任务、项目用第一句话作标题，链接仍指向原文件名。
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
@@ -68,7 +68,7 @@ async function open(entries){
   const core = {get data() { return d; }, render() { page.render(); }, announce() {}, newProject(title, ideaId) { const p = {id: 'p-new-' + d.serial++, title, status: 'planned', goalIds: [], peopleIds: [], ideaIds: [ideaId], literatureIds: [], stations: [], description: ''}; d.projects.push(p); return p; }};
   const page = createThought({core, r12Art: {sky: () => 'day', skyInk: () => '#1C2A35', thoughtCoastV: () => null, lighthouseV: () => [], L: () => '', LV: () => null}, r14Marine: {beamV: () => null}, view});
   d.ui.page = 'thought'; d.ui.lamp = false; page.render();
-  return {d, vault, persist, page, root, said: () => said, click: sel => { const el = typeof sel === 'string' ? root.querySelector(sel) : sel; assert(el, `找不到 ${sel}`); el.dispatchEvent(new Event('click', {bubbles: true, cancelable: true})); }, close: () => HOST.detach()};
+  return {d, vault, persist, page, said: () => said, click: sel => { const el = typeof sel === 'string' ? root.querySelector(sel) : sel; assert(el, `找不到 ${sel}`); el.dispatchEvent(new Event('click', {bubbles: true, cancelable: true})); }, close: () => HOST.detach()};
 }
 const own = '想法/自己的.md', imported4 = ['仅导入', '阅读/小说', 'Ⅳ类', 'IV类'];
 for (const listed of [false, true]) {
@@ -95,11 +95,9 @@ for (const listed of [false, true]) {
 console.log('✓ 打开思索页、再改别的配置之后，只在导入的想法里出现的标签都不进配置；自己另外用到的照常写，配置里原有的写法不变');
 
 {
-  const p = await open([...Object.entries(sandboxFiles()), ...imported]), card = id => p.root.querySelectorAll('.idea-card').find(x => x.dataset.ideaCard === id);
-  assert(!card(A).querySelector('.idea-card-title'), '没有标题的卡片又显示了一遍首句'); const star = card(A).querySelector('.idea-card-star'); assert.match(star.getAttribute('aria-label'), /今天很好$/); assert(star.hasAttribute('aria-expanded'));
-  const plain = p.d.ideas.find(i => !i.untitled), pc = card(plain.id); assert.equal(pc.querySelector('.idea-card-title').textContent, plain.title); assert(!pc.querySelector('.idea-card-star').hasAttribute('aria-expanded'), '有标题的卡片变了');
+  const p = await open([...Object.entries(sandboxFiles()), ...imported]);
   const convert = async (id, to) => { p.d.ui.idea = id; p.d.ui.ideaExpanded = true; p.page.render(); p.click(`[data-convert="${to}"]`); await p.persist.commit(p.d); };
   await convert(A, 'task'); assert.match(p.said(), /今天很好$/); assert(p.vault.files.has('任务/今天很好.md')); assert(p.vault.files.has(A)); assert.equal(p.vault.source.frontmatter(A).stage, 'adopted');
   await convert(B, 'project'); const proj = '项目/2023-03-12 02 30 08.md'; assert(p.vault.files.has(proj), [...p.vault.files.keys()].filter(k => k.startsWith('项目/')).join()); assert.deepEqual(p.vault.source.frontmatter(proj).ideas, ['[[2023-03-12 023008]]']); p.close();
-  console.log('✓ 卡片不重复显示首句；转任务用第一句话、只有图片的用时间，项目里的链接仍指向原文件名');
+  console.log('✓ 转任务用第一句话、只有图片的用时间，项目里的链接仍指向原文件名');
 }

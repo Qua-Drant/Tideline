@@ -190,4 +190,10 @@ await check('旧的暂停目标（只写了 resume）：清掉 resume 仍是暂�
   assert.equal(readVaultFile(env.vaultDir, '目标/旧暂停.md'), '---\r\nplanned: 3\r\nstatus: paused\r\n---\r\n手写正文\r\n');
 });
 
+await check('不认识的状态：新建、更新都拒绝，一个字也不写', async env => {
+  const svc = makeService(env), before = snapshotTree(env.vaultDir);
+  for (const status of ['archived', 'Active', '']) for (const which of [{title: '非法状态'}, {id: '年度研究目标'}]) await expectCode(svc.upsertGoal({...which, status}), 'INVALID_ARGUMENTS', JSON.stringify({...which, status}));
+  assert.deepEqual(snapshotTree(env.vaultDir), before);
+});
+
 done();

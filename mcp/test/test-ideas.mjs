@@ -213,4 +213,10 @@ await check('没有标题的想法转换：新笔记用第一句（或时间）�
   assert.match(readVaultFile(env.vaultDir, project.path), /\[\[2023-03-12 023008\]\]/);
 });
 
+await check('不认识的阶段：新建、更新都拒绝，一个字也不写', async env => {
+  const svc = makeService(env), before = snapshotTree(env.vaultDir);
+  for (const stage of ['done', 'Seed', '']) for (const which of [{title: '非法阶段'}, {id: '想法一'}]) await expectCode(svc.upsertIdea({...which, stage}), 'INVALID_ARGUMENTS', JSON.stringify({...which, stage}));
+  assert.deepEqual(snapshotTree(env.vaultDir), before);
+});
+
 done();

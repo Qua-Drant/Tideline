@@ -404,6 +404,20 @@ await check('物理防逃逸：真实目录联接（NTFS Junction / symlink）�
   }
 });
 
+await check('库内的目录联接指向库内另一个文件夹：读写同样拒绝，原文件零改动', async env => {
+  const linkPath = path.join(env.vaultDir, '任务', 'inner-link');
+  fs.symlinkSync(path.join(env.vaultDir, '日记'), linkPath, process.platform === 'win32' ? 'junction' : 'dir');
+  const target = path.join(env.vaultDir, '日记/2026-10-29.md');
+  const beforeHash = sha256File(target);
+  const {vault} = runtime(env);
+  await expectCode(() => vault.readRawNote('任务/inner-link/2026-10-29.md'), 'SYMLINK_DENIED');
+  await expectCode(
+    () => vault.modifyFile('任务/inner-link/2026-10-29.md', () => ({nextText: 'pwned', changed: true})),
+    'SYMLINK_DENIED',
+  );
+  assert.equal(sha256File(target), beforeHash);
+});
+
 await check('--undo-dir 指向 Vault 内/根/父目录/指向 Vault 的联接均拒启动返回 INVALID_UNDO_DIR', async env => {
   const vaultReal = fs.realpathSync(env.vaultDir);
   const junctionToVault = path.join(env.sandbox, 'undo-junction-to-vault');

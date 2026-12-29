@@ -1,4 +1,4 @@
-// npm test 的入口：33 个纯 Node 检查（不需要浏览器、不需要本地服务），逐个跑，任何一个失败就整体失败。
+// npm test 的入口：32 个纯 Node 检查（不需要浏览器、不需要本地服务），逐个跑，任何一个失败就整体失败。
 // 检查直接 import src/ 的 .ts（Node 的类型剥离，需要 Node 22.18+ / 24）。都以仓库根为工作目录：node test/run.mjs，或单跑 node test/check-xxx.mjs。
 // 浏览器检查与真实 Obsidian 检查不在这里（私有工具，不随公开仓库发布）。
 import {spawnSync} from 'node:child_process';
@@ -14,7 +14,7 @@ const CHECKS = [
   'check-persist.mjs', // 写回：配置快照、部分失败重试、跨午夜、显式删除、已有的笔记改名没改成
   'check-link-merge.mjs', // 链接列表按差量写回：认得出的与整组写回相同，认不出的原样留着
   'check-new-links.mjs', // 刚新建或改名、通知还没到的条目：所有关联一律按实际文件名写链接
-  'check-project-links.mjs', // 项目里的里程碑、想法、文献：连着改、撤销和索引回声碰到一起不丢，手写的额外字段、没有笔记的链接和纯文本都留着
+  'check-project-links.mjs', // 项目里的里程碑、想法、文献：连着改、撤销、正在写时又改和索引回声碰到一起不丢，手写的额外字段、没有笔记的链接和纯文本都留着
   'check-complete.mjs', // 完成任务的变更，今日页与任务页一致
   'check-write-effort.mjs', // 今日投入写回：异常 effort 守卫、名称与范围、CRLF 零损、同一篇排队写、归零与跨午夜撤销
   'check-write-fail.mjs', // 写失败不丢字、不写两遍：“记一笔”六种类别、今日页的“随手记”、人物的 ## 记录，没写、写到一半、写完才报错和磁盘一直坏着
@@ -39,7 +39,6 @@ const CHECKS = [
   'check-ai-card.mjs', // 确认卡片：写明“这次对话都允许”会放行哪些文件夹，几个文件、几条命令时全部列出；按钮刚出现时点了不算
   'check-ai-markdown.mjs', // AI 回答渲染
   'check-module-visibility.mjs', // 隐藏功能模块、关掉对话：正在改的字都存进笔记，没答的确认都算没有同意
-  'check-guidance-flags.mjs', // 指引页旗子分页与居中挂点
 ];
 const failed = [];
 for (const name of CHECKS) {

@@ -107,6 +107,7 @@ const outline = md => { const out = new Set(); const go = ts => { for (const t o
 }
 { // 附件地址
   for (const bad of ['../a.png', 'file/../../a.png', '/etc/passwd', '\\\\srv\\x\\a.png', '//srv/x/a.png', 'C:/a.png', 'C:\\a.png', 'c:a.png', 'file:///C:/a.png', 'file/a.png:流', 'file\\a.png', '%2e%2e/a.png', '..%2fa.png', '%252e%252e%252fa.png', 'file/%5c..%5ca.png', 'C%3A/a.png', 'file/a.png%3Ax', 'a\0.png', 'a%00.png', 'data:image/png;base64,AA', 'blob:x', 'file/con.png', 'file/a.png.', './../a.png', 'file/./a.png', 'file//a.png', '\\\\?\\C:\\a.png', '\\\\.\\pipe\\x']) assert.equal(resolveRef(bad).kind, 'unsafe', bad);
+  assert.equal(unsafePath('file/../../a.png'), '上级目录', '写进笔记和报错里的原因'); // 末尾是点的规则也会拦下，但说的是另一个原因
   assert.deepEqual(resolveRef('./file/a%20b.png'), {kind: 'local', paths: ['file/a%20b.png', 'file/a b.png']}); assert.equal(resolveRef('https://e.com/a.png').kind, 'remote'); assert.equal(unsafePath('file/2023-01-01/101/图片.png'), '');
   assert.equal(attachmentPath('ab'.repeat(32), 'x/a.PNG'), '想法/flomo/附件/abababababababababab.png'); for (const [f, e] of [['a.md', '.md.bin'], ['a.html', '.html.bin'], ['a', '.bin'], ['a.js', '.js.bin']]) assert(attachmentPath('ab'.repeat(32), f).endsWith('ab' + e), f);
   console.log('✓ 附件地址：上级目录、绝对路径、盘符、网络路径、file:、编码、反斜杠、备用数据流都不读');

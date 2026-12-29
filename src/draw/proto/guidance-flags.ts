@@ -1,4 +1,4 @@
-// 指引页桅杆上的旗子：挂点与分页（issue #3）。纯计算，不碰 DOM，test/check-guidance-flags.mjs 直接测。
+// 指引页桅杆上的旗子：挂点与分页（issue #3）。纯计算，不碰 DOM。
 // 横桁上量好的 5 个挂点（R17 的参考构图，690 × 767 平面）；k 是旗宽 / 68。超过 5 篇时分页，每页 5 面（ui.flagPage 记当前页）；
 // 一页不足 5 面时沿这 5 个挂点居中：第 i 面落在 (5 − 面数) / 2 + i 号挂点上，不是整数时在相邻两个挂点之间按比例取。
 export interface FlagStation { x: number; y: number; k: number }

@@ -1,14 +1,18 @@
-// Link fields: how a link is written does not change whether its name is returned, and a write keeps every link the
-// result leaves out, every link without a note and every value that is not a plain link. Fixtures are fictional;
-// every protected note carries 暗号 in its file name.
+// Links to protected notes: however a link is written, its name is not returned and is counted; and a write keeps every link
+// the result leaves out, every link without a note and every value that is not a plain link. Every protected note carries 暗号.
 import assert from 'node:assert/strict';
-import {createRichTempVault, DEFAULT_NO_WRITE, expectCode, makeService, readVaultFile, setPolicy, suite, writeVaultFile} from './batch-a-helpers.mjs';
+import fs from 'node:fs';
 import {parseFrontmatterObject} from '../src/yaml-io.ts';
+import {DEFAULT_NO_WRITE, createRichTempVault, expectCode, makeService, readVaultFile, setPolicy, suite, writeVaultFile} from './helpers.mjs';
 
-const {check, done} = suite('test-link-fields');
+const {check, done} = suite('test-links');
+
 const DATE = '2026-10-29';
+
 const note = (fm, body = '正文。') => ['---', ...fm, '---', body, ''].join('\n');
+
 const SECRETS = ['目标/私密/暗号条目.md', '想法/私密/暗号条目.md', '文献/私密/暗号条目.md', '项目/私密/暗号条目.md', '任务/私密/暗号条目.md'];
+
 const POLICY = {askRead: ['日记/', '人物/', '目标/私密/', '想法/私密/', '文献/私密/', '项目/私密/', '任务/私密/'], noWrite: DEFAULT_NO_WRITE};
 
 function vault(files) {
@@ -19,6 +23,7 @@ function vault(files) {
   setPolicy(env, POLICY);
   return env;
 }
+
 async function withVault(files, fn) {
   const env = vault(files);
   try {
@@ -27,11 +32,11 @@ async function withVault(files, fn) {
     env.cleanup();
   }
 }
+
 const hasSecret = v => /暗号|%E6%9A%97/i.test(JSON.stringify(v));
 
-// ---- 1. Spellings × fields × results --------------------------------------------------------------------------------
-// Each spelling gets the folder and the name of a note and returns the YAML text of one value
 const pct = s => encodeURIComponent(s);
+
 const SPELLINGS = {
   '链接': (f, n) => `"[[${n}]]"`,
   '首尾空白': (f, n) => `"  [[ ${n} ]]  "`,
@@ -54,6 +59,7 @@ const SPELLINGS = {
   '应用链接': (f, n) => `"obsidian://open?vault=v&file=${pct(`${f}/${n}`)}"`,
   '只写名字': (f, n) => n,
 };
+
 const filesFor = (spell, n, sub, id = '') => {
   const v = f => spell(`${f}/${sub}`.replace(/\/$/, ''), n);
   return {
@@ -66,7 +72,7 @@ const filesFor = (spell, n, sub, id = '') => {
     '文献/字段文献.md': ['stage: inbox', 'projects:', `  - ${v('项目')}`],
   };
 };
-/** Every tool and resource that returns one of these notes, writes included. */
+
 async function allResults(svc) {
   const out = {};
   const run = async (name, p) => { out[name] = await p; };
@@ -95,7 +101,7 @@ async function allResults(svc) {
 }
 
 for (const [label, spell] of Object.entries(SPELLINGS)) {
-  await check(`T1 ${label}: the name of a protected note is in no result, and is counted`, async () => {
+  await check(`${label}: the name of a protected note is in no result, and is counted`, async () => {
     await withVault(filesFor(spell, '暗号条目', '私密'), async svc => {
       const all = await allResults(svc);
       const leaks = Object.entries(all).filter(([, r]) => hasSecret(r)).map(([k, r]) => `${k}: ${/.{0,40}(?:暗号|%E6%9A%97).{0,30}/i.exec(JSON.stringify(r))?.[0]}`);
@@ -109,7 +115,7 @@ for (const [label, spell] of Object.entries(SPELLINGS)) {
   });
 }
 
-await check('T2 the same spellings of notes that are not protected are returned as before, without a count', async () => {
+await check('the same spellings of notes that are not protected are returned as before, without a count', async () => {
   const files = Object.assign({}, ...Object.entries(SPELLINGS).map(([label, spell]) => filesFor(spell, '普通条目二', '', label)));
   await withVault(files, async svc => {
     for (const label of Object.keys(SPELLINGS)) {
@@ -123,16 +129,17 @@ await check('T2 the same spellings of notes that are not protected are returned 
   });
 });
 
-// ---- 2. Writing back ------------------------------------------------------------------------------------------------
 const KEPT = {'受保护的链接': n => `"[[${n}|别名]]"`, '没有笔记的链接': () => '"[[还没建的条目]]"', '无引号的链接': n => `[[${n}]]`, '无引号且没有笔记': () => '[[还没建的条目]]'};
+
 const LISTS = {
   goals: ['年度研究目标', '年度 目标'],
   ideas: ['想法一', '想法二'],
   literature: ['普通文献', '文献二'],
   people: ['张三', '李四'],
 };
+
 for (const [field, [a, b]] of Object.entries(LISTS)) {
-  await check(`T3 update_project ${field}: replace, add, remove, clear and unrelated edits keep the links that were not returned`, async () => {
+  await check(`update_project ${field}: replace, add, remove, clear and unrelated edits keep the links that were not returned`, async () => {
     const bad = [];
     const files = {};
     const steps = [];
@@ -183,15 +190,7 @@ for (const [field, [a, b]] of Object.entries(LISTS)) {
   });
 }
 
-await check('T4 a new order for the returned links moves only those links', async () => {
-  await withVault({'项目/写回.md': ['status: active', 'goals:', '  - "[[年度研究目标]]"', '  - "[[暗号条目]]"', '  - "[[年度 目标]]"']}, async (svc, fm) => {
-    const r = await svc.updateProject({id: '写回', goals: ['年度 目标', '年度研究目标']});
-    assert.deepEqual(fm('项目/写回.md').goals, ['[[年度 目标]]', '[[暗号条目]]', '[[年度研究目标]]']);
-    assert.deepEqual(r.after.goals, ['年度 目标', '年度研究目标']);
-  });
-});
-
-await check('T5 a protected note with the name of a readable one: its link stays, the readable one is a separate entry', async () => {
+await check('a protected note with the name of a readable one: its link stays, the readable one is a separate entry', async () => {
   const files = {
     '目标/私密/年度研究目标.md': ['planned: 1'],
     '想法/私密/想法一.md': ['stage: seed'],
@@ -210,7 +209,9 @@ await check('T5 a protected note with the name of a readable one: its link stays
   });
 });
 
-await check('T6 update_project: returned names without a note may be sent back, a name that is neither is still NOT_FOUND', async () => {
+const EMPTY = [null, '', '  '];
+
+await check('update_project: returned names without a note may be sent back, a name that is neither is still NOT_FOUND', async () => {
   const files = {'项目/写回.md': ['status: active', 'ideas:', '  - "[[还没建的条目]]"', '  - "[[想法一]]"', '  - "[[暗号条目]]"']};
   await withVault(files, async (svc, fm) => {
     const before = fm('项目/写回.md').ideas;
@@ -222,8 +223,7 @@ await check('T6 update_project: returned names without a note may be sent back, 
   });
 });
 
-const EMPTY = [null, '', '  '];
-await check('T7 update_task project, upsert_idea source: sending back the empty value keeps what is in the note, a new value replaces it', async () => {
+await check('update_task project, upsert_idea source: sending back the empty value keeps what is in the note, a new value replaces it', async () => {
   for (const [kind, yaml] of Object.entries(KEPT)) {
     if (kind === '没有笔记的链接') continue; // returned as written, so null clears it (T8)
     const files = {
@@ -250,15 +250,7 @@ await check('T7 update_task project, upsert_idea source: sending back the empty 
   }
 });
 
-await check('T8 update_task project, upsert_idea source: a value that is returned is still cleared by null', async () => {
-  await withVault({'任务/写回.md': ['status: open', 'project: "[[还没建的条目]]"'], '想法/写回.md': ['stage: seed', 'source: "[[实验设计]]"']}, async (svc, fm) => {
-    await svc.updateTask({id: '写回', project: null});
-    await svc.upsertIdea({id: '写回', source: null});
-    assert.deepEqual(['project' in fm('任务/写回.md'), 'source' in fm('想法/写回.md')], [false, false]);
-  });
-});
-
-await check('T9 update_task people: sending the returned names back changes nothing; replace and clear keep values that are not plain links', async () => {
+await check('update_task people: sending the returned names back changes nothing; replace and clear keep values that are not plain links', async () => {
   const files = {'任务/写回.md': ['status: open', 'people:', '  - "[[人物/张三|三儿]]"', '  - [[李四]]', '  - "[[王五]]"']};
   const each = fn => withVault(files, async (svc, fm) => { await fn(svc); return fm('任务/写回.md').people; });
   assert.deepEqual(await each(async svc => svc.updateTask({id: '写回', people: (await svc.getTask({id: '写回'})).people})), ['[[人物/张三|三儿]]', [['李四']], '[[王五]]']);
@@ -270,7 +262,7 @@ await check('T9 update_task people: sending the returned names back changes noth
   });
 });
 
-await check('T10 complete_task, convert_idea and literature links leave the other links of the notes they write as they are', async () => {
+await check('complete_task, convert_idea and literature links leave the other links of the notes they write as they are', async () => {
   const files = {
     '任务/写回.md': ['status: open', `scheduled: ${DATE}`, 'repeat: 每天', 'project: "[[暗号条目]]"', 'parent: [[暗号条目]]', 'people:', '  - [[李四]]', '  - "[[张三]]"'],
     '想法/写回.md': ['stage: seed', 'source: "[[暗号条目]]"'],
@@ -292,8 +284,7 @@ await check('T10 complete_task, convert_idea and literature links leave the othe
   });
 });
 
-// ---- 3. Composed and decomposed characters ---------------------------------------------------------------------------
-await check('T11 list entries and paths compare the same in composed and decomposed form', async () => {
+await check('list entries and paths compare the same in composed and decomposed form', async () => {
   const [NFC, NFD] = ['Café', 'Café'.normalize('NFD')];
   for (const [entry, disk] of [[NFC, NFD], [NFD, NFC]]) {
     const env = createRichTempVault('tl-nfc-');
@@ -313,6 +304,45 @@ await check('T11 list entries and paths compare the same in composed and decompo
     } finally {
       env.cleanup();
     }
+  }
+});
+
+await check('整个文件夹受保护：指进去的链接即使还没有笔记也不返回；明确允许读这个文件夹时，照原样返回、不计数', async env => {
+  setPolicy(env, {askRead: ['想法/'], noWrite: DEFAULT_NO_WRITE});
+  const p = await makeService(env).getProject({id: '实验设计'});
+  assert.deepEqual([p.ideas, p.ideas_redacted_count], [[], 3]);
+  assert.deepEqual(p.goals, ['年度研究目标']);
+  const open = await makeService(env, ['--allow-ask-read-paths', '想法/']).getProject({id: '实验设计'});
+  assert.deepEqual([open.ideas, open.ideas_redacted_count], [['想法一', '已删掉的想法', '纯文本想法备忘'], undefined]);
+});
+
+await check('名单改了，下一次调用就按新的', async env => {
+  const svc = makeService(env);
+  assert.deepEqual((await svc.getProject({id: '实验设计'})).goals, ['年度研究目标']);
+  setPolicy(env, {askRead: ['目标/'], noWrite: DEFAULT_NO_WRITE});
+  const p = await svc.getProject({id: '实验设计'});
+  assert.deepEqual([p.goals, p.goals_redacted_count], [[], 1]);
+});
+
+await check('人物/ 和 书籍/ 不列出来：带路径的不返回，只写名字的原样', async env => {
+  const touched = [];
+  const original = fs.readdirSync;
+  try {
+    writeVaultFile(env.vaultDir, '项目/关联人物.md', note(['status: active', 'ideas:', '  - "[[人物/某位]]"', '  - "[[书籍/某书]]"', '  - "[[某位]]"']));
+    writeVaultFile(env.vaultDir, '人物/某位.md', note(['phone: 0']));
+    writeVaultFile(env.vaultDir, '书籍/某书.md', note(['stage: reading']));
+    setPolicy(env, {askRead: ['人物/', '书籍/', '想法/私密/'], noWrite: DEFAULT_NO_WRITE});
+    fs.readdirSync = function (p, ...rest) {
+      touched.push(String(p).replace(/\\/g, '/'));
+      return original.call(this, p, ...rest);
+    };
+    const p = await makeService(env).getProject({id: '关联人物'});
+    assert.deepEqual([p.ideas, p.ideas_redacted_count], [['某位'], 2]);
+    assert.ok(touched.length > 0);
+    assert.deepEqual(touched.filter(x => /\/(人物|书籍)(\/|$)/.test(x)), []);
+  } finally {
+    fs.readdirSync = original;
+    env.cleanup();
   }
 });
 

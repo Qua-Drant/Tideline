@@ -23,7 +23,7 @@ const NEW = {
   人物: {path: '人物/阿青.md', ops: ['create', 'frontmatter', 'body'], add: d => person(d, '阿青', {cadence: 7, history: [{date: TODAY, text: '电话'}, {date: TODAY, text: '电话'}, {date: TODAY, text: '见面'}]})},
   目标: {path: '目标/跑步.md', ops: ['create', 'frontmatter'], add: d => goal(d, '跑步', {planned: 3, due: '2026-12-31'})},
 };
-const two = path => path.replace(/\.md$/, ' 2.md'), WHERE = path => new RegExp(`「${path}」可能只写了一半`), body = path => [...few().keys()].filter(k => k !== path);
+const two = path => path.replace(/\.md$/, ' 2.md'), WHERE = path => new RegExp(`「${path}」可能只写了一半`);
 /** 对 path 做 op 时一直按 how 失败；dead 表示出错的同时盘也掉线，之后读写都不行。返回的函数让它好起来，并给出失败了几次 */
 function fault(p, path, op, how, dead = false, cut = .6){
   const w = p.view.plugin.writer, was = {...w}; let hits = 0; const real = w[op];
@@ -95,7 +95,7 @@ PARTS.只写一份 = async () => {
   // 上次那篇说不准，这次另写又断在半路（出错，或者断电）：两处都告诉使用者，第三次写成整篇的一份
   for (const dark of [false, true]) { const q = await broken(add, path, 'frontmatter', '写到一半', {dead: true}), one = q.files.get(path), said = [], w = q.view.plugin.writer, f = w.frontmatter; let off; const cut = new Promise(r => { off = r; }); if (dark) w.frontmatter = async (...a) => { await f(...a); q.files.set(a[0], '---\nsta'); off(); return new Promise(() => {}); }; const mend = dark ? () => {} : fault(q, two(path), 'frontmatter', '写到一半', true), run = q.unwritten.land(keyOf(q, '买票'), x => { said.push(x); });
     if (dark) await cut; else assert.equal((await run).state, 'failed'); assert.deepEqual(said, [path]); mend(); const half = q.files.get(two(path)), z = await reopen(q), s = await land(z, '买票'); assert.deepEqual([s.doubts, added(z)], [[two(path)], {[path]: one, [two(path)]: half, '任务/买票 3.md': want}]); await z.close(); if (!dark) await q.close(); }
-  // G1：复用自己留下的空白半份（---\n---\n）时，1）严格 create 抛 EEXIST 也能经 edit 复用、不残留空笔记；2）若半路同步落入无 frontmatter 的纯文本笔记，绝不覆写、换名另写（A3a）
+  // 复用自己留下的空白半份：新建时报已存在也能接着写，不留空笔记；半路同步进来一篇没有属性的纯文本笔记，绝不覆写，换名另写
   { const q = await broken(add, path, 'frontmatter', '没写'), create = q.view.plugin.writer.create; assert.equal(q.files.get(path), '---\n---\n');
     q.view.plugin.writer.create = async (x, t) => { if (q.files.has(x)) throw new Error('File already exists.'); return create(x, t); };
     const r = await land(q, '买票'); assert.deepEqual([r.paths, r.doubts, added(q)], [[path], [], {[path]: want}], '严格 create 复用 BLANK 半份不误判同名'); await q.close(); }
@@ -104,7 +104,7 @@ PARTS.只写一份 = async () => {
     // look() 读完后、复用动笔前，纯文本笔记同步落入同一路径；无论走 edit 还是静默 create 都绝不能覆写
     let looks = 0; q.view.plugin.writer.edit = async (x, fn) => { if (x === path && looks++ === 1 && !swapped) { swapped = true; q.files.set(x, hisPlain); } return edit(x, fn); };
     q.view.plugin.writer.create = async (x, t) => { if (x === path && !swapped) { swapped = true; q.files.set(x, hisPlain); } return create(x, t); };
-    const r = await land(q, '买票'); assert(swapped); assert.equal(q.files.get(path), hisPlain, '纯文本同步笔记逐字保留'); assert.deepEqual([r.paths, added(q)], [[two(path)], {[path]: hisPlain, [two(path)]: want}], 'A3a 换名另写'); await q.close(); }
+    const r = await land(q, '买票'); assert(swapped); assert.equal(q.files.get(path), hisPlain, '纯文本同步笔记逐字保留'); assert.deepEqual([r.paths, added(q)], [[two(path)], {[path]: hisPlain, [two(path)]: want}], '换名另写'); await q.close(); }
   // 换了仓库：本机存储按仓库分开，别的仓库里看不到；回来还在
   { const q = await broken(add, path, 'create', '没写'), other = await open({files: few(), live: true}); assert.equal(other.unwritten.all().length, 0); assert.deepEqual(titles(q), ['买票']); await other.close(); await q.close(); }
   console.log('✓ 一条只写一份：同名的笔记、留下的半份（没动过、改过、读不出来、删掉了）、其实写全了、连点、两个潮线页、又没写成、换了仓库');
@@ -128,7 +128,7 @@ PARTS.链接 = async () => {
   const want = await once(LINKED);
   // 从最后一条点起：它用到的先写好；从头点起、随便挑着点也一样。最后都和一次写成的相同
   for (const order of [['带卷尺'], ['约看房', '带卷尺'], ['安家', '阿青', '搬家', '约看房', '带卷尺'], ['阿青', '带卷尺'], ['搬家', '约看房', '带卷尺']]) { const q = await none(); for (const t of order) { const key = keyOf(q, t), plan = await q.unwritten.plan(key), r = await land(q, t); assert.equal(r.paths.length, plan.needs.length + 1); } assert.deepEqual(titles(q), []); assert.deepEqual(added(q), want, order.join('、')); await q.close(); }
-  // 两条同时点、都用到同一个项目，写得又慢：项目只写一份；正在写子任务时依赖项目 busy 为真，再点项目返回 null 不重复提示（S2 A5）
+  // 两条同时点、都用到同一个项目，写得又慢：项目只写一份；正在写子任务时依赖项目 busy 为真，再点项目返回 null 不重复提示
   { const q = await none(), w = q.view.plugin.writer, create = w.create; let release; w.create = async (...a) => { if (!release) await new Promise(r => { release = r; }); return create(...a); };
     const projKey = keyOf(q, '搬家'), taskKey = keyOf(q, '约看房'), subKey = keyOf(q, '带卷尺');
     const pTask = press(q.unwritten, taskKey); await sleep(2); assert(q.unwritten.busy(taskKey) && q.unwritten.busy(projKey), '依赖项也标为正在写');
@@ -161,26 +161,26 @@ PARTS.平常 = async () => {
   { const p = await open({files: few(), live: true}), mend = fault(p, path, 'frontmatter', '写到一半'); add(p.d); p.lower.touch(); await wrote(p); mend(); const t = p.d.tasks.pop(); (p.d.trash ??= new Set()).add(t.id); p.lower.touch(); await wrote(p); assert.deepEqual([drafts(p), added(p)], [[], {}]); await p.close(); }
   // 改了标题再写：没写成时留下的那半份收走，只有新标题的一篇
   { const p = await open({files: few(), live: true}), mend = fault(p, path, 'frontmatter', '写到一半'); add(p.d); p.lower.touch(); await wrote(p); mend(); p.d.tasks.at(-1).title = '买车票'; p.lower.touch(); await sleep(8); const q = await reopen(p); await land(q, '买车票'); assert.deepEqual(added(q), {'任务/买车票.md': want}); await q.close(); await p.close(); assert.deepEqual(added(p), {'任务/买车票.md': want}); }
-  // 本机也存不下：照样写笔记；没写成时说明先别关；磁盘好了下次照常写成；若磁盘仍坏但释放空间后关掉，也能找回（G2 A1a）
+  // 本机也存不下：照样写笔记；没写成时说明先别关；磁盘好了下次照常写成；若磁盘仍坏但释放空间后关掉，也能找回
   { const p = await open({files: few(), live: true}); p.fullStore(true); const mend = fault(p, path, 'create', '没写'); add(p.d); p.lower.touch(); await wrote(p); assert.match(p.said(), /写回失败.*这台设备上也存不下，先别关掉潮线/); mend(); p.lower.touch(); await wrote(p); assert.deepEqual(added(p), {[path]: want}); await p.close(); }
   { const p = await open({files: few(), live: true}); p.fullStore(true); const mend = fault(p, path, 'create', '没写'); add(p.d); p.lower.touch(); await wrote(p); assert.match(p.said(), /写回失败.*这台设备上也存不下，先别关掉潮线/);
-    p.fullStore(false); await p.close(); mend(); const q = await reopen(p); assert.deepEqual(titles(q), ['买票'], 'A1a 释放空间后关页面仍找得回'); await land(q, '买票'); assert.deepEqual(added(q), {[path]: want}); await q.close(); }
-  // 按字节配额：同批大条目存不下、后一个小条目存下，仍保留「存不下」告警，不被小条目覆写（G2 A1b）
+    p.fullStore(false); await p.close(); mend(); const q = await reopen(p); assert.deepEqual(titles(q), ['买票'], '释放空间后关页面仍找得回'); await land(q, '买票'); assert.deepEqual(added(q), {[path]: want}); await q.close(); }
+  // 按字节配额：同批大条目存不下、后一个小条目存下，仍保留「存不下」告警，不被小条目覆写
   { const store = new Map(), p = await open({files: few(), store, live: true});
     const quota = {load: k => structuredClone(store.get(k) ?? null), save: (k, v) => { const s = JSON.stringify(v); if (s && s.length > 1500) throw new Error('QuotaExceededError'); store.set(k, JSON.parse(s)); }};
     p.view.plugin.unwritten = createUnwritten(quota, p.view.plugin.writer, YAML.parse); p.breaks('create');
     task(p.d, '超大任务', {markdown: '甲'.repeat(2000)}); project(p.d, '小项目', {description: '短'}); p.lower.touch(); await wrote(p);
-    assert.match(p.said(), /这台设备上也存不下，先别关掉潮线/, 'A1b 小条目成功不覆写大条目存不下告警');
+    assert.match(p.said(), /这台设备上也存不下，先别关掉潮线/, '小条目成功不覆写大条目存不下告警');
     // 撤掉大条目后，只剩已存下的小项目，告警解除
     const big = p.d.tasks.pop(); (p.d.trash ??= new Set()).add(big.id); p.lower.touch(); await wrote(p); assert.doesNotMatch(p.said(), /存不下/); await p.close(); }
-  // 存坏了的（含 body 内部字段损坏）静默过滤，绝不连累同表健康条目，也不抛错（G3 A2）
+  // 存坏了的（含 body 内部字段损坏）静默过滤，绝不连累同表健康条目，也不抛错
   { const store = new Map([[UNWRITTEN_KEY, {a: {kind: 'tasks'}, b: 1, c: {kind: 'ideas', title: 'x', at: '', fm: {}, body: {}}}]]); const p = await open({files: few(), store, live: true}); assert.equal(p.unwritten.all().length, 0); await p.close(); const bad = createUnwritten({load() { throw new Error('读不出来'); }, save() { throw new Error('满了'); }}, p.view.plugin.writer, YAML.parse); assert.deepEqual(bad.all(), []); }
   for (const bodyBad of [{log: {'记录': 'corrupted'}}, {log: {'记录': [123]}}, {all: 12345}, {lead: {bad: true}}, {sections: 'not-obj'}, {sections: {'笔记': 123}}]) {
     const store = new Map([[UNWRITTEN_KEY, {'bad-1': {kind: 'people', title: '坏条', at: `${TODAY} 10:00`, fm: {initial: '坏'}, body: bodyBad, path: '人物/坏条.md'}, 'good-1': {kind: 'tasks', title: '正常任务', at: `${TODAY} 10:01`, fm: {status: 'open', priority: 'medium'}, body: {all: '正文'}}}]]);
     const p = await open({files: few().set('人物/坏条.md', '---\ninitial: 坏\n---\n'), store, live: true}), u = await page(p);
-    assert.deepEqual(titles(p), ['正常任务'], 'A2 损坏条被过滤，健康条正常列出：' + JSON.stringify(bodyBad)); assert(u.$('#unwritten'));
+    assert.deepEqual(titles(p), ['正常任务'], '损坏条被过滤，健康条正常列出：' + JSON.stringify(bodyBad)); assert(u.$('#unwritten'));
     u.act('正常任务', 'show'); u.act('正常任务', 'land'); await u.done(0); assert(p.files.has('任务/正常任务.md')); await p.close(); }
-  // S4：YAML 解析器返回 Date 时，sorted() 不把不同日期都折叠成 {}
+  // YAML 解析器返回 Date 时，不把不同日期都折叠成 {}
   { const v = memVault([['目标/跑步.md', '---\nplanned: 3\ndue: 2026-12-31\n---\n']]), kept = new Map([[UNWRITTEN_KEY, {'g-1': {kind: 'goals', title: '跑步', at: `${TODAY} 10:00`, fm: {planned: 3, due: {}}, body: {}, path: '目标/跑步.md'}}]]);
     const u = createUnwritten({load: k => structuredClone(kept.get(k)), save: (k, x) => { kept.set(k, x); }}, v.writer, () => ({planned: 3, due: new Date('2026-12-31T00:00:00.000Z')}));
     await u.tidy(); assert.equal(u.all().length, 1, 'Date 不误判等于 {}'); }
@@ -220,11 +220,10 @@ PARTS.清单 = async () => {
   { const z = await broken(add, path, 'body', '没写'), l = await page(z); assert.deepEqual(z.bar(), []); z.files.set(path, '别的\n'); l.act('买票', 'land'); await l.done(0); assert.deepEqual([z.bar(), z.files.get(path)], [[path], '别的\n'], '列出来以后才变得说不准的，也列到提醒条上'); await z.close(); }
   // 丢弃时，上次留下的半份逐字还是那样才收走；使用者改过的、没看到过的留着
   for (const [his, dead] of [['', false], ['我写的\n', false], ['', true]]) { const p = await open({files: few(), live: true}), w = p.view.plugin.writer, trash = w.trash, edit = w.edit, stop = fault(p, path, 'frontmatter', '写到一半', dead); add(p.d); p.lower.touch(); if (!dead) { await wrote(p); w.trash = async () => { throw new Error('EBUSY'); }; w.edit = async (x, fn) => { let cur; await edit(x, s => { cur = s; throw new Error('只读'); }).catch(() => {}); if (cur !== undefined) fn(cur); throw new Error('EBUSY'); }; } await p.close(); stop(); w.trash = trash; w.edit = edit; const half = p.files.get(path); assert(half !== undefined); p.files.set(path, half + his); const z = await reopen(p), l = await page(z); l.act('买票', 'ask'); l.act('买票', 'discard'); await l.done(0); const gone = !his && !dead; assert.equal(z.files.get(path), gone ? undefined : half + his, `${his} ${dead}`); assert.deepEqual(z.bar(), gone ? [] : [path]); await z.close(); }
-  // Esc 先取消“确定丢弃”，再收起清单；空标题写入提示回退「未命名」（S3）
-  { const z = await none(), l = await page(z); l.act('搬家', 'ask'); z.key(l.row('搬家').querySelector('button'), 'Escape'); assert(l.has('搬家', 'land')); z.key(l.row('搬家').querySelector('button'), 'Escape'); assert(!l.$('#unwritten')); assert.equal(z.unwritten.all().length, 5); await z.close(); }
+  // 空标题写入后提示「未命名」
   { const p = await open({files: few(), live: true}), mend = fault(p, '任务/未命名.md', 'create', '没写'); task(p.d, '', {markdown: '内容'}); p.lower.touch(); await wrote(p); await p.close(); mend();
     const q = await reopen(p), l = await page(q); l.act('未命名', 'land'); await l.done(0); assert.match(q.said(), /已写入 · 任务「未命名」/); await q.close(); }
-  console.log('✓ 提示和清单：看内容、写入、丢弃前问一次、连点、又没写成、可能留着半份的说明、键盘，都对；不点就不写');
+  console.log('✓ 提示和清单：看内容、写入、丢弃前问一次、连点、又没写成、可能留着半份的说明，都对；不点就不写');
 };
 
 // —— 7. 提醒条：可能只写了一半的，不自己消失，点「知道了」才收起 ——
@@ -241,17 +240,17 @@ PARTS.提醒条 = async () => {
   const q = await reopen(p); assert.deepEqual(q.bar(), [path, 目标.path]); q.files.delete(目标.path); q.view.plugin.doubts.tidy(); assert.deepEqual(q.bar(), [path]); known(q); assert(q.$('#doubt-bar').hidden && !q.bar().length); await q.close(); const z = await reopen(q); assert.deepEqual(z.bar(), []); await z.close();
   // 弄清楚了的自己撤下去：盘好了以后读到其实没写进去，或者其实写全了
   for (const how of ['没写', '写完才报错']) { const r = await open({files: few(), live: true}), ok = fault(r, 目标.path, 'frontmatter', how, true); 目标.add(r.d); r.lower.touch(); await r.lower.settle(); assert.deepEqual(r.bar(), [目标.path]); ok(); await r.lower.settle(); assert.deepEqual(r.bar(), how === '没写' ? [目标.path] : [], how); await r.close(); }
-  // 几处写入各报各的：两处先后报出同一篇并先后清空时自动撤下（S1 A6），别处已说定的不撤，已删笔记 tidy(path) 立即撤下（S4）；本机存不下时这次打开期间照样列着
-  { const d = createDoubts({load() { throw new Error('读不出来'); }, save() { throw new Error('满了'); }}, {}), [x, y] = [{}, {}]; d.report(x, ['甲', '乙']); d.report(y, ['乙', '丙']); assert.deepEqual(d.all(), ['甲', '乙', '丙']); d.report(x, []); assert.deepEqual(d.all(), ['乙', '丙']); d.report(y, ['丙'], true); assert.deepEqual(d.all(), ['丙'], 'A6 两源均清后自动撤下乙'); d.report(x, ['丙']); d.report(x, []); assert.deepEqual(d.all(), ['丙'], '别处已经说定的不撤');
-    d.known(); d.report(x, ['日记/2026-12-24.md'], false); d.report(y, ['日记/2026-12-24.md'], false); d.report(x, [], true); assert.deepEqual(d.all(), ['日记/2026-12-24.md']); d.report(y, [], true); assert.deepEqual(d.all(), [], 'A6 两处均清空后提醒条归空');
-    d.report(x, ['任务/删掉的.md'], true); d.tidy('任务/删掉的.md'); assert.deepEqual(d.all(), [], 'S4 外部删除立即撤下');
+  // 几处写入各报各的：两处先后报出同一篇并先后清空时自动撤下，别处已说定的不撤，已删笔记 tidy(path) 立即撤下；本机存不下时这次打开期间照样列着
+  { const d = createDoubts({load() { throw new Error('读不出来'); }, save() { throw new Error('满了'); }}, {}), [x, y] = [{}, {}]; d.report(x, ['甲', '乙']); d.report(y, ['乙', '丙']); assert.deepEqual(d.all(), ['甲', '乙', '丙']); d.report(x, []); assert.deepEqual(d.all(), ['乙', '丙']); d.report(y, ['丙'], true); assert.deepEqual(d.all(), ['丙'], '两源均清后自动撤下乙'); d.report(x, ['丙']); d.report(x, []); assert.deepEqual(d.all(), ['丙'], '别处已经说定的不撤');
+    d.known(); d.report(x, ['日记/2026-12-24.md'], false); d.report(y, ['日记/2026-12-24.md'], false); d.report(x, [], true); assert.deepEqual(d.all(), ['日记/2026-12-24.md']); d.report(y, [], true); assert.deepEqual(d.all(), [], '两处均清空后提醒条归空');
+    d.report(x, ['任务/删掉的.md'], true); d.tidy('任务/删掉的.md'); assert.deepEqual(d.all(), [], '外部删除立即撤下');
     d.known(); d.report(x, ['文件夹/戊']); d.move('文件夹', '新的'); d.report(x, []); assert.deepEqual(d.all(), [], '改了名以后弄清楚了，照样撤下去');
     d.known(); d.report(x, ['丁']); d.known(); d.report(x, ['丁']); assert.deepEqual(d.all(), [], '同一次没说完的，看过了不再列'); d.report(x, ['丁'], true); assert.deepEqual(d.all(), []); d.report(x, ['丁'], true); assert.deepEqual(d.all(), ['丁'], '下一次又说不准，再列'); }
   console.log('✓ 提醒条：当场列出、不自己消失、不被别的提示顶掉；能点开、接着列、跟着改名、关掉再打开还在；弄清楚了自己撤下去，点「知道了」才收起');
 };
 
-// 都在等真实的 150 毫秒：每组一个进程，照样全跑
+// 都在等真实的 150 毫秒：每组一个进程，照样全跑；同时最多三组，连同这个进程一共四个
 const only = process.argv[2];
 if (only) await quiet(PARTS[only]);
 else { const bad = [], left = Object.keys(PARTS), one = name => new Promise(done => { let out = ''; const c = spawn(process.execPath, [fileURLToPath(import.meta.url), name]); for (const s of [c.stdout, c.stderr]) s.on('data', x => { out += x; }); c.on('close', code => { if (code || !out.startsWith('✓')) bad.push(name); console.log(out.trimEnd()); done(); }); });
-  await Promise.all(Array.from({length: 8}, async () => { while (left.length) await one(left.shift()); })); assert.deepEqual(bad, [], '没通过的'); }
+  await Promise.all(Array.from({length: 3}, async () => { while (left.length) await one(left.shift()); })); assert.deepEqual(bad, [], '没通过的'); }

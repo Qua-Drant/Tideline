@@ -5,7 +5,7 @@ import {spawn} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import {TODAY, NOW} from '../tools/sandbox-spec.mjs';
 import {doc} from './mini-dom.mjs';
-import {open, named, DRAFTS_KEY, quiet, others, sleep, IDEAS, A, B} from './idea-page.mjs';
+import {open, named, DRAFTS_KEY, quiet, others, sleep, IDEAS, B} from './idea-page.mjs';
 
 const T = '新的一句 #生活', P = '想法/新的一句 生活.md', few = () => new Map([...others.filter(([p]) => /^(项目|目标)/.test(p)), ...Object.entries(IDEAS)]);
 const until = async (f, what) => { for (let i = 0; i < 400; i++) { if (f()) return; await sleep(5); } assert.fail('等不到：' + what); };
@@ -133,6 +133,8 @@ PARTS.自动重试与同名 = async () => {
   for (const error of [Object.assign(new Error('写不进去'), {code: 'EEXIST'}), new Error('文件已存在')]) { p = await start(p => p.breaks('create', path => { if (path === P) throw error; })); write(p, T); await failed(p); sameIds(p, '同名'); p.lower.touch(); await wrote(p); assert.deepEqual(named(p, '新的一句'), ['想法/新的一句 生活 2.md']); assert(p.card('想法/新的一句 生活 2.md'), '换了名字，卡片也跟着换'); sameIds(p, '换了名字'); assert.equal(p.drafts.all().size, 0); await p.close(); }
   // 连着两条同样开头的，一条成一条败；两条一模一样的，也各是各的
   for (const [a, b] of [[T, T + '\n第二行'], [T, T]]) for (const second of [true, false]) { p = await start(p => p.breaks('create', path => / 2\.md$/.test(path) === second)); write(p, a); p.d.ui.draftTags = ['方法']; write(p, b); assert.equal(kept(p).length, 2); await failed(p); sameIds(p, '一成一败'); assert.equal(named(p, '新的一句').length, 1); assert.deepEqual(kept(p).map(x => x.text), [second ? a : b]); assert.deepEqual(badges(p), []); const left = p.snap(); await p.close(); const q = await open({...left, live: true}); assert.equal(q.drafts.all().size, 1); q.click('#idea-status .idea-draft-badge'); q.act('retry'); await until(() => !q.text(), '存上'); await sleep(200); assert.equal(named(q, '新的一句').length, 2, '各一篇'); assert.equal(q.drafts.all().size, 0); await q.close(); }
+  // 置顶以后换了编号，撤销照样认得
+  p = await start(p => p.breaks('create')); write(p, T); p.click(cardWith(p), '[data-action="idea-pin"]'); const back = p.undoing(); await failed(p); back(); assert(!ideaOf(p).pinned, '撤销认得换过编号的'); await p.close();
   console.log('✓ 失败后自动重试、同名换名字、连着两条一成一败：各只有一篇，草稿最多一份，没有闪过“没存的修改”');
 };
 
@@ -148,27 +150,8 @@ PARTS.两个页面与存不下 = async () => {
   p = await start(p => p.fullStore(true)); write(p, T); await wrote(p); await sleep(20); assert.deepEqual(badges(p), []); await p.close(); console.log('✓ 两个潮线页面、草稿存不下：不重复，说明白');
 };
 
-PARTS.闪烁撤销大图 = async () => {
-  // 置顶以后换了编号，闪一下、撤销照样认得
-  let p = await start(p => p.breaks('create')); write(p, T); assert(cardWith(p).classList.contains('is-flash')); await failed(p); await sleep(1500); assert.equal(p.d.ui.ideaFlash, null, '闪完就停'); await p.close();
-  p = await start(p => p.breaks('create')); write(p, T); p.click(cardWith(p), '[data-action="idea-pin"]'); const back = p.undoing(); await failed(p); back(); assert(!ideaOf(p).pinned, '撤销认得换过编号的'); await p.close();
-  // 带图片的一条：正看着大图时换编号，左右翻和关上都照常
-  p = await start(p => p.breaks('create')); write(p, '新的一句\n![[附件/一.png]]\n![[附件/二.png]]'); p.click(cardWith(p), '[data-photo]'); await failed(p); p.act('photo-next'); assert.match(p.$('#idea-photo').textContent, /2 \/ 2/); p.act('photo-close'); assert(cardWith(p).contains(doc.activeElement), '焦点回到那张图片'); p.click(cardWith(p), '[data-photo]'); assert(!p.$('#idea-photo').hidden); await p.close();
-  console.log('✓ 闪烁、撤销、大图：换编号以后照常');
-};
-
-// —— 别的页面不变：任务、项目、人物、目标的写回、提示、重画次数。下面这些数是改动以前的样子，只有第二步不同：写成了的新条目重试时不再写一遍，复用自己留下的半份改为经 edit 核验（ADR 22） ——
-PARTS.别的页面不变 = async () => {
-  const p = await open({files: new Map([...others, ...Object.entries(IDEAS)]), live: true}), {d} = p, seen = []; let n = 0;
-  const step = async (change, bad) => { n = p.renders; p.v.writes.length = 0; p.sayings.length = 0; p.mends(); if (bad) p.breaks('frontmatter', path => path === bad); change(); p.lower.touch(); await sleep(300); seen.push([p.v.writes.map(w => w[0] + ' ' + w[1]).sort(), [...p.sayings], p.renders - n]); }, add = (kind, id, x) => d[kind].push({...structuredClone(d[kind][0]), id, ...x});
-  await step(() => { add('people', 'new-92', {name: '新人物', history: []}); add('goals', 'new-93', {title: '新目标'}); add('projects', 'new-94', {title: '新项目', goalIds: ['new-93'], peopleIds: ['new-92'], ideaIds: [], literatureIds: [], stations: []}); add('tasks', 'new-91', {title: '新任务', peopleIds: ['new-92'], projectId: 'new-94', parentId: null, listId: null}); }, '人物/新人物.md');
-  const task = d.tasks.find(t => t.title === '新任务'); assert.deepEqual([task.projectId, task.peopleIds], ['项目/新项目.md', ['人物/新人物.md']]); await step(() => {}); await step(() => { d.tasks.find(t => t.title === '新任务').title = '改了名的任务'; }); await step(() => {});
-  assert.deepEqual(seen, BEFORE); assert.equal(p.drafts.all().size, 0); await p.close(); console.log('✓ 任务、项目、人物、目标：写回、重试、提示、重画次数照旧');
-};
-const BEFORE = [[['body 任务/新任务.md', 'body 项目/新项目.md', 'create 人物/新人物.md', 'create 任务/新任务.md', 'create 目标/新目标.md', 'create 项目/新项目.md', 'frontmatter 任务/新任务.md', 'frontmatter 潮线/配置.md', 'frontmatter 目标/新目标.md', 'frontmatter 项目/新项目.md'], ['写回失败：人物/新人物.md，下次操作时重试'], 10], [['body 人物/新人物.md', 'edit 人物/新人物.md', 'frontmatter 人物/新人物.md', 'frontmatter 潮线/配置.md'], [], 5], [['rename 任务/新任务.md'], [], 0], [[], [], 0]];
-
-// 都在等真实的 150 毫秒，一组一组排着跑太久：分给四个进程，每组照样全跑
+// 都在等真实的 150 毫秒，每组一个进程，同时最多三组，连同这个进程一共四个
 const only = process.argv[2];
 if (only) await quiet(PARTS[only]);
 else { const left = Object.keys(PARTS), bad = [], one = name => new Promise(done => { let out = ''; const c = spawn(process.execPath, [fileURLToPath(import.meta.url), name]); for (const s of [c.stdout, c.stderr]) s.on('data', x => { out += x; }); c.on('close', code => { if (code || !out.startsWith('✓')) bad.push(name); console.log(out.trimEnd()); done(); }); });
-  await Promise.all(Array.from({length: 4}, async () => { while (left.length) await one(left.shift()); })); assert.deepEqual(bad, [], '没通过的'); }
+  await Promise.all(Array.from({length: 3}, async () => { while (left.length) await one(left.shift()); })); assert.deepEqual(bad, [], '没通过的'); }

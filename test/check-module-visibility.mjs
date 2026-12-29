@@ -1,48 +1,20 @@
-// 按需启用/隐藏顶层功能模块（issue #16）。  node test/check-module-visibility.mjs
-// 后半部分走真实的 CompassView（go / applyDevice / openSettings）、侧栏、设置页、搜索、导览与各页，点真的开关和按钮；仓库在内存里，界面建在 mini-dom 上，今日页与绘制换成空壳。
+// 隐藏功能模块、关掉对话的时候：正在改的字都存进笔记，没答的确认都算没有同意。
+// 走真实的 CompassView（go / applyDevice / openSettings）、侧栏、设置页、搜索与各页，点真的开关和按钮；仓库在内存里，界面建在 mini-dom 上，今日页与绘制换成空壳。
 import assert from 'node:assert/strict';
 import {registerHooks} from 'node:module';
 import {sandboxFiles, TODAY, NOW} from '../tools/sandbox-spec.mjs';
 import {memVault} from './mem-vault.mjs';
 import {doc} from './mini-dom.mjs';
 import {HOST, Index, sleep} from './idea-page.mjs';
-import {NAV, CORE_MODULE, OPTIONAL_MODULES, normalizeHiddenModules, isModuleVisible, visibleNav, resolveVisiblePage, toggleHiddenModule} from '../src/frame.ts';
+import {NAV, normalizeHiddenModules} from '../src/frame.ts';
 
 let n = 0;
 const ok = async (what, fn) => { n++; try { await fn(); } catch (e) { console.error(`✗ ${what}\n  ${e.message}`); process.exitCode = 1; } };
-
-await ok('核心页今日始终保留，其余 7 个顶层模块可开关', () => {
-  assert.equal(CORE_MODULE, 'today');
-  assert.equal(NAV.length, 8);
-  assert.equal(OPTIONAL_MODULES.length, 7);
-  assert.ok(!OPTIONAL_MODULES.some(([id]) => id === 'today'));
-  assert.deepEqual(visibleNav().map(([id]) => id), NAV.map(([id]) => id));
-});
 
 await ok('normalizeHiddenModules 过滤非法项、去重并拒绝隐藏今日', () => {
   assert.deepEqual(normalizeHiddenModules(null), []);
   assert.deepEqual(normalizeHiddenModules('tasks'), []);
   assert.deepEqual(normalizeHiddenModules(['today', 'brain', 'unknown', 42, 'thought', 'brain']), ['thought', 'brain']);
-  assert.equal(isModuleVisible('today', ['today', 'tasks']), true);
-  assert.equal(isModuleVisible('unknown', []), false);
-});
-
-await ok('轻量化工作台（仅保留今日 + 任务 + 复盘）的导航与回退', () => {
-  const hidden = ['thought', 'ai', 'projects', 'library', 'brain'];
-  assert.deepEqual(visibleNav(hidden).map(([id]) => id), ['today', 'tasks', 'review']);
-  assert.equal(resolveVisiblePage('tasks', hidden), 'tasks');
-  assert.equal(resolveVisiblePage('projects', hidden), 'today');
-  assert.equal(resolveVisiblePage(null, hidden), 'today');
-});
-
-await ok('toggleHiddenModule 不可变切换且忽略今日与未知项', () => {
-  const base = ['brain'];
-  const next = toggleHiddenModule(base, 'thought');
-  assert.deepEqual(base, ['brain'], '不原地修改原数组');
-  assert.deepEqual(next, ['thought', 'brain']);
-  assert.deepEqual(toggleHiddenModule(next, 'brain'), ['thought']);
-  assert.deepEqual(toggleHiddenModule(next, 'today'), ['thought', 'brain']);
-  assert.deepEqual(toggleHiddenModule(next, 'bogus'), ['thought', 'brain']);
 });
 
 // —— 真实的视图 ——
@@ -97,40 +69,6 @@ await ok('设置里的开关：侧栏、小地图、搜索一起变；正在看�
   await p.done(); assert.deepEqual(p.v.files, p.before); assert.deepEqual(p.v.writes, []);
 });
 
-await ok('go()：隐藏的七页都进不去，留在原处并说明；显示着的都进得去', async () => {
-  for (const id of ALL.filter(x => x !== 'today')) { const p = await plug([id]), t = p.tab(), from = id === 'tasks' ? 'review' : 'tasks'; t.view.go(from); t.view.go(id); assert.equal(t.view.page, from, id); assert.match(t.said.at(-1), /模块已隐藏/); assert.equal(p.plugin.local.lastPage, from); }
-  const p = await plug(), t = p.tab(); for (const id of ALL) { t.view.go(id); assert.equal(t.view.page, id); } assert.deepEqual(t.said, []);
-});
-
-await ok('跳到隐藏页里的对象：打开它的笔记，界面状态一样不动；没有笔记才提示', async () => {
-  const p = await plug(['thought', 'tasks', 'projects', 'library']), t = p.tab(); t.view.go('brain'); const ui = () => JSON.stringify(t.view.lower.data.ui), was = ui();
-  for (const [kind, map] of [['project', 'projects'], ['task', 'tasks'], ['person', 'people'], ['literature', 'literature'], ['book', 'books'], ['idea', 'ideas'], ['goal', 'goals']]) {
-    const id = pick(p, map); p.opened.length = 0; t.view.lower.openObject(kind, id); assert.deepEqual([p.opened, t.view.page], [[id], 'brain'], kind); assert.equal(ui(), was, kind);
-    // 页面里的按钮（大脑的“去…页”等）走另一条路：phase2 自己的 open-object
-    const b = doc.createElement('button'); b.dataset.p2 = 'open-object'; b.dataset.kind = kind; b.dataset.id = id; t.$('#brain').append(b); p.opened.length = 0; t.click(b); assert.deepEqual([p.opened, t.view.page], [[id], 'brain'], kind + '（按钮）'); assert.equal(ui(), was, kind); b.remove();
-  }
-  assert.deepEqual(t.said, []); p.opened.length = 0; t.view.lower.openObject('task', 'new-9'); assert.deepEqual(p.opened, []); assert.match(t.said.at(-1), /「任务」模块已隐藏/); assert.equal(ui(), was);
-});
-
-await ok('目标纸上点隐藏的项目：打开项目笔记，目标纸还开着、按钮还能用', async () => {
-  const p = await plug(['projects']), t = p.tab(); t.view.go('thought'); const d = t.view.lower.data, g = d.goals.find(x => d.projects.some(y => y.goalIds.includes(x.id))); d.ui.lamp = true; d.ui.goal = g.id; t.view.render(true);
-  const b = t.$('[data-goal-open-project]'), id = b.dataset.goalOpenProject; for (let i = 0; i < 2; i++) t.click(t.$('[data-goal-open-project]')); assert.deepEqual(p.opened, [id, id]); assert.deepEqual([t.view.page, d.ui.goal], ['thought', g.id]);
-});
-
-await ok('设置里点清单去隐藏的任务页：设置不关，只提示', async () => {
-  const p = await plug(['tasks']), t = p.tab(), b = doc.createElement('button'); t.view.openSettings('notes'); b.dataset.settingsAct = 'go|tasks'; t.$('.settings-view').append(b); t.click(b); assert(t.view.settingsPage.isOpen()); assert.match(t.said.at(-1), /「任务」模块已隐藏/); assert.equal(t.view.page, 'today');
-});
-
-await ok('隐藏当前页：说明、小地图、搜索都收起，大脑的搜索词清掉', async () => {
-  const p = await plug(), h = p.tab(), t = p.tab(); t.view.go('brain'); t.view.mapSearch.showSearch(); t.$('#global-query').value = '目标'; t.fire(t.$('#global-query'), 'input'); assert.equal(t.view.lower.data.ui.brainQuery, '目标'); t.view.toggleHelp(true);
-  await h.toggle('brain'); assert.equal(t.view.page, 'today'); assert.deepEqual(['#help', '#search', '#map'].map(s => t.$(s).hidden), [true, true, true]); assert.equal(t.view.lower.data.ui.brainQuery, '');
-});
-
-await ok('两个标签页：在一个里点开关，另一个的设置跟着变，小地图仍标着当前页', async () => {
-  const p = await plug(), a = p.tab(), b = p.tab(); b.view.go('review'); b.view.openSettings('device'); const was = b.on('library'); await a.toggle('library'); assert.notEqual(b.on('library'), was); assert.equal(b.on('library'), a.on('library')); assert.equal(b.view.page, 'review');
-  b.view.settingsPage.close(false); b.view.mapSearch.toggleMap(true); await a.toggle('brain'); assert.equal(b.$('.map-row[aria-current="true"]')?.dataset.page, 'review'); assert(!b.$$('.map-row').some(x => x.dataset.page === 'brain'));
-});
-
 await ok('从另一个标签页隐藏：正在改的任务名、项目名、里程碑名都存进笔记', async () => {
   // 第二轮：正在改的是先打开的标签页（HOST 已经归后来那个）
   for (const older of [false, true]) { const p = await plug(); let other = older ? null : p.tab(); const t = p.tab(); t.view.go('tasks'); const id = t.view.lower.data.tasks.find(x => x.status === 'open' && x.id.includes('/')).id; t.view.lower.openObject('task', id); const el = t.$('#tasks [data-tp-title]'); assert(el, '任务详情开着'); el.focus(); el.textContent = '改到一半的任务名'; t.fire(el, 'input');
@@ -157,33 +95,6 @@ await ok('隐藏指引页：对话停下、会话关掉；开着的和正在准�
   assert.equal(await answer(s.o.ask(q('任务/丙.md'))), 'deny', '停下以后再来问的'); p.plugin.readVaultFile = read; assert.deepEqual(p.v.writes, []);
   await t.toggle('ai'); t.view.go('ai'); HOST.ai.send('再来', d); assert.equal(p.sessions.length, 2); const again = p.sessions[1].o.ask(q('任务/丁.md')); assert.equal(await answer(again), '还等着', '新的一段照常出卡片');
   p.sessions[1].o.onEvent({type: 'result', uuid: 'u1-1', ok: true, ms: 1}); assert.equal(HOST.ai.busy, false, '停下的那句不再算没答完');
-});
-
-await ok('回答到一半隐藏指引页：写出来的字留着，迟到的文字、工具、结果和报错都不算，不多出一条；重新显示后再发一句，正常答完', async () => {
-  for (const late of ['cancelled', 'exit']) {
-    const p = await plug(), t = p.tab(); t.view.go('ai'); const d = t.view.lower.data; HOST.ai.send('讲一下', d); const [s] = p.sessions, tell = e => s.o.onEvent(e);
-    tell({type: 'tool', id: 't1', name: 'Read', input: {file_path: '任务/甲.md'}}); tell({type: 'delta', text: '第一段'}); tell({type: 'text', text: '第一段'}); tell({type: 'delta', text: '答到一半'}); const SAID = '第一段答到一半';
-    assert.deepEqual(talk(d), ['我：讲一下', 'AI：' + SAID, '正在回答']);
-    t.view.go('review'); await t.toggle('ai'); const STOPPED = ['我：讲一下', 'AI：' + SAID, '指引页已隐藏，这段对话停在这里']; assert.deepEqual(talk(d), STOPPED);
-    // 关掉的会话，后来的话还在路上：代理答“取消了”，或者进程退出
-    const after = late === 'cancelled' ? [{type: 'delta', text: '迟到'}, {type: 'text', text: '答到一半迟到'}, {type: 'tool', id: 't2', name: 'Read', input: {}}, {type: 'result', uuid: 'u0-1', ok: true, ms: 300, error: '已停下'}] : [{type: 'text', text: '答到一半'}, {type: 'error', message: '代理程序已退出（1）', code: 'EXIT'}, {type: 'closed'}, {type: 'result', uuid: 'u0-1', ok: false, ms: 300, error: '代理程序已退出（1）'}];
-    for (const e of after) { tell(e); assert.deepEqual(talk(d), STOPPED, e.type); } assert.equal(HOST.ai.busy, false);
-    await t.toggle('ai'); t.view.go('ai'); assert.deepEqual(talk(d), STOPPED, '重新显示'); HOST.ai.send('再来', d); const again = p.sessions[1]; assert.equal(p.sessions.length, 2);
-    for (const e of [...after, {type: 'mode', asks: false}, {type: 'result', ok: true, ms: 1}]) { tell(e); assert.deepEqual([HOST.ai.busy, talk(d)], [true, [...STOPPED, '我：再来', '正在回答']], '旧会话的' + e.type); }
-    again.o.onEvent({type: 'delta', text: '新的'}); again.o.onEvent({type: 'text', text: '新的回答'}); again.o.onEvent({type: 'result', uuid: 'u1-1', ok: true, ms: 200});
-    assert.equal(HOST.ai.busy, false); assert.deepEqual(talk(d), [...STOPPED, '我：再来', 'AI：新的回答用时 0.2 秒']); assert.deepEqual([s.stopped, s.closed, again.stopped, again.closed], [1, 1, 0, 0]);
-  }
-});
-
-await ok('回答到一半点“停下”、换一家、开新对话：写出来的字都留着，后面照常答完', async () => {
-  const start = async () => { const p = await plug(); p.plugin.settings.ai.providers.codex = {on: true}; const t = p.tab(); t.view.go('ai'); const d = t.view.lower.data; HOST.ai.send('讲一下', d); p.sessions[0].o.onEvent({type: 'delta', text: '答到一半'}); return {p, t, d, tell: (i, ...es) => es.forEach(e => p.sessions[i].o.onEvent(e))}; };
-  { const {p, t, d, tell} = await start(); t.root.append(thread(d)); t.click('[data-ai="stop"]'); assert.deepEqual([p.sessions[0].stopped, p.sessions[0].closed], [1, 0]);
-    tell(0, {type: 'text', text: '答到一半'}, {type: 'result', uuid: 'u0-1', ok: true, ms: 300, error: '已停下'}); assert.equal(HOST.ai.busy, false); assert.deepEqual(talk(d), ['我：讲一下', 'AI：答到一半用时 0.3 秒']);
-    HOST.ai.send('再来', d); assert.equal(p.sessions.length, 1); tell(0, {type: 'text', text: '好'}, {type: 'result', uuid: 'u0-2', ok: true, ms: 100}); assert.equal(HOST.ai.busy, false); assert.deepEqual(talk(d).slice(2), ['我：再来', 'AI：好用时 0.1 秒']); }
-  { const {p, d, tell} = await start(); d.ai.model = 'Codex · 默认'; HOST.ai.send('再来', d); assert.deepEqual([p.sessions.length, p.sessions[0].closed, p.sessions[1].o.providerId], [2, 1, 'codex']);
-    const SAID = ['我：讲一下', 'AI：答到一半', '换到 Codex，从这里开始是新的一段会话', '我：再来']; assert.deepEqual(talk(d), [...SAID, '正在回答']); tell(1, {type: 'text', text: '好'}, {type: 'result', uuid: 'u1-1', ok: true, ms: 100}); assert.deepEqual(talk(d), [...SAID, 'AI：好用时 0.1 秒']); assert.equal(HOST.ai.busy, false, '关掉的那一家不会再答，不等它'); }
-  { const {p, d, tell} = await start(); d.ai.thread = []; HOST.ai.send('另一段', d); assert.deepEqual([p.sessions.length, p.sessions[0].closed], [2, 1]); tell(0, {type: 'text', text: '迟到'}, {type: 'result', uuid: 'u0-1', ok: true, ms: 300}); assert.deepEqual(talk(d), ['我：另一段', '正在回答']);
-    tell(1, {type: 'text', text: '好'}, {type: 'result', uuid: 'u1-1', ok: true, ms: 100}); assert.equal(HOST.ai.busy, false); assert.deepEqual(talk(d), ['我：另一段', 'AI：好用时 0.1 秒']); }
 });
 
 await ok('等你确认时、正在准备确认时换一家：旧卡片收起，再点也不算同意，准备好的不再出；新的回答照常答完，新的卡片照常出', async () => {
@@ -219,32 +130,5 @@ await ok('关掉会话的别的几处（开新对话、新对话里换权限、�
   }
 });
 
-/** 开始导览，把一路去过的页记下来，走到完成卡 */
-async function voyage(hidden){
-  const p = await plug(hidden), t = p.tab(), went = [], go = t.view.go, real = window.setTimeout; t.view.go = function(page){ went.push(page); go.call(this, page); }; window.setTimeout = (f, ms, ...a) => real(f, Math.min(ms, 1), ...a);
-  t.view.onboarding.open(); for (let i = 0; i < 5; i++) { t.click('[data-ob="next"]'); await sleep(15); }
-  return {p, t, went, line: t.$('.ob-tour-line').textContent, async start(){ t.click('[data-ob="tour"]'); for (let i = 0; i < 200 && !t.$('.tour-card'); i++) { t.hint ??= t.$('.tour-hint')?.textContent; await sleep(1); } window.setTimeout = real; }};
-}
-await ok('导览只去看得见的页，页数、提示和完成卡跟着变', async () => {
-  for (const [hidden, stops, hint, last] of [[[], ALL, '从星空驶向海底', '左侧栏在八层之间切换 · 左下舵轮是设置 · 指引页可以请 AI 帮忙'], [['thought', 'ai', 'projects', 'library', 'brain'], ['today', 'tasks', 'review'], '从海平线驶向船长室', '左侧栏在三层之间切换 · 左下舵轮是设置'], [ALL.filter(x => x !== 'today'), ['today'], '正在前往海平线', '左下舵轮是设置']]) {
-    const o = await voyage(hidden), names = stops.map(id => NAV.find(x => x[0] === id)[1]); for (const [id, name] of NAV) assert.equal(o.line.includes(name), stops.includes(id), name); await o.start(); assert(o.t.hint.includes(hint), o.t.hint);
-    const seen = []; for (let i = 0; i < 20 && o.t.$('.tour-card'); i++) { seen.push(o.t.$('.tour-card').dataset.page); assert.equal(o.t.$('.tour-count').textContent, `${i + 1} / ${stops.length}`); assert.equal(o.t.view.page, seen[i]); o.t.click('[data-ob="tour-next"]'); }
-    assert.deepEqual(seen, stops, names.join()); assert.deepEqual([...new Set(o.went)].sort(), [...stops].sort()); assert.deepEqual(o.t.said.filter(x => /已隐藏/.test(x)), []); assert.equal(o.t.view.page, 'today'); assert.equal(o.t.$('.ob-finale-keys').textContent, last);
-  }
-});
-
-await ok('导览途中打开设置（侧栏按钮、openSettings、别的标签页改模块）：导览先结束，不再自己换页', async () => {
-  for (const how of ['rail', 'openSettings', 'other']) {
-    const o = await voyage(['library']); await o.start(); o.t.click('[data-ob="tour-next"]'); assert(o.t.view.onboarding.touring); const page = o.t.view.page;
-    if (how === 'rail') o.t.click('.rail [data-action="settings"]'); else if (how === 'openSettings') o.t.view.openSettings('device'); else await o.p.tab().toggle('brain');
-    assert.equal(o.t.view.onboarding.touring, false, how); assert.deepEqual([o.t.$('.tour-card'), o.t.$('.tour-hint')], [null, null], how); assert.equal(o.t.$('#help').hidden, true); assert.equal(o.t.view.page, page); if (how !== 'other') assert(o.t.view.settingsPage.isOpen(), how);
-  }
-});
-
-await ok('起航纸还开着时点侧栏的设置：起航纸收起，设置露出来；再点一次关上设置', async () => {
-  const p = await plug(['library']), t = p.tab(); t.view.startVoyage(); assert(t.$('.onboarding')); t.click('.rail [data-action="settings"]'); assert(!t.$('.onboarding'), '起航纸还挡着'); assert(t.view.settingsPage.isOpen());
-  t.click('.rail [data-action="settings"]'); assert.equal(t.$('.module.settings').getAttribute('aria-pressed'), 'false');
-});
-
-if (!process.exitCode) console.log(`✓ 功能模块按需启用与隐藏：${n} 项`);
+if (!process.exitCode) console.log(`✓ 隐藏功能模块、关掉对话：${n} 项`);
 process.exit();

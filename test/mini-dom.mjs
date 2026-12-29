@@ -102,14 +102,16 @@ function matchSingle(el, seg) {
   let rem = seg.trim();
   if (!rem || rem === '*') return true;
   // 提取属性选择器 [attr="val"] / [attr]
-  const attrRe = /\[\s*([a-zA-Z0-9_-]+)(?:=["']?([^"'\]]*)["']?)?\s*\]/g;
+  const attrRe = /\[\s*([a-zA-Z0-9_-]+)(?:(\$?=)["']?([^"'\]]*)["']?)?\s*\]/g;
   let m;
   while ((m = attrRe.exec(rem)) !== null) {
-    const [, name, val] = m;
+    const [, name, how, val] = m, has = el.getAttribute(name), want = val?.replace(/\\(.)/g, '$1');
     if (!el.hasAttribute(name)) return false;
-    if (val !== undefined && el.getAttribute(name) !== val) return false;
+    if (how && !(how === '=' ? has === want : has.endsWith(want))) return false;
   }
   rem = rem.replace(attrRe, '');
+  const not = /:not\(([^)]*)\)/.exec(rem);
+  if (not) { if (matchSingle(el, not[1])) return false; rem = rem.replace(not[0], ''); }
   const idMatch = /#([a-zA-Z0-9_-]+)/.exec(rem);
   if (idMatch && el.id !== idMatch[1]) return false;
   rem = rem.replace(/#[a-zA-Z0-9_-]+/g, '');
@@ -227,6 +229,9 @@ class MiniElement extends MiniNode {
   }
   querySelector(sel) { return this.querySelectorAll(sel)[0] || null; }
   getBoundingClientRect() { return {left: 0, top: 0, right: this.clientWidth, bottom: this.clientHeight, width: this.clientWidth, height: this.clientHeight}; }
+  getClientRects() { return []; }
+  animate() { return {cancel() {}, finished: Promise.resolve()}; }
+  get elements() { return {namedItem: name => this.querySelector(`[name="${name}"]`)}; }
   focus() { this.ownerDocument.activeElement = this; }
   blur() { if (this.ownerDocument.activeElement === this) this.ownerDocument.activeElement = this.ownerDocument.body; }
   select() {}

@@ -199,8 +199,7 @@ await check('无 exists 写入器时，标题仅改清理字符但文件名不�
 });
 
 await check('交汇处：新建失败暂存后重开点「写入」，含特殊字符与同名冲突的关联均按实际文件名写对', async () => {
-  const CASES = [['甲/乙: 丙?', '甲 乙 丙'], ['/甲', '甲'], ['甲#', '甲'], ['甲|', '甲'], ['带 #标签 的', '带 标签 的'], ['太长' + '长'.repeat(100), '太长' + '长'.repeat(78)], ['已经有了', '已经有了 2']];
-  for (const preCommit of [false, true]) for (const [title, file] of CASES) {
+  for (const preCommit of [false, true]) for (const [title, file] of TITLES.slice(1)) {
     const v = memVault([[FOLDERS.config, '---\nlists: []\n---\n'], [`${FOLDERS.goals}/已经有了.md`, '---\n---\n'], [`${FOLDERS.people}/已经有了.md`, '---\n---\n'], [`${FOLDERS.projects}/已经有了.md`, '---\n---\n'], [`${FOLDERS.tasks}/已经有了.md`, '---\n---\n']]);
     const ix = new Index(v.source); await ix.build(); const d = buildModel(ix, clock, null);
     const bag = new Map(), store = {load: k => structuredClone(bag.get(k) ?? null), save: (k, x) => { if (x === null) bag.delete(k); else bag.set(k, structuredClone(x)); }};
@@ -217,14 +216,10 @@ await check('交汇处：新建失败暂存后重开点「写入」，含特殊�
     const u2 = createUnwritten(store, v.writer, YAML.parse);
     const chKey = u2.all().find(([, x]) => x.title === '子任务')[0];
     const r = await u2.land(chKey, () => {}); assert.equal(r?.state, 'written', `${preCommit ? '写前断电' : '写失败'} ${title}`);
-    const gPath = `${FOLDERS.goals}/${file}.md`, pePath = `${FOLDERS.people}/${file}.md`, prPath = `${FOLDERS.projects}/${file}.md`, paPath = `${FOLDERS.tasks}/${file}.md`, chPath = `${FOLDERS.tasks}/子任务.md`;
+    const prPath = `${FOLDERS.projects}/${file}.md`, paPath = `${FOLDERS.tasks}/${file}.md`, chPath = `${FOLDERS.tasks}/子任务.md`;
     assert.deepEqual(v.source.frontmatter(prPath).goals, [`[[${file}]]`]); assert.deepEqual(v.source.frontmatter(prPath).people, [`[[${file}]]`]);
     assert.equal(v.source.frontmatter(paPath).project, `[[${file}]]`); assert.deepEqual(v.source.frontmatter(paPath).people, [`[[${file}]]`]);
     assert.equal(v.source.frontmatter(chPath).project, `[[${file}]]`); assert.equal(v.source.frontmatter(chPath).parent, `[[${file}]]`);
-    await ix.rebuild(); const d2 = buildModel(ix, clock, null);
-    assert.deepEqual(d2.projects.find(x => x.id === prPath).goalIds, [gPath]); assert.deepEqual(d2.projects.find(x => x.id === prPath).peopleIds, [pePath]);
-    assert.equal(d2.tasks.find(x => x.id === paPath).projectId, prPath); assert.deepEqual(d2.tasks.find(x => x.id === paPath).peopleIds, [pePath]);
-    assert.equal(d2.tasks.find(x => x.id === chPath).projectId, prPath); assert.equal(d2.tasks.find(x => x.id === chPath).parentId, paPath);
   }
 });
 

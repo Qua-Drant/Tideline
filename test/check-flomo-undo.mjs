@@ -4,7 +4,7 @@
 //   3. 撤销在每一步中断：续撤或直接再导入，一条不漏；使用者自己删掉的仍不加回；跨盘移动也一样；
 //   4. 文件夹换成联接点：外面的东西逐字节不变，空文件夹还在；想法/flomo/ 里还有文件就留着名单；
 //   5. 导入后改过配置：没动“读取前先问”那一段就恢复原样，动过就只去掉 想法/flomo/ 这一项，认不准就不动。
-// 各节互不相干，写盘又多，所以分到几个进程里同时跑。单跑一节：node test/check-flomo-undo.mjs 3
+// 各节互不相干，写盘又多，所以分到几个进程里跑，同时最多三个，连同这个进程一共四个。单跑一节：node test/check-flomo-undo.mjs 3
 import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
 import fs from 'node:fs';
@@ -18,7 +18,8 @@ import {A, at, B, C, counts, D, E, fresh, good, makeVault, notesIn, put, refuses
 
 const part = process.argv[2];
 if (!part) {
-  const all = await Promise.all(['1', '2', '3', '3b', '4', '5'].map(p => new Promise(done => { const c = spawn(process.execPath, [fileURLToPath(import.meta.url), p]); let out = ''; for (const s of [c.stdout, c.stderr]) s.setEncoding('utf8').on('data', x => { out += x; }); c.on('close', code => done({code, out})); })));
+  const parts = ['1', '2', '3', '3b', '4', '5'], left = [...parts.keys()], all = [], one = p => new Promise(done => { const c = spawn(process.execPath, [fileURLToPath(import.meta.url), p]); let out = ''; for (const s of [c.stdout, c.stderr]) s.setEncoding('utf8').on('data', x => { out += x; }); c.on('close', code => done({code, out})); });
+  await Promise.all(Array.from({length: 3}, async () => { while (left.length) { const i = left.shift(); all[i] = await one(parts[i]); } }));
   process.stdout.write(all.map(x => x.out).join('')); process.exit(all.some(x => x.code !== 0) ? 1 : 0);
 }
 const CLEAN = (() => { const m = new Map(); return async () => { if (!m.size) { const v = makeVault({test: true}); m.set('before', tree(v.root)); good(await testRun(v, zipOf([A, B, C, D]))); m.set('after', tree(v.root)); } return m; }; })();

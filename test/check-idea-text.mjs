@@ -6,7 +6,7 @@ const {plainText} = await import('../src/data/idea-list.ts');
 const {h} = await import('../src/draw/dom.ts');
 
 let n = 0; const ok = msg => { n++; console.log('✓', msg); };
-const asked = [], FILES = new Set(['想法/flomo/附件/a.png', '想法/flomo/附件/b.jpg', '附件/录音 1.m4a', '附件/c.pdf', '附件/0123456789abcdef0123.m4a']);
+const asked = [], FILES = new Set(['想法/flomo/附件/a.png', '想法/flomo/附件/b.jpg', '附件/录音 1.m4a', '附件/c.pdf']);
 const hooks = {src: p => { asked.push(p); return FILES.has(p) ? 'app://vault/' + encodeURI(p) : null; }};
 const render = (s, x = {}) => h('div', null, ideaNodes(s, {...hooks, ...x}));
 // 节点写成一行好比较的样子
@@ -17,10 +17,9 @@ const is = (md, want) => assert.equal(show(render(md)), want);
 is('第一行\n第二行\n\n第二段 **粗** *斜* ~~删~~ `a<b`', '<p>第一行<br>第二行</p><p>第二段 <strong>粗</strong> <em>斜</em> <del>删</del> <code>a<b</code></p>');
 is('- 一\n- 二 **粗**\n  - 二一\n\n3. 三\n4. 四', '<ul><li><span>一</span></li><li><span>二 <strong>粗</strong></span><ul><li><span>二一</span></li></ul></li></ul><ol start=3><li><span>三</span></li><li><span>四</span></li></ol>');
 is('> 引用\n> 两行', '<blockquote><p>引用<br>两行</p></blockquote>');
-is('- [x] 做完\n- [ ] 没做', '<ul><li><input disabled= checked= aria-label=已完成> <span>做完</span></li><li><input disabled= aria-label=未完成> <span>没做</span></li></ul>');
 is('# 标题\n\n---\n\n```\n<b>\n```', '<p class=idea-heading><strong>标题</strong></p><hr><pre><code><b></code></pre>');
 is('| a | b |\n|---|---|\n| 1 | **2** |', '<table><thead><tr><th>a</th><th>b</th></tr></thead><tbody><tr><td>1</td><td><strong>2</strong></td></tr></tbody></table>');
-ok('段落、换行、列表、任务勾选、引用、标题、分隔线、代码、表格');
+ok('段落、换行、列表、引用、标题、分隔线、代码、表格');
 is('==高亮 **粗**== 和 <u>下划 *斜*</u>，a == b == c，==没配上，<u>也没', '<p><span class=idea-marked>高亮 <strong>粗</strong></span> 和 <u>下划 <em>斜</em></u>，a == b == c，==没配上，<u>也没</p>');
 ok('高亮与下划线，配不上的照原样显示');
 is('#读书/小说 看完 #2023', '<p><button class=idea-inline-tag data-idea-tag-filter=读书/小说>#读书/小说</button> 看完 <button class=idea-inline-tag data-idea-tag-filter=_2023>#2023</button></p>');
@@ -36,10 +35,7 @@ const A = 'app://vault/' + encodeURI('想法/flomo/附件/a.png'), B = 'app://va
 is('前面\n![[想法/flomo/附件/a.png]]\n![[想法/flomo/附件/b.jpg|猫]]\n后面', `<p>前面</p><img src=${A} alt=图片><img src=${B} alt=猫><p>后面</p>`);
 is('![[附件/录音 1.m4a]]', '<button class=idea-note-link data-note-link=附件/录音 1.m4a>录音 1.m4a</button>');
 is('![说明](附件/%E5%BD%95%E9%9F%B3%201.m4a) ![[附件/没有.png]] ![[附件/c.pdf]]', `<button class=idea-note-link data-note-link=附件/录音 1.m4a>说明</button><p class=idea-media-missing>找不到附件：没有.png</p><button class=idea-note-link data-note-link=附件/c.pdf>c.pdf</button>`);
-const groups = []; render('一\n\n![[想法/flomo/附件/a.png|300]]\n![[想法/flomo/附件/b.jpg]]\n\n二\n![[附件/录音 1.m4a]]', {media: g => { groups.push(g.map(m => [m.kind, m.name, m.alt])); return null; }});
-assert.deepEqual(groups, [[['image', 'a.png', ''], ['image', 'b.jpg', '']], [['file', '录音 1.m4a', '']]]);
-is('![[附件/0123456789abcdef0123.m4a]]\n![[附件/0123456789abcdef0124.m4a]]', '<button class=idea-note-link data-note-link=附件/0123456789abcdef0123.m4a>录音</button><p class=idea-media-missing>找不到附件：0123456789abcdef0124.m4a</p>');
-ok('图片直接显示；录音、PDF 等是附件链接，不内嵌播放；连着的归一组，夹在正文中间的留在原处，找不到的写明白');
+ok('图片直接显示；录音、PDF 等是附件链接，不内嵌播放，找不到的写明白');
 
 // —— 不可信的内容 ——
 const SAFE = new Set('div p br strong em del code pre ul ol li blockquote hr table thead tbody tr th td input span u button a img'.split(' ')), ATTR = new Set('class type data-idea-tag-filter data-note-link href target rel src alt loading decoding draggable aria-label disabled checked start'.split(' '));

@@ -1,11 +1,10 @@
-// 改想法正文、置顶、新想法的属性、草稿，和列表的局部更新：
+// 改想法正文、置顶、新想法的属性、草稿：
 //   1. 文末连着的附件收起来再接回，一个字节不变；夹在中间的留在正文里；
 //   2. 改正文只动正文：文件名、别的属性、CRLF、首尾空白原样；标签跟着正文加减，只写在属性里的不动；
 //   3. 打开以后别处改过、笔记不在了、写到一半出错：都不覆盖、不留半截；
 //   4. 置顶写 pinned: true，取消时删掉这个键；没有新属性的想法不多出任何键；
 //   5. 新想法写 untitled: true 和带时刻的 created；
-//   6. 草稿存在本机存储里，跟着改名走，笔记删了还在；
-//   7. 列表只重建变了的卡片，正在改的那张不动。
+//   6. 草稿存在本机存储里，跟着改名走，笔记删了还在。
 import assert from 'node:assert/strict';
 import {sandboxFiles, TODAY, NOW} from '../tools/sandbox-spec.mjs';
 import {memVault} from './mem-vault.mjs';
@@ -15,10 +14,8 @@ import {buildModel} from '../src/data/model.ts';
 import {createPersist} from '../src/data/persist.ts';
 import {bodyOf} from '../src/data/frontmatter.ts';
 import {bodyTags, editIdea, joinTail, splitTail, syncTags, undoEdit} from '../src/data/idea-edit.ts';
-import {createDoubts} from '../src/data/doubts.ts';
 import {createDrafts, DRAFTS_KEY} from '../src/data/idea-drafts.ts';
 import {stampOf} from '../src/data/dates.ts';
-import {syncList} from '../src/ui/keyed.ts';
 
 const img = n => `![[想法/flomo/附件/${n}.png]]`, P = '想法/a.md';
 {
@@ -101,17 +98,6 @@ const load = async files => { const v = memVault(files), index = new Index(v.sou
   assert.equal(createDrafts({load: () => null, save() { throw new Error('满了'); }}).set(P, x), false, '存不下要说出来');
   console.log('✓ 草稿：重开还在，跟着笔记和文件夹改名，坏数据跳过，存不下会告诉界面');
 }
-{
-  const box = doc.createElement('div'), item = (key, sig = '') => ({key, sig, node: () => { const n = doc.createElement('p'); n.textContent = key + sig; return n; }}), text = () => box.childNodes.map(n => n.textContent).join(' ');
-  box.append(doc.createElement('b')); assert.equal(syncList(box, ['a', 'b', 'c', 'd'].map(k => item(k))), 4); assert.equal(text(), 'a b c d'); const [a, b, c, d] = box.childNodes;
-  assert.equal(syncList(box, [item('a'), item('b', '2'), item('c'), item('d')]), 1); assert.equal(text(), 'a b2 c d'); assert(box.childNodes[0] === a && box.childNodes[2] === c && box.childNodes[1] !== b);
-  assert.equal(syncList(box, [item('d'), item('new'), item('a')]), 1); assert.equal(text(), 'd new a'); assert(box.childNodes[0] === d && box.childNodes[2] === a);
-  // 正在改的那张：内容变了也不重建，次序变了也不把它拿下来
-  let taken = 0; const {insertBefore, append} = box; box.insertBefore = (n, at) => { if (n === d) taken++; return insertBefore.call(box, n, at); }; box.append = (...n) => { if (n.includes(d)) taken++; return append.apply(box, n); };
-  assert.equal(syncList(box, [item('new'), item('a'), item('d', '变了')], new Set(['d'])), 0); assert.equal(text(), 'new a d'); assert.equal(syncList(box, [item('d', '又变了'), item('a', '3'), item('new')], new Set(['d'])), 1); assert.equal(text(), 'd a3 new'); assert(box.childNodes[0] === d); assert.equal(taken, 0, '正在打字的卡片被拿下来重插了');
-  console.log('✓ 列表：只重建变了的卡片，正在改的那张既不重建也不挪动');
-}
-
 // —— 真的经过 lower.ts 的写回队伍：索引的回声、排队中的别的改动、写回失败 ——
 {
   const {HOST} = await import('../src/host.ts'), {createLower} = await import('../src/pages/lower.ts'), {thoughtShell} = await import('../src/pages/thought.ts');
@@ -138,15 +124,5 @@ const load = async files => { const v = memVault(files), index = new Index(v.sou
   const r = await lower.editIdea(P, '我的', '#新的 我的'); assert.deepEqual(idea(P).tags, ['属性里的', '新的']); assert.equal((await lower.undoEdit(P, r.undo)).state, 'saved'); assert.deepEqual([idea(P).body, idea(P).tags], ['我的', ['属性里的']]); await lower.settle(); assert.deepEqual(fm(P).tags, ['属性里的']);
   { const real = subs.splice(0); await lower.editIdea(P, '我的', '慢通知'); subs.push(...real); await tell('想法/b.md'); lower.model(); assert.equal(idea(P).body, '慢通知'); await tell(P); await lower.editIdea(P, '慢通知', '我的'); }
   assert.equal(v.files.has('想法/我的.md'), false); console.log('✓ 写回队伍：和别的改动、索引的回声、写回失败碰到一起，两边都不丢');
-
-  // 没有标题的想法，在别处也用第一句话称呼；记一笔写的属性
-  const {createMapSearch, mapShell, searchShell} = await import('../src/ui/map-search.ts'), {createCapture, captureShell} = await import('../src/ui/capture.ts'), {createProjectPlus} = await import('../src/ui/project-plus.ts'), {h} = await import('../src/draw/dom.ts');
-  const U = '想法/flomo/2026/2026-01-02 030405 今天.md'; v.files.set(U, '---\nuntitled: true\ncreated: "2026-01-02 03:04:05"\n---\n今天晴得很好。后面还有\n'); await tell(U); lower.model();
-  const toggle = doc.createElement('button'); toggle.id = 'capture-toggle'; root.append(mapShell(), searchShell(), captureShell(), toggle); Object.assign(view, {lower, registerDocEvent() {}, ui: {}, registerDomEvent(el, type, fn, opts) { el.addEventListener(type, fn, opts); }}); const plugin = {...view.plugin, doubts: createDoubts({load: () => null, save() {}}, writer), clock: () => ({date: TODAY, time: NOW, seconds: '07'})};
-  createMapSearch({view, plugin}).showSearch(); const search = q => { const el = root.querySelector('#global-query'); el.value = q; el.dispatchEvent(new Event('input', {bubbles: true})); return root.querySelectorAll('.search-result').map(b => b.textContent); };
-  assert.deepEqual(search('晴得'), ['今天晴得很好']); assert.deepEqual(search('030405'), [], '搜索里露出了文件名');
-  createProjectPlus(view); const p = d.projects[0]; p.ideaIds = [U]; const chips = h('div', null, HOST.projectIdeaChips(p, d, (act, id, label, aria) => h('button', {'aria-label': aria}, label))); assert.match(chips.textContent, /“今天晴得很好”/); assert(!chips.textContent.includes('030405'));
-  await createCapture({view, plugin}).save('idea', '忽然想到 #灵感 一件事'); const made = [...v.files.keys()].find(k => k.startsWith('想法/忽然想到')); assert.equal(made, '想法/忽然想到 一件事.md'); assert.deepEqual(fm(made), {stage: 'seed', created: `${TODAY} ${NOW}:07`, untitled: true, tags: ['灵感']});
-  console.log('✓ 搜索、项目里的想法用第一句话称呼；“记一笔”记的想法没有标题、带时刻');
   await lower.close(); HOST.detach();
 }

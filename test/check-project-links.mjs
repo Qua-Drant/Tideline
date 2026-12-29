@@ -1,11 +1,11 @@
 // 项目页改关联和里程碑：只增减动过的那一条，认不出的链接、别名、纯文本、手写的属性都留在原处，5 秒内撤销恢复原样；
-// 别处同时在改笔记、索引正好前进时，刚做的改动也不丢（docs/ARCHITECTURE.md 的 ADR 1：先 lower.touch() 再 render()）。
+// 别处同时在改笔记、索引正好前进时，刚做的改动也不丢（docs/ARCHITECTURE.md 的 ADR 1：先 lower.touch() 再 render()）；改完不用等别的操作就写，正在写时又改的接着写。
 //   node test/check-project-links.mjs
 import assert from 'node:assert/strict';
 import YAML from 'yaml';
 import {NOW, sandboxFiles, TODAY} from '../tools/sandbox-spec.mjs';
 import {memVault, split} from './mem-vault.mjs';
-import {Index, open, quiet} from './idea-page.mjs';
+import {Index, open, quiet, sleep} from './idea-page.mjs';
 import {buildModel} from '../src/data/model.ts';
 import {createPersist} from '../src/data/persist.ts';
 
@@ -76,4 +76,13 @@ console.log('✓ 两篇里有一篇没写成：重试时不写重，单个字符
   await p.race(() => p.link('lit', LIT)); assert.ok(has(P, 'literature', '边界误差的稳健评价') && has(LIT, 'projects', '论文修改')); await p.race(() => p.click(`[data-plit-unlink="${LIT}"]`)); assert.ok(!has(P, 'literature', '边界误差的稳健评价') && !has(LIT, 'projects', '论文修改'));
   await p.race(() => p.link('idea', IDEA)); assert.ok(has(P, 'ideas', '把失败样本排成一页')); await p.race(() => p.click(`[data-pidea-unlink="${IDEA}"]`)); assert.ok(!has(P, 'ideas', '把失败样本排成一页'));
   await p.close(); console.log('✓ 别处同时在改笔记：里程碑和关联的改动、撤销都写进去');
+}
+
+// —— 四、改完自己就写 ——
+{ // 上面每一步都由 settle() 催着写，它自己会标记“改过”；这里不催，只等页面自己写
+  const p = await project(files()), has = t => p.fm(P, 'milestones').some(m => m.title === t), until = async (f, what) => { for (let i = 0; i < 400; i++) { if (f()) return; await sleep(5); } assert.fail('等不到：' + what); }; let go;
+  p.breaks('frontmatter', path => path === P && !go && new Promise(r => { go = () => r(false); }));
+  p.add('丁站'); await until(() => go, '改完就开始写'); p.add('戊站'); await sleep(250); assert.ok(!has('丁站') && !has('戊站')); go(); // 第二次改动的写回时间到了，第一次还没写完
+  await until(() => has('戊站'), '正在写时又改的，写完接着写'); assert.ok(has('丁站'));
+  await p.close(); console.log('✓ 里程碑改完自己就写进笔记，正在写时又改的写完接着写');
 }

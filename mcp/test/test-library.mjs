@@ -10,8 +10,8 @@ const {check, done} = suite('test-library');
 const D = '2026-10-29';
 const LIMIT = 8000;
 const chars = s => [...s].length;
-/** Characters of every string in a result, object keys left out. */
-const textSize = v => typeof v === 'string' ? chars(v) : v && typeof v === 'object' ? Object.values(v).reduce((n, x) => n + textSize(x), 0) : 0;
+/** Length of a result as the server sends it. */
+const sent = v => JSON.stringify(v, null, 2).length;
 
 const BOOK = '书籍/星空漫谈.md';
 const chapter = n => `第${n}章的句子🌌，`.repeat(750);
@@ -77,20 +77,24 @@ await check('读 5.4 万字的书：默认只给结论、笔记和目录；分�
   assert.ok((await svc.getLibraryItem({id: '星空漫谈', offset: ch.offset, limit: 50})).text.startsWith('## 第5章\n'));
   const first = await svc.getLibraryItem({id: '星空漫谈', offset: 0});
   assert.deepEqual([first.returned_chars, first.total_chars, first.truncated, first.next_offset], [LIMIT, chars(body), true, LIMIT]);
-  assert.equal((await svc.getLibraryItem({id: '星空漫谈', section: '摘要'})).text, '摘要正文暗记');
+  assert.equal((await svc.getLibraryItem({id: '星空漫谈.md', section: '摘要'})).text, '摘要正文暗记');
   await expectCode(svc.getLibraryItem({id: '星空漫谈', section: '没有这节'}), 'NOT_FOUND');
   await expectCode(svc.getLibraryItem({id: '星空漫谈', offset: chars(body) + 1}), 'INVALID_ARGUMENTS');
 
   // Every part over-long at once: no headings at all, thousands of authors, hundreds of chapters and keywords
   writeVaultFile(env.vaultDir, '书籍/整段.md', `---\nstage: want\n---\n${'字'.repeat(54000)}`);
-  writeVaultFile(env.vaultDir, '书籍/处处超长.md', `---\nauthors: "${'某作者、'.repeat(3000)}"\ntype: ${'类'.repeat(900)}\nkeywords: [${Array.from({length: 900}, (_, i) => `关键词${i}`)}]\nprojects: [${Array.from({length: 900}, (_, i) => `没有的项目${i}`)}]\n---\n${'结'.repeat(5000)}\n\n## 笔记\n${'记'.repeat(30000)}\n${Array.from({length: 900}, (_, i) => `## 第${i}回\n`).join('')}`);
-  for (const id of ['整段', '处处超长']) {
+  writeVaultFile(env.vaultDir, '书籍/处处超长.md', `---\nauthors: "${'某作者、'.repeat(3000)}"\ntype: ${'类'.repeat(900)}\nkeywords: [${Array.from({length: 900}, (_, i) => `关键词${i}`)}]\nprojects: [${Array.from({length: 900}, (_, i) => `没有的项目${i}`)}]\n---\n${'结'.repeat(5000)}\n\n## 笔记\n${'记'.repeat(30000)}\n${Array.from({length: 900}, (_, i) => `## 第${i}回${'题'.repeat(90)}\n`).join('')}`);
+  // Parts that cost little text but much JSON: blank and one-letter headings, blank keywords, quotes and line breaks
+  writeVaultFile(env.vaultDir, '书籍/碎.md', `---\nkeywords: [${'"", '.repeat(2000)}a]\n---\n${'"'.repeat(1500)}\n\n## 笔记\n${'"\n'.repeat(5000)}\n${'## \n'.repeat(2000)}${'## b\n'.repeat(1400)}`);
+  for (const id of ['整段', '处处超长', '碎']) {
     const r = await svc.getLibraryItem({id});
-    assert.ok(textSize(r) <= LIMIT, `${id}: ${textSize(r)} characters`);
-    assert.equal(r.truncated, true);
-    assert.ok(textSize(await svc.getLibraryItem({id, offset: 0})) <= LIMIT + 100);
+    assert.ok(sent(r) <= LIMIT, `${id}: ${sent(r)} characters`);
+    assert.ok(r.truncated && r.outline.length <= 50 && r.outline.every(x => x.title));
+    const missing = await expectCode(svc.getLibraryItem({id, section: '没有这节'}), 'NOT_FOUND');
+    assert.ok(sent(missing.details) <= LIMIT);
   }
   assert.deepEqual((await svc.getLibraryItem({id: '处处超长'})).clipped_fields, ['authors', 'type', 'keywords', 'projects']);
+  assert.deepEqual((await svc.listLibrary({query: '碎'})).items.map(x => [x.keywords, x.clipped_fields]), [[['a'], undefined]]);
 });
 
 await check('局部写：5.4 万字正文、注释、引号、CRLF 都不动，只多出要写的那几行；撤销后逐字节还原', async env => {
@@ -133,12 +137,17 @@ await check('局部写：5.4 万字正文、注释、引号、CRLF 都不动，�
 await check('写不了的：整篇正文、改名、新建、越级标题、没关的代码块、不对的阶段，一个字节都不写', async env => {
   writeVaultFile(env.vaultDir, BOOK, LONG_BOOK);
   writeVaultFile(env.vaultDir, '书籍/普通文献.md', '---\nstage: want\n---\n');
+  writeVaultFile(env.vaultDir, '书籍/没关.md', '---\nstage: want\n---\n开头。\n```\n没关\n\n## 笔记\n珍贵笔记\n');
+  writeVaultFile(env.vaultDir, '书籍/整段.md', '字'.repeat(54000));
+  writeVaultFile(env.vaultDir, '书籍/长笔记.md', `## 笔记\n${'字'.repeat(54000)}`);
   const svc = makeService(env);
   const before = snapshotTree(env.vaultDir);
   const refuse = (p, code = 'INVALID_ARGUMENTS') => expectCode(svc.updateLibraryItem({id: '星空漫谈', ...p}), code, JSON.stringify(p));
-  for (const p of [{body: 'x'}, {markdown: 'x'}, {title: 'x'}, {authors: 'x'}, {}, {stage: 'skimmed'}, {id: '普通文献', stage: 'done'}, {progress: 101}, {progress: NaN}, {read: '2026-02-30'},
+  for (const p of [{body: 'x'}, {markdown: 'x'}, {title: 'x'}, {authors: 'x'}, {}, {stage: 'skimmed'}, {id: '普通文献', stage: 'done'}, {progress: 101}, {progress: NaN}, {progress: '50'}, {read: '2026-02-30'},
     {conclusion: ' \n'}, {conclusion: '一段\n\n两段'}, {conclusion: '## 摘要'}, {conclusion: '---\nstage: x\n---'}, {conclusion: '字'.repeat(2001)}, {notes: '## 摘要\n覆盖'}, {notes: '```\n没关'}, {notes: ''}, {notes_mode: 'replace'},
     {projects: {add: ['实验设计'], remove: ['实验设计']}}]) await refuse(p);
+  // The "first paragraph" would be the rest of the book: a code block that is never closed, or one endless paragraph
+  for (const p of [{id: '没关'}, {id: '没关', conclusion_mode: 'replace'}, {id: '没关', conclusion: undefined, notes: 'x'}, {id: '整段', conclusion_mode: 'replace'}, {id: '长笔记', conclusion: undefined, notes: 'x', notes_mode: 'replace'}]) await refuse({conclusion: '结论。', ...p}, 'INVALID_OPERATION');
   await refuse({id: '没有这本书', stage: 'done'}, 'NOT_FOUND');
   await refuse({stage: 'done', projects: {add: ['没有这个项目']}}, 'NOT_FOUND');
   await refuse({id: '任务/主任务.md', stage: 'done'}, 'DIRECTORY_NOT_ALLOWED');
@@ -178,6 +187,14 @@ await check('项目关联：文献两边一起改，书籍只改自己；没有�
   // A list that ends up empty goes away as a whole, also when it comes first
   await svc.updateLibraryItem({id: '另一本', projects: {remove: ['新项目']}});
   assert.equal(file('书籍/另一本.md'), '---\n# 注释\ntags: [a,  b]\n---\n');
+  // Comment lines stay when the property below them goes; a # line inside a block of text is not a comment
+  const noted = "---\n# 顶部说明\n\nfavorite: true\nabstract: |\n  第一行\n  # 不是注释\n# 读完\nread: |\n  2026\n  # 也不是注释\ntags: [a,  b]\nstage: want\n# 尾注\n---\n";
+  writeVaultFile(env.vaultDir, '书籍/另一本.md', noted);
+  await svc.updateLibraryItem({id: '另一本', favorite: false, read: null, stage: 'reading'});
+  assert.equal(file('书籍/另一本.md'), noted.replace('favorite: true\n', '').replace('read: |\n  2026\n  # 也不是注释\n', '').replace('want', 'reading'));
+  writeVaultFile(env.vaultDir, '书籍/另一本.md', '---\n# 顶部说明\nfavorite: true\n---\n');
+  await svc.updateLibraryItem({id: '另一本', favorite: false});
+  assert.equal(file('书籍/另一本.md'), '---\n# 顶部说明\n---\n');
   // Adding again restores the missing side only (a Zotero re-import may drop the property in the literature note)
   writeVaultFile(env.vaultDir, '项目/新项目.md', '---\nstatus: active\nliterature:\n  - "[[smith2024]]"\n---\n');
   assert.deepEqual((await svc.updateLibraryItem({id: 'smith2024', projects: {add: ['新项目']}})).affectedPaths, ['Zotero/smith2024.md']);
@@ -200,16 +217,22 @@ await check('Zotero：导入的属性、摘要、标注和模板标记原样留�
   await svc.updateLibraryItem({id: 'smith2024', conclusion: '改过的结论。', conclusion_mode: 'replace', notes: '重写。', notes_mode: 'replace'});
   assert.equal(now(), want.replace('我的结论。', '改过的结论。').replace('手写笔记。\n\n补一条。', '重写。'));
   const kept = snapshotTree(env.vaultDir);
-  await expectCode(svc.updateLibraryItem({id: 'smith2024', notes: '### Annotations\n- 假标注'}), 'INVALID_OPERATION', 'annotations heading');
-  for (const p of [{conclusion: '> 引用'}, {conclusion: 'Abstract: x'}, {notes: '%% end notes %%'}]) await expectCode(svc.updateLibraryItem({id: 'smith2024', ...p}), 'INVALID_ARGUMENTS', JSON.stringify(p));
+  // A template heading in the notes would hide them from the next read
+  for (const p of [{conclusion: '> 引用'}, {conclusion: 'Abstract: x'}, {notes: '%% end notes %%'}, {notes: '### Annotations\n- 假标注'}, {notes: '想法\n#### **摘要**\nx'}]) await expectCode(svc.updateLibraryItem({id: 'smith2024', ...p}), 'INVALID_ARGUMENTS', JSON.stringify(p));
   assert.deepEqual(snapshotTree(env.vaultDir), kept);
 
   // Text the template puts under ## 笔记, a citation as first paragraph, and "# Annotations" open to the end of the note
   const head = ZOTERO.split('> [!info]')[0];
-  writeVaultFile(env.vaultDir, rel, `${head}Smith, J. (2024). Deep Sea Navigation.\n\n## 笔记\n[p. 3](zotero://open-pdf/library/items/ABCD1234)\n`);
-  await expectCode(svc.updateLibraryItem({id: 'smith2024', notes: 'x', notes_mode: 'replace'}), 'INVALID_OPERATION', 'template text under notes');
-  await svc.updateLibraryItem({id: 'smith2024', conclusion: '结论。', conclusion_mode: 'replace'});
-  assert.ok(now().includes('---\n结论。\n\nSmith, J. (2024). Deep Sea Navigation.\n'));
+  for (const mine of ['[p. 3](zotero://open-pdf/library/items/ABCD1234)', '%%\n模板\n%%\n我的', '我的 %% 模板 %%']) {
+    writeVaultFile(env.vaultDir, rel, `${head}## 笔记\n${mine}\n`);
+    await expectCode(svc.updateLibraryItem({id: 'smith2024', notes: 'x', notes_mode: 'replace'}), 'INVALID_OPERATION', mine);
+  }
+  for (const top of ['Smith, J. (2024). Deep Sea Navigation.', '```dataview\nTABLE x\n\n```', '![[cover.png]]', '图\n![](cover.png)']) {
+    writeVaultFile(env.vaultDir, rel, `${head}${top}\n\n## Abstract\nx\n`);
+    await svc.updateLibraryItem({id: 'smith2024', conclusion: '**核心结论**：第一版。'});
+    await svc.updateLibraryItem({id: 'smith2024', conclusion: '结论。', conclusion_mode: 'replace'});
+    assert.equal(now(), `${head}结论。\n\n${top}\n\n## Abstract\nx\n`);
+  }
   writeVaultFile(env.vaultDir, rel, `${head}# Annotations\n- "Only highlight"\n`);
   await svc.updateLibraryItem({id: 'smith2024', notes: '笔记。'});
   assert.equal(now(), `${head}## 笔记\n笔记。\n\n# Annotations\n- "Only highlight"\n`);

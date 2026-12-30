@@ -164,12 +164,12 @@ node /absolute/path/to/Tideline/mcp/dist/tideline-mcp.mjs --vault /path/to/your-
 #### 文献与书籍 `list_library` / `get_library_item` / `update_library_item`
 - 范围是 `文献/`、`--zotero-folders` 里的笔记（`kind: literature`）和 `书籍/`（`kind: book`）。`id` 可以是相对路径、文件名、标题或 citekey；书和文献同名时加 `kind`，或者直接用路径。属性里有 `citekey` 或位于 Zotero 导入目录的文献返回 `source: zotero`。
 - `list_library`：按 `kind`（默认 `all`）、`stage`、`project`、`keyword`、`favorite`、`query`（标题、作者、关键词、citekey、结论）、`limit` 筛选。只返回元数据、字数 `total_chars` 和不超过 160 字的开头结论，**不返回正文，也不搜正文**。
-- `get_library_item`：默认返回元数据、开头结论、`## 笔记`（较长时截短）和二级标题目录（标题、位置、字数）。读 `## 摘要`、`## 要点`、`## 摘录` 或某一章时传 `section`（标题文字），或用 `offset` / `limit` 按位置读；不传 `section` 时位置从正文开头算。**每次最多返回 8,000 字**，同时给出 `total_chars`、`truncated`，没读完时从 `next_offset` 接着读。过长的作者、关键词等会截短，并在 `clipped_fields` 里写明是哪几项。
+- `get_library_item`：默认返回元数据、开头结论、`## 笔记`（较长时截短）和二级标题目录（标题、位置、字数，最多 50 条，没有文字的标题不列），整个回答连字段名在内不超过 8,000 字。读 `## 摘要`、`## 要点`、`## 摘录` 或某一章时传 `section`（标题文字），或用 `offset` / `limit` 按位置读；不传 `section` 时位置从正文开头算。**每次最多返回 8,000 字**，同时给出 `total_chars`、`truncated`，没读完时从 `next_offset` 接着读。过长的作者、关键词等会截短（关键词和项目各最多 50 个），并在 `clipped_fields` 里写明是哪几项。
 - `update_library_item` 只改已有的笔记，不新建、不改名，也不能替换整篇正文（拒收 `body` / `markdown`）：
-  - 属性：`stage`（文献 `inbox / skimmed / to-deep / deep-done / dropped`，书籍 `want / reading / done`）、`read`、`started`、`favorite`、`progress`（0–100）、`keywords`（整组）。改到 `deep-done` 或 `done` 而 `read` 为空时填当天。没改的属性连排版也不变。
+  - 属性：`stage`（文献 `inbox / skimmed / to-deep / deep-done / dropped`，书籍 `want / reading / done`）、`read`、`started`、`favorite`、`progress`（0–100）、`keywords`（整组）。改到 `deep-done` 或 `done` 而 `read` 为空时填当天。没改的属性连排版也不变，属性之间的注释行一直留着。
   - 关联：`projects: {add, remove}` 一条一条增删。**文献两边一起改**：文献的 `projects` 和项目的 `literature`，链接写实际文件名（Zotero 文献通常就是 `[[citekey]]`）；**书籍只改自己的 `projects`**，不在项目里加任何键。
-  - 正文：`conclusion` 是开头第一段（一段话，不超过 2,000 字），`notes` 是 `## 笔记` 这一节（不超过 20,000 字，标题只能用 `###` 及以下；没有这一节就新建）。两者默认追加，传 `conclusion_mode` / `notes_mode: replace` 才替换。
-  - Zotero 文献：标题、作者、年份、标签、摘要、标注等导入的内容和 `%% … %%` 标记一律不动。开头第一段像是导入模板写的时，新结论另起一段放在它前面；`## 笔记` 里有 `zotero://` 链接时不能替换，只能追加。Zotero Integration 重新导入时可能按模板重写整篇笔记，要长期保留的内容请放进它的 `persist` 块。
+  - 正文：`conclusion` 是开头第一段（一段话，不超过 2,000 字），`notes` 是 `## 笔记` 这一节（不超过 20,000 字，标题只能用 `###` 及以下；没有这一节就新建）。两者默认追加，传 `conclusion_mode` / `notes_mode: replace` 才替换。原来的第一段超过 2,000 字、或 `## 笔记` 超过 20,000 字时不能替换，只能追加；笔记里有没关上的代码块时，这两处都不写。
+  - Zotero 文献：标题、作者、年份、标签、摘要、标注等导入的内容和 `%% … %%` 标记一律不动。开头第一段像是导入模板写的时，新结论另起一段放在它前面；`## 笔记` 里有 `zotero://` 链接或 `%%` 注释时不能替换，只能追加；`notes` 里不能用 `摘要`、`Annotations`、`Notes` 这类模板标题。Zotero Integration 重新导入时可能按模板重写整篇笔记，要长期保留的内容请放进它的 `persist` 块。
   - 所有要改的文件先整体检查（`ai.noWrite`、`ai.askRead`、路径、项目是否存在、并发冲突），任一不通过就一个文件都不写；每个被改的文件都有撤销快照。
 
 #### 复盘 `get_review`

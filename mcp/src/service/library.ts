@@ -24,19 +24,36 @@ const KINDS = ['literature', 'book'] as const;
 
 /** The most characters (Unicode code points) of a note one call returns. */
 export const READ_LIMIT = 8000;
-/** How the default view shares them: with every part full, the total still stays under READ_LIMIT. */
-const PART = {title: 200, authors: 300, type: 80, citekey: 100, keywords: 450, projects: 450, conclusion: 900, notes: 4000, outline: 1400};
+/**
+ * The most each part of the default view takes. The whole answer, field names and indentation included, stays within READ_LIMIT, so
+ * parts are measured as they are sent: a line break or a quote counts as two characters, a list entry has a line of its own.
+ */
+const PART = {title: 200, authors: 300, type: 80, citekey: 100, keywords: 600, projects: 600, conclusion: 900, notes: 4000, outline: 3500};
+const LIST_MAX = 50;
+/** What the outline leaves for ## 笔记 when both are long. */
+const NOTES_FIRST = 2000;
 const SUMMARY_LENGTH = 160;
 export const CONCLUSION_MAX = 2000;
 export const NOTES_MAX = 20_000;
 const NOTES_TITLE = '笔记';
 
 const countChars = (s: string): number => s.length - (s.match(/[\uD800-\uDBFF][\uDC00-\uDFFF]/g)?.length ?? 0);
-const clip = (s: string, max: number): string => (countChars(s) <= max ? s : [...s].slice(0, max).join(''));
-/** Leading items that fit in `max` characters together, each at most 120 long. */
+const sentLength = (s: string): number => JSON.stringify(s).length - 2;
+/** The longest start of `s` that takes at most `max` characters when sent. */
+function clip(s: string, max: number): string {
+  if (sentLength(s) <= max) return s;
+  let out = '';
+  let left = max;
+  for (const c of s) {
+    if ((left -= sentLength(c)) < 0) break;
+    out += c;
+  }
+  return out;
+}
+/** Leading entries that fit in `max` characters together with 8 for the indentation, quotes and comma of each. */
 function clipList(list: readonly string[], max: number): string[] {
   let left = max;
-  return list.map(x => clip(x, 120)).filter(x => (left -= countChars(x)) >= 0);
+  return list.slice(0, LIST_MAX).map(x => clip(x, 120)).filter(x => (left -= sentLength(x) + 8) >= 0);
 }
 const invalid = (message: string, details?: Record<string, unknown>) => new TidelineMcpError('INVALID_ARGUMENTS', message, details);
 
@@ -55,7 +72,7 @@ function conclusionOf(item: IndexLibraryItem, body: string): string {
 
 /** Heading names zoteroFields() reads the abstract and the annotations from, at any level. */
 const TEMPLATE_HEADINGS = new Set(['abstract', '摘要', 'summary', 'annotations', 'highlights', 'notes', '摘录', '标注', '批注']);
-const isTemplateHeading = (h: Heading): boolean => TEMPLATE_HEADINGS.has(h.title.replace(/[*_`]/g, '').trim().toLowerCase());
+const isTemplateHeading = (h: Heading): boolean => TEMPLATE_HEADINGS.has(h.title.replace(/[*_`]|#+$/g, '').trim().toLowerCase());
 
 /**
  * The text under the first "## 笔记", up to the next heading of level 1 or 2. In a Zotero note it also ends before anything the
@@ -84,7 +101,7 @@ const notesOf = (item: IndexLibraryItem, body: string): string | null => {
 /** Metadata of one item: links to protected projects are left out and counted, over-long values are cut and named in clipped_fields. */
 function itemMeta(ctx: ServiceBase, item: IndexLibraryItem, body: string) {
   const projects = visibleLinks(ctx, item.path, 'projects');
-  const full = {title: item.title, authors: item.authors, type: item.type, citekey: item.citekey ?? '', keywords: item.keywords, projects: projects.names};
+  const full = {title: item.title, authors: item.authors, type: item.type, citekey: item.citekey ?? '', keywords: item.keywords.filter(k => k.trim()), projects: projects.names};
   const cut = {
     title: clip(full.title, PART.title),
     authors: clip(full.authors, PART.authors),
@@ -118,8 +135,9 @@ function itemMeta(ctx: ServiceBase, item: IndexLibraryItem, body: string) {
 }
 
 function listEntry(ctx: ServiceBase, item: IndexLibraryItem, body: string) {
-  const cut = graphemePrefix(conclusionOf(item, body).replace(/\s+/g, ' '), SUMMARY_LENGTH);
-  return {...itemMeta(ctx, item, body), conclusion: cut.text, conclusion_truncated: cut.truncated};
+  const conclusion = conclusionOf(item, body).replace(/\s+/g, ' ');
+  const {text} = graphemePrefix(clip(conclusion, PART.conclusion), SUMMARY_LENGTH);
+  return {...itemMeta(ctx, item, body), conclusion: text, conclusion_truncated: text !== conclusion};
 }
 
 const readBody = async (ctx: ServiceBase, item: IndexLibraryItem): Promise<string> => bodyOf(await ctx.vault.index.source.read(item.path));
@@ -141,11 +159,11 @@ function resolveItem(ctx: ServiceBase, ref: string, kind?: LibraryKind): IndexLi
   const items = readableItems(ctx, kind);
   const raw = ref.trim();
   const name = /^\[\[[^\]]+\]\]$/.test(raw) ? linkName(raw)! : raw;
-  const ways: ((x: IndexLibraryItem) => boolean)[] = [x => x.path === raw, x => base(x.path) === name, x => x.title === name || x.citekey === name];
+  const ways: ((x: IndexLibraryItem) => boolean)[] = [x => x.path === raw, x => base(x.path) === name || `${base(x.path)}.md` === name, x => x.title === name || x.citekey === name];
   for (const way of ways) {
     const hits = items.filter(way);
     if (hits.length === 1) return hits[0];
-    if (hits.length > 1) throw invalid(`Ambiguous library item "${raw}"; pass its relative path instead.`, {matches: hits.map(x => x.path)});
+    if (hits.length > 1) throw invalid(`Ambiguous library item "${raw}"; pass its relative path instead.`, {matches: hits.slice(0, LIST_MAX).map(x => x.path)});
   }
   const {policy, options} = ctx.vault;
   // Not found. Say so the way the other tools do: unsafe, foreign and protected paths each have their own error
@@ -222,21 +240,22 @@ export interface GetLibraryItemParams {
 
 const GET_KEYS = ['id', 'kind', 'section', 'offset', 'limit'];
 
-/** Second-level headings; a note without any lists its highest level instead. Offsets count characters of the body. */
-function outlineOf(body: string) {
+/** Second-level headings that have a title, as many as fit in `max` characters; a note without any lists its highest level instead. Offsets count characters of the body. */
+function outlineOf(body: string, max: number) {
   const {headings} = listHeadings(body);
-  const level = headings.some(h => h.level === 2) ? 2 : Math.min(...headings.map(h => h.level));
-  const own = headings.filter(h => h.level === level);
-  let left = PART.outline;
+  const titled = headings.filter(h => h.title);
+  const level = titled.some(h => h.level === 2) ? 2 : titled.reduce((m, h) => Math.min(m, h.level), 6);
+  const own = titled.filter(h => h.level === level);
+  let left = max;
   let pos = 0;
   let chars = 0;
   const shown: {title: string; offset: number; chars: number}[] = [];
-  for (const h of own) {
-    const title = clip(h.title, 80);
-    if ((left -= countChars(title)) < 0) break;
+  for (const h of own.slice(0, LIST_MAX)) {
     chars += countChars(body.slice(pos, h.start));
     pos = h.start;
-    shown.push({title, offset: chars, chars: countChars(sectionText(body, headings, h))});
+    const entry = {title: clip(h.title, 80), offset: chars, chars: countChars(sectionText(body, headings, h))};
+    if ((left -= JSON.stringify(entry, null, 2).length + 22) < 0) break; // 22: five lines indented by four more, a comma and a line break
+    shown.push(entry);
   }
   return {outline_level: own.length ? level : null, outline_total: own.length, outline: shown};
 }
@@ -257,7 +276,7 @@ function findSection(item: IndexLibraryItem, body: string, section: string): {te
   if (want === '摘要' && item.abstract) return {text: item.abstract, matches: 1};
   throw new TidelineMcpError('NOT_FOUND', `No section "${clip(want, 80)}" in "${item.path}".`, {
     path: item.path,
-    sections: outlineOf(body).outline.map(x => x.title),
+    sections: outlineOf(body, PART.outline).outline.map(x => x.title),
   });
 }
 
@@ -298,21 +317,27 @@ export async function getLibraryItem(ctx: ServiceBase, params: GetLibraryItemPar
 
   const conclusion = conclusionOf(item, body);
   const notes = notesOf(item, body);
-  const outline = outlineOf(body);
-  const [c, n] = [clip(conclusion, PART.conclusion), notes === null ? null : clip(notes, PART.notes)];
-  const cut = {conclusion: c !== conclusion, notes: n !== notes, outline: outline.outline.length < outline.outline_total};
-  return {
-    mode: 'overview' as const,
-    ...itemMeta(ctx, item, body),
-    truncated: cut.conclusion || cut.notes || cut.outline,
-    conclusion: c,
-    conclusion_truncated: cut.conclusion,
-    notes: n,
-    notes_total_chars: notes === null ? 0 : countChars(notes),
-    notes_truncated: cut.notes,
-    ...outline,
-    outline_truncated: cut.outline,
+  const meta = itemMeta(ctx, item, body);
+  const view = (c: string, n: string | null, outline: ReturnType<typeof outlineOf>) => {
+    const cut = {conclusion: c !== conclusion, notes: n !== notes, outline: outline.outline.length < outline.outline_total};
+    return {
+      mode: 'overview' as const,
+      ...meta,
+      truncated: cut.conclusion || cut.notes || cut.outline,
+      conclusion: c,
+      conclusion_truncated: cut.conclusion,
+      notes: n,
+      notes_total_chars: notes === null ? 0 : countChars(notes),
+      notes_truncated: cut.notes,
+      ...outline,
+      outline_truncated: cut.outline,
+    };
   };
+  // The conclusion first, then the outline, and the notes get what is left (10 are kept back: a flag may turn from true to false)
+  const c = clip(conclusion, PART.conclusion);
+  const room = (outline: ReturnType<typeof outlineOf>) => READ_LIMIT - 10 - JSON.stringify(view(c, '', outline), null, 2).length;
+  const outline = outlineOf(body, Math.min(PART.outline, room(outlineOf(body, 0)) - Math.min(sentLength(notes ?? ''), NOTES_FIRST)));
+  return view(c, notes === null ? null : clip(notes, Math.min(PART.notes, room(outline))), outline);
 }
 
 // =========================================================================
@@ -364,11 +389,14 @@ function checkConclusion(value: string): string {
 }
 
 /**
- * Whether the first paragraph of a Zotero note may come from the import template: it starts like one, or has a zotero:// link,
- * a %% comment, an inline field, a bold label, a list, a table or HTML, or reads like a citation or the abstract of this item.
+ * Whether the first paragraph of a Zotero note may come from the import template: it starts like one, or has a zotero:// link, a %%
+ * comment, an inline field, a bold label (other than one for a conclusion), an embed, a code block, a list, a table or HTML, or reads
+ * like a citation or the abstract of this item.
  */
-function maybeTemplateText(text: string, z: ReturnType<typeof zoteroFields>): boolean {
-  if (NOT_A_CONCLUSION.test(text) || /zotero:\/\/|%%|::/.test(text) || /^(?:[-*+]\s|\||<)/.test(text) || /^\s*(?:\*\*|__)[^*_\n]{1,40}(?:[:：](?:\*\*|__)|(?:\*\*|__)\s*[:：])/m.test(text)) return true;
+function maybeTemplateText(paragraph: string, z: ReturnType<typeof zoteroFields>): boolean {
+  const text = paragraph.trim();
+  if (NOT_A_CONCLUSION.test(text) || /zotero:\/\/|%%|::/.test(text) || /^(?:[-*+]\s|\||<)/.test(text) || /^[ \t]*(?:`{3}|~{3}|!\[)/m.test(text)) return true;
+  if (/^\s*(?:\*\*|__)(?![^*_\n]*(?:结论|conclusion))[^*_\n]{1,40}(?:[:：](?:\*\*|__)|(?:\*\*|__)\s*[:：])/im.test(text)) return true;
   const flat = (s: string) => s.replace(/\s+/g, ' ').trim();
   const t = flat(text);
   if (z.title && t.includes(flat(z.title)) && ((z.year && t.includes(String(z.year))) || (z.citekey && t.includes(z.citekey)))) return true;
@@ -378,23 +406,28 @@ function maybeTemplateText(text: string, z: ReturnType<typeof zoteroFields>): bo
 
 type Placement = 'inserted' | 'appended' | 'replaced';
 
+/** Text longer than a call may write is not replaced: a book kept in one paragraph, or all under ## 笔记, would be gone. */
+function assertReplaceable(old: string, max: number, part: 'conclusion' | 'notes'): void {
+  const n = countChars(old);
+  if (n > max) throw new TidelineMcpError('INVALID_OPERATION', `The present ${part} text is ${n} characters long and is only replaced up to ${max}; use ${part}_mode "append", or divide it in Obsidian first.`);
+}
+
 /** Writes the conclusion: the first paragraph, or a new one before it when the first paragraph may belong to the Zotero template. */
 function writeConclusion(body: string, text: string, eol: string, mode: WriteMode, keepFirst: (paragraph: string) => boolean): {body: string; how: Placement} {
   const p = firstParagraph(body);
   if (!p || keepFirst(body.slice(p.start, p.end))) return {body: insertBlock(body, p?.start ?? 0, text, eol), how: 'inserted'};
   const block = text.replace(/\n/g, eol);
   if (mode === 'append') return {body: body.slice(0, p.end) + eol + block + body.slice(p.end), how: 'appended'};
+  assertReplaceable(body.slice(p.start, p.end), CONCLUSION_MAX, 'conclusion');
   return {body: body.slice(0, p.start) + block + body.slice(p.end), how: 'replaced'};
 }
 
 /** Writes under ## 笔记, adding the section when the note has none. */
 function writeNotes(body: string, text: string, eol: string, mode: WriteMode, zotero: boolean): {body: string; how: Placement} {
-  const {headings, openFence} = listHeadings(body);
-  if (openFence) throw new TidelineMcpError('INVALID_OPERATION', 'The note ends inside a code block that is not closed; close it in Obsidian first.');
   const region = notesRegion(body, zotero);
   if (!region) {
     // Under an open "# Annotations" a new ## 笔记 would be read as one more annotation, so it goes before that heading (and its persist marker)
-    const lastTop = zotero ? headings.filter(h => h.level === 1).at(-1) : undefined;
+    const lastTop = zotero ? listHeadings(body).headings.filter(h => h.level === 1).at(-1) : undefined;
     let at = body.length;
     if (lastTop && isTemplateHeading(lastTop)) {
       at = lastTop.start;
@@ -407,9 +440,10 @@ function writeNotes(body: string, text: string, eol: string, mode: WriteMode, zo
   if (!old.trim()) return {body: insertBlock(body, region.from, text, eol, true), how: 'inserted'};
   const block = text.replace(/\n/g, eol);
   if (mode === 'append') return {body: body.slice(0, end) + eol + eol + block + body.slice(end), how: 'appended'};
-  if (zotero && /zotero:\/\//.test(old)) {
-    throw new TidelineMcpError('INVALID_OPERATION', `"## ${NOTES_TITLE}" holds zotero:// links from the import template; use notes_mode "append".`);
+  if (zotero && /zotero:\/\/|%%/.test(old)) {
+    throw new TidelineMcpError('INVALID_OPERATION', `"## ${NOTES_TITLE}" holds zotero:// links or %% comments, which may come from the import template; use notes_mode "append".`);
   }
+  assertReplaceable(old, NOTES_MAX, 'notes');
   const start = region.from + /^(?:[ \t]*\r?\n)*/.exec(old)![0].length;
   return {body: body.slice(0, start) + block + body.slice(end), how: 'replaced'};
 }
@@ -448,7 +482,7 @@ export async function updateLibraryItem(ctx: ServiceBase, params: UpdateLibraryI
   }
   if (params.read) assertValidDate(params.read, 'read');
   if (params.started) assertValidDate(params.started, 'started');
-  if (params.progress !== undefined && params.progress !== null && !(params.progress >= 0 && params.progress <= 100)) {
+  if (params.progress !== undefined && params.progress !== null && !(Number.isFinite(params.progress) && params.progress >= 0 && params.progress <= 100)) {
     throw invalid('progress must be a number from 0 to 100.');
   }
   if (CHANGE_KEYS.every(k => params[k] === undefined)) throw invalid(`Nothing to update: pass at least one of ${CHANGE_KEYS.join(', ')}.`);
@@ -473,6 +507,9 @@ export async function updateLibraryItem(ctx: ServiceBase, params: UpdateLibraryI
     const zotero = item.source === 'zotero';
     if (zotero && conclusion !== null && NOT_A_CONCLUSION.test(conclusion)) {
       throw invalid('In a Zotero note a paragraph that starts with >, Abstract, Annotations or Highlights is read as template text; word the conclusion differently.');
+    }
+    if (zotero && notes !== null && listHeadings(notes).headings.some(isTemplateHeading)) {
+      throw invalid(`In a Zotero note the headings ${[...TEMPLATE_HEADINGS].join(', ')} belong to the import template; use another heading in notes.`);
     }
     if (zotero && [conclusion, notes].some(t => t?.includes('%%'))) throw invalid('%% marks the parts the Zotero template manages; leave it out.');
     const before = listEntry(ctx, item, await readBody(ctx, item));
@@ -523,6 +560,8 @@ export async function updateLibraryItem(ctx: ServiceBase, params: UpdateLibraryI
     const written: {conclusion?: Placement; notes?: Placement} = {};
     const editBody = (fn: (body: string, eol: string) => {body: string; how: Placement}, part: 'conclusion' | 'notes') => writer.body(path, text => {
       const {fm, body} = splitFm(text);
+      // Such a block runs to the end of the note, so the first paragraph and ## 笔记 would too
+      if (listHeadings(body).openFence) throw new TidelineMcpError('INVALID_OPERATION', 'The note has a code block that is not closed; close it in Obsidian first.', {path});
       const res = fn(body, detectEol(text));
       written[part] = res.how;
       return fm + res.body;

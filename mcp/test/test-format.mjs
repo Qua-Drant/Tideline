@@ -257,6 +257,54 @@ await check('清空属性：上方、顶部和列表尾的注释各留一份，�
   assert.equal(nested.text, '---\neffort:\n  甲: 1\n  # 乙的说明\n  丙: 3\n---\n');
 });
 
+/** [calls, properties, the same properties afterwards]: only the value changes, comments below the old one stay, once. */
+const setFocus = (s, id) => s.setTodayFocus({id, focus: 1, date: '2026-10-29'});
+const setTags = (s, id) => s.updateTask({id, tags: ['新']});
+const REPLACED = {
+  空键: [[setFocus], 'focus:\n# 说明\nscheduled: 2026-10-29\n', 'focus: 1\n# 说明\nscheduled: 2026-10-29\n'],
+  '空键，先改过别的键': [[(s, id) => s.updateTask({id, priority: 'low'}), setFocus], 'priority: high\nfocus:\n# 说明\n\n# 日期\nscheduled: 2026-10-29\n', 'priority: low\nfocus: 1\n# 说明\n\n# 日期\nscheduled: 2026-10-29\n'],
+  空的末键: [[setFocus], 'scheduled: 2026-10-29\nfocus:\n# 说明\n', 'scheduled: 2026-10-29\nfocus: 1\n\n# 说明\n'],
+  '列表尾和下一个键上方的注释挨着': [[setTags], 'tags:\n  - 甲\n  # 列表尾\n# 清单\nlist: 研究\n', 'tags:\n  - 新\n# 列表尾\n# 清单\nlist: 研究\n'],
+  '列表里的文字块，# 行是正文': [[setTags], 'tags:\n  - |-\n    甲\n    # 正文\n  # 列表尾\nnote: |\n  乙\n  # 正文\n', 'tags:\n  - 新\n# 列表尾\nnote: |\n  乙\n  # 正文\n'],
+};
+await check('换掉属性的值：旧值下面的注释各留一份，文字块里的 # 行不当成注释（LF / CRLF / 文末没有换行）', async env => {
+  const {service} = runtime(env);
+  const rel = '任务/带注释.md';
+  for (const [label, [calls, props, want]] of Object.entries(REPLACED)) for (const [eol, body] of [['\n', '\n正文\n'], ['\r\n', '\n# 正文'], ['\r\n', '']]) {
+    const note = (p, rest) => `---\n${p}---${rest}`.replace(/\n/g, eol);
+    writeVaultFile(env.vaultDir, rel, note(props, body));
+    for (const call of calls) await call(service, '带注释');
+    assert.equal(readVaultFile(env.vaultDir, rel), note(want, body || '\n'), label);
+  }
+  // The first link under an empty key, and one entry of a nested mapping
+  writeVaultFile(env.vaultDir, '项目/带注释.md', '---\ngoals:\n# 说明\nstatus: active\n---\n');
+  await service.upsertGoal({id: '年度研究目标', projects: {add: ['带注释']}});
+  assert.equal(readVaultFile(env.vaultDir, '项目/带注释.md'), '---\ngoals:\n  - "[[年度研究目标]]"\n# 说明\nstatus: active\n---\n');
+  const nested = updateFrontmatterAst('---\neffort:\n  甲:\n  # 乙的说明\n  乙: 2\n---\n', fm => { fm.effort.甲 = 1; });
+  assert.equal(nested.text, '---\neffort:\n  甲: 1\n  # 乙的说明\n  乙: 2\n---\n');
+});
+
+await check('清空日程的时间和描述：首键、中间键、末键四周的注释各留一份，单引号和别的日程不变', async env => {
+  const {service} = runtime(env);
+  const rel = '潮线/日程.md';
+  const FIELDS = {date: ["date: '2026-10-29'"], title: ["title: '组会'"], time: ["time: '09:30' # 行内"], description: ['description: |', '  讨论', '  # 正文']};
+  for (const order of ['time date description title', 'date time title description', 'description title date time']) for (const eol of ['\n', '\r\n']) {
+    const entry = keys => keys.flatMap((k, i) => [...(i ? [`# ${k} 上方`] : []), ...(FIELDS[k] || [])]).concat('# 条目尾');
+    const file = lines => ['---', '# 顶部', 'events:', '  # 条目前', ...lines.map((l, i) => (i ? '    ' : '  - ') + l), "  - date: '2026-10-30'", '    # 别的说明', "    title: '次日'", '---', '说明。', ''].join(eol);
+    writeVaultFile(env.vaultDir, rel, file(entry(order.split(' '))));
+    await service.upsertEvent({date: '2026-10-29', title: '组会', time: '', description: ''});
+    const left = entry(order.split(' ').map(k => (k === 'time' || k === 'description' ? `${k}\0` : k))).map(l => l.replace('\0', ''));
+    assert.equal(readVaultFile(env.vaultDir, rel), file(left), order);
+  }
+  // An empty description has the comment below it, and an empty list of events the one below that
+  writeVaultFile(env.vaultDir, rel, "---\nevents:\n  - date: '2026-10-29'\n    title: '组会'\n    description:\n    # 说明\n    time: '09:30'\n---\n");
+  await service.upsertEvent({date: '2026-10-29', title: '组会', description: ''});
+  assert.equal(readVaultFile(env.vaultDir, rel), "---\nevents:\n  - date: '2026-10-29'\n    title: '组会'\n    # 说明\n    time: '09:30'\n---\n");
+  writeVaultFile(env.vaultDir, rel, '---\nevents:\n# 说明\nother: 1\n---\n');
+  await service.upsertEvent({date: '2026-10-29', title: '组会'});
+  assert.equal(readVaultFile(env.vaultDir, rel), '---\nevents:\n  - date: 2026-10-29\n    title: 组会\n# 说明\nother: 1\n---\n');
+});
+
 await check('七类写入后注释、引号、CRLF、没有笔记的链接都在；--undo-dir 逐字节还原，写失败再试也一样', async env => {
   const parsed = parseCliArgs([
     '--vault',

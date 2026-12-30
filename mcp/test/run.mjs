@@ -16,6 +16,7 @@ const SUITES = [
   'test-goals.mjs',
   'test-ideas.mjs',
   'test-review.mjs',
+  'test-library.mjs',
   'test-stdio.mjs',
 ];
 

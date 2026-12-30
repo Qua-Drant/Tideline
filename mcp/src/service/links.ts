@@ -17,7 +17,7 @@ interface ProtectedFiles {
   paths: string[];
   stems: Set<string>;
 }
-/** 人物/ and 书籍/ are never touched on disk, not even listed: a bare link to a note there is treated like a link to no note. */
+/** 人物/ and 书籍/ are never listed to look a link up: a bare link to a note there is treated like a link to no note. */
 const NEVER_LISTED: readonly string[] = [FOLDERS.people, FOLDERS.books].map(key);
 const protectedFiles = new WeakMap<LivePolicy, ProtectedFiles>();
 /** Names of the notes in each index table, rebuilt when the index changes. */

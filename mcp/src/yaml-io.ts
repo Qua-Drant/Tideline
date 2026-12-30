@@ -387,6 +387,42 @@ export function updateFrontmatterLinkListAst(
   return {text: nextText, changed: true, added, removed};
 }
 
+/** Source text of each top-level key with the comment lines right above it, and the comments after the last key. Null for a mapping not written one key per line. */
+function keySources(yaml: string): {keys: Map<string, string>; tail: string} | null {
+  const root = YAML.parseDocument(yaml).contents;
+  if (!isMap(root)) return null;
+  const aboveComments = (at: number) => at - /(?:(?<![^\n])[ \t]*(?:#[^\n]*)?\n)*$/.exec(yaml.slice(0, at))![0].length;
+  const starts: [string, number][] = [];
+  for (const {key} of root.items) {
+    const at = isScalar(key) ? key.range?.[0] : undefined;
+    if (at === undefined || (at > 0 && yaml[at - 1] !== '\n')) return null;
+    starts.push([String((key as Scalar).value), aboveComments(at)]);
+  }
+  if (!starts.length || starts[0][1] !== 0) return null;
+  const end = aboveComments(yaml.length);
+  return {keys: new Map(starts.map(([k, at], i) => [k, yaml.slice(at, starts[i + 1]?.[1] ?? end)])), tail: yaml.slice(end)};
+}
+
+/**
+ * The AST writers above keep the meaning of untouched keys, but may lay them out anew ([a] becomes [ a ], lists are indented).
+ * This puts the original source of every key whose value is unchanged back into `after`. When that is not possible without
+ * changing a value, `after` is returned as it is.
+ */
+export function keepUntouchedKeys(before: string, after: string): string {
+  const [a, b] = [splitRawFrontmatter(before), splitRawFrontmatter(after)];
+  if (before === after || !a.hasFm || !b.hasFm) return after;
+  const [old, next] = [keySources(`${a.rawYaml}\n`), keySources(`${b.rawYaml}\n`)];
+  if (!old || !next) return after;
+  const [was, now] = [parseFrontmatterObject(before), parseFrontmatterObject(after)];
+  const yaml = [...next.keys].map(([k, source]) => (eqJson(was[k], now[k]) ? old.keys.get(k) ?? source : source)).join('') + old.tail;
+  const text = `---\n${yaml}---\n`.replace(/\n/g, b.eol) + b.body;
+  try {
+    return eqJson(parseFrontmatterObject(text), now) && splitRawFrontmatter(text).body === b.body ? text : after;
+  } catch {
+    return after;
+  }
+}
+
 /**
  * Deterministic pre-write frontmatter integrity guard:
  * 1. Serialized frontmatter (if any) must be valid YAML mapping.

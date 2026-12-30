@@ -360,7 +360,7 @@ export async function upsertEvent(ctx: ServiceBase, params: {
     (cur, existed) => {
       const base = existed ? cur : '---\nevents: []\n---\n';
       // Mutate YAMLSeq in-place so untouched event items preserve single quotes, key order, and comments
-      const res = updateFrontmatterSeqAst(base, 'events', ({doc, seq, items}) => {
+      const res = updateFrontmatterSeqAst(base, 'events', ({doc, seq, items, deleteKey}) => {
         const idx = items.findIndex(e => {
           const d = e.date instanceof Date ? e.date.toISOString().slice(0, 10) : String(e.date ?? '').slice(0, 10);
           const t = String(e.title ?? '').trim();
@@ -384,11 +384,11 @@ export async function upsertEvent(ctx: ServiceBase, params: {
             if (String(old.title ?? '') !== title) map.set('title', title);
             if (params.time !== undefined) {
               if (nextTime) map.set('time', nextTime);
-              else map.delete('time');
+              else deleteKey(map, 'time');
             }
             if (params.description !== undefined) {
               if (nextDesc) map.set('description', nextDesc);
-              else map.delete('description');
+              else deleteKey(map, 'description');
             }
           } else {
             const updated: Frontmatter = {...old, date, title};

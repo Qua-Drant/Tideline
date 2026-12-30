@@ -3,6 +3,7 @@
 import type {Frontmatter} from '../../src/data/types.ts';
 import {getActiveProjectsResource, getConfigResource} from './service/resources.ts';
 import {convertIdea, listIdeas, upsertIdea} from './service/ideas.ts';
+import {getLibraryItem, listLibrary, updateLibraryItem} from './service/library.ts';
 import {createProject, getProject, listGoals, listProjects, updateProject, upsertGoal} from './service/projects-goals.ts';
 import {getReview} from './service/reviews.ts';
 import {ServiceBase} from './service/shared.ts';
@@ -59,6 +60,11 @@ export class TidelineService extends ServiceBase {
   listIdeas(...args: Rest<typeof listIdeas>) { return listIdeas(this, ...args); }
   upsertIdea(...args: Rest<typeof upsertIdea>) { return upsertIdea(this, ...args); }
   convertIdea(...args: Rest<typeof convertIdea>) { return convertIdea(this, ...args); }
+
+  // Literature & books
+  listLibrary(...args: Rest<typeof listLibrary>) { return listLibrary(this, ...args); }
+  getLibraryItem(...args: Rest<typeof getLibraryItem>) { return getLibraryItem(this, ...args); }
+  updateLibraryItem(...args: Rest<typeof updateLibraryItem>) { return updateLibraryItem(this, ...args); }
 
   // Reviews (read-only)
   getReview(...args: Rest<typeof getReview>) { return getReview(this, ...args); }

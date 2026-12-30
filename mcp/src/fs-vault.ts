@@ -165,6 +165,7 @@ export class VaultManager {
   private declare onChangeCb: ((rel: string, change: ChangeKind) => void) | null;
   private declare initialized: boolean;
   private declare undoSeq: number;
+  private declare booksIncluded: boolean;
 
   constructor(options: McpOptions, hooks: FsHooks = {}) {
     this.options = options;
@@ -174,6 +175,7 @@ export class VaultManager {
     this.onChangeCb = null;
     this.initialized = false;
     this.undoSeq = 0;
+    this.booksIncluded = false;
     this.policy = loadLivePolicy(options.vaultRealpath, options.configDir);
 
     const source: IndexSource = {
@@ -442,10 +444,16 @@ export class VaultManager {
     this.cache.set(rel, {mtimeMs, size, sha256, fm, bodyText: raw, isDiary: false});
   }
 
+  /** Adds 书籍/ to the scanned folders from the next refresh on. Only the library tools call this; the others never open a book. */
+  includeBooks(): void {
+    this.booksIncluded = true;
+  }
+
   /**
    * Incremental refresh executed before every MCP tool/resource call:
    * - Never depends on fs.watch
-   * - Never scans 人物/, 书籍/, 笔记与生活/, 归档/, 知识库/, or system dirs (潮线/季度/ is scanned for read-only quarter reviews)
+   * - Never scans 人物/, 笔记与生活/, 归档/, 知识库/, or system dirs (潮线/季度/ is scanned for read-only quarter reviews)
+   * - Scans 书籍/ only once a library tool has asked for it (includeBooks)
    * - Enforces per-path ai.askRead (including subdirs, single files, and 潮线/日程.md)
    * - Supports single-file --allow-ask-read-paths inside whitelisted business directories
    * - Verifies actual content SHA-256 on policy-allowed files so same-size/same-mtime external edits are never missed
@@ -474,6 +482,7 @@ export class VaultManager {
       FOLDERS.goals,
       FOLDERS.literature,
       ...this.options.zoteroFolders,
+      ...(this.booksIncluded ? [FOLDERS.books] : []),
       FOLDERS.ideas,
       FOLDERS.journal,
       // Quarter reviews (read-only via get_review); per-path ai.askRead applies like every other folder
@@ -701,7 +710,7 @@ export class VaultManager {
   }
 
   /**
-   * Multi-file optimistic transaction runner (used by update_project, complete_task, upsert_goal & convert_idea):
+   * Multi-file optimistic transaction runner (used by update_project, complete_task, upsert_goal, convert_idea & update_library_item):
    * 1. Refreshes Index from latest disk content (SHA-256 verified) on EVERY attempt.
    * 2. Executes planBuilder against an in-memory staging Writer (zero disk writes during planning).
    * 3. Runs full all-target preflight (resolveSafeVaultPath + assertCanWrite + YAML check) BEFORE writing ANY file.

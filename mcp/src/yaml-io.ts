@@ -387,6 +387,50 @@ export function updateFrontmatterLinkListAst(
   return {text: nextText, changed: true, added, removed};
 }
 
+/** Top-level keys in order: the blank and comment lines right above each, and its own source; then what follows the last key. Null for a mapping not written one key per line. */
+function keySources(yaml: string): {keys: Map<string, {above: string; source: string}>; tail: string} | null {
+  const root = YAML.parseDocument(yaml).contents;
+  if (!root) return {keys: new Map(), tail: yaml};
+  if (!isMap(root)) return null;
+  // Where the comments above `at` start. `floor`: the end of a text block (| or >) before them, whose # lines are text
+  const aboveStart = (at: number, floor: number) => at - /(?:(?<![^\n])[ \t]*(?:#[^\n]*)?\n)*$/.exec(yaml.slice(floor, at))![0].length;
+  const found: {key: string; at: number; above: number}[] = [];
+  let floor = 0;
+  for (const {key, value} of root.items) {
+    const at = isScalar(key) ? key.range?.[0] : undefined;
+    if (at === undefined || (at > 0 && yaml[at - 1] !== '\n')) return null;
+    found.push({key: String((key as Scalar).value), at, above: found.length ? aboveStart(at, floor) : 0});
+    floor = isScalar(value) && String(value.type).startsWith('BLOCK_') ? value.range![1] : 0;
+  }
+  const end = aboveStart(yaml.length, floor);
+  return {keys: new Map(found.map((x, i) => [x.key, {above: yaml.slice(x.above, x.at), source: yaml.slice(x.at, found[i + 1]?.above ?? end)}])), tail: yaml.slice(end)};
+}
+
+/**
+ * The AST writers above keep the meaning of untouched keys, but may lay them out anew ([a] becomes [ a ], lists are indented), and
+ * drop the comments above a key they delete. This puts back the original source of every key whose value is unchanged and all
+ * comment lines between keys. When that is not possible without changing a value, `after` is returned as it is.
+ */
+export function keepUntouchedKeys(before: string, after: string): string {
+  const [a, b] = [splitRawFrontmatter(before), splitRawFrontmatter(after)];
+  if (before === after || !a.hasFm || !b.hasFm) return after;
+  const [old, next] = [keySources(`${a.rawYaml}\n`), keySources(`${b.rawYaml}\n`)];
+  if (!old?.keys.size || !next) return after;
+  const [was, now] = [parseFrontmatterObject(before), parseFrontmatterObject(after)];
+  const kept = [...old.keys].map(([k, {above, source}]) => {
+    const changed = next.keys.get(k);
+    if (!changed) return above.includes('#') ? above : '';
+    return above + (eqJson(was[k], now[k]) ? source : changed.source);
+  });
+  const added = [...next.keys].filter(([k]) => !old.keys.has(k)).map(([, x]) => x.source);
+  const text = `---\n${kept.join('')}${added.join('')}${old.tail}---\n`.replace(/\n/g, b.eol) + b.body;
+  try {
+    return eqJson(parseFrontmatterObject(text), now) && splitRawFrontmatter(text).body === b.body ? text : after;
+  } catch {
+    return after;
+  }
+}
+
 /**
  * Deterministic pre-write frontmatter integrity guard:
  * 1. Serialized frontmatter (if any) must be valid YAML mapping.

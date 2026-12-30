@@ -5,6 +5,7 @@ import type {McpOptions} from './config.ts';
 import type {FsHooks} from './fs-vault.ts';
 import {VaultManager} from './fs-vault.ts';
 import {TidelineService} from './service.ts';
+import {CONCLUSION_MAX, LIBRARY_STAGES, NOTES_MAX, READ_LIMIT} from './service/library.ts';
 
 const DATE_SCHEMA = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Expected YYYY-MM-DD');
 const TIME_SCHEMA = z.string().regex(/^\d{2}:\d{2}$/, 'Expected HH:MM');
@@ -16,6 +17,9 @@ const PROJECT_STATUS_ENUM = z.enum(['active', 'planned', 'paused', 'completed', 
 const MILESTONE_STATE_ENUM = z.enum(['open', 'in_progress', 'done']);
 const GOAL_STATUS_ENUM = z.enum(['active', 'paused', 'done']);
 const IDEA_STAGE_ENUM = z.enum(['seed', 'growing', 'ready', 'adopted', 'parked']);
+const LIBRARY_KIND_ENUM = z.enum(['literature', 'book']);
+const LIBRARY_STAGE_ENUM = z.enum(LIBRARY_STAGES);
+const LIBRARY_ID = SHORT_STR.describe('Relative path (文献/示例.md, 书籍/示例.md), file name, exact title or citekey.');
 const ON_CONFLICT_ENUM = z.enum(['suffix', 'return_existing']);
 const STAMP_SCHEMA = z.string().regex(/^\d{4}-\d{2}-\d{2}(?: \d{2}:\d{2}(?::\d{2})?)?$/, 'Expected YYYY-MM-DD, YYYY-MM-DD HH:MM or YYYY-MM-DD HH:MM:SS');
 const QUARTER_SCHEMA = z.string().regex(/^\d{4}-Q[1-4]$/, 'Expected YYYY-Q1 .. YYYY-Q4');
@@ -186,7 +190,7 @@ export function createTidelineMcpServer(options: McpOptions, hooks: FsHooks = {}
   );
 
   // =========================================================================
-  // 9 READ-ONLY TOOLS (always registered)
+  // 11 READ-ONLY TOOLS (always registered)
   // =========================================================================
 
   server.registerTool(
@@ -322,6 +326,48 @@ export function createTidelineMcpServer(options: McpOptions, hooks: FsHooks = {}
   );
 
   server.registerTool(
+    'list_library',
+    {
+      title: 'List Literature and Books',
+      description:
+        'List literature (文献/ and the Zotero folders) and books (书籍/), newest first: metadata, linked projects, length of the note (total_chars) and up to 160 characters of its opening conclusion. Never returns body text; use get_library_item to read. Notes protected by ai.askRead are not listed.',
+      inputSchema: z
+        .object({
+          kind: z.enum(['literature', 'book', 'all']).optional().describe('Defaults to all.'),
+          stage: LIBRARY_STAGE_ENUM.optional().describe('Literature: inbox, skimmed, to-deep, deep-done, dropped. Books: want, reading, done.'),
+          project: SHORT_STR.optional().describe('Only items linked to this project (file name or path).'),
+          keyword: SHORT_STR.optional().describe('Exact keyword, case-insensitive.'),
+          favorite: z.boolean().optional(),
+          query: z.string().max(200).optional().describe('Text to find in title, authors, keywords, citekey or conclusion.'),
+          limit: z.number().int().min(1).max(500).optional().describe('Defaults to 100.'),
+        })
+        .strict(),
+      annotations: READ_ANNOTATIONS,
+    },
+    args => runTool(() => service.listLibrary(args)),
+  );
+
+  server.registerTool(
+    'get_library_item',
+    {
+      title: 'Read a Literature or Book Note',
+      description:
+        `Read one literature or book note, at most ${READ_LIMIT} characters per call. By default: metadata, the opening conclusion, ## 笔记 (shortened when long) and an outline of the second-level headings with their offset and length. To read text such as ## 摘要, ## 要点, ## 摘录 or a chapter, pass section (heading text) and/or offset and limit; without section, offset counts from the start of the body. When truncated is true, continue from next_offset.`,
+      inputSchema: z
+        .object({
+          id: LIBRARY_ID,
+          kind: LIBRARY_KIND_ENUM.optional().describe('Only needed when a book and a literature note share a name.'),
+          section: SHORT_STR.optional().describe('Heading text without the #s, e.g. 摘要.'),
+          offset: z.number().int().min(0).optional().describe('Characters to skip.'),
+          limit: z.number().int().min(1).max(READ_LIMIT).optional().describe(`Defaults to ${READ_LIMIT}, which is also the maximum.`),
+        })
+        .strict(),
+      annotations: READ_ANNOTATIONS,
+    },
+    args => runTool(() => service.getLibraryItem(args)),
+  );
+
+  server.registerTool(
     'get_review',
     {
       title: 'Get Weekly or Quarterly Review',
@@ -340,7 +386,7 @@ export function createTidelineMcpServer(options: McpOptions, hooks: FsHooks = {}
   );
 
   // =========================================================================
-  // 12 WRITE TOOLS (registered only when --read-only is false)
+  // 13 WRITE TOOLS (registered only when --read-only is false)
   // =========================================================================
 
   if (!options.readOnly) {
@@ -629,6 +675,41 @@ export function createTidelineMcpServer(options: McpOptions, hooks: FsHooks = {}
         annotations: WRITE_NON_IDEMPOTENT_ANNOTATIONS,
       },
       args => runTool(() => service.convertIdea(args)),
+    );
+
+    server.registerTool(
+      'update_library_item',
+      {
+        title: 'Update a Literature or Book Note',
+        description:
+          'Update parts of an existing literature or book note; it cannot create, rename or rewrite a whole note. Properties: stage, read, started, favorite, progress, keywords (whole list); moving to deep-done or done fills an empty read date. projects.add / projects.remove edit single links: literature is linked in both notes, a book only in its own note. conclusion is the first paragraph of the note and notes is the text under ## 笔记; both are appended to by default, pass conclusion_mode / notes_mode "replace" to overwrite. In a Zotero note the imported properties, abstract, annotations and other template text are never changed. All files are checked before any is written.',
+        inputSchema: z
+          .object({
+            id: LIBRARY_ID,
+            kind: LIBRARY_KIND_ENUM.optional().describe('Only needed when a book and a literature note share a name.'),
+            stage: LIBRARY_STAGE_ENUM.optional().describe('Literature: inbox, skimmed, to-deep, deep-done, dropped. Books: want, reading, done.'),
+            read: DATE_SCHEMA.nullable().optional().describe('Date it was finished; null clears it.'),
+            started: DATE_SCHEMA.nullable().optional(),
+            favorite: z.boolean().optional(),
+            progress: z.number().min(0).max(100).nullable().optional(),
+            keywords: z.array(SHORT_STR).max(50).optional(),
+            projects: z
+              .object({
+                add: z.array(SHORT_STR).max(50).optional(),
+                remove: z.array(SHORT_STR).max(50).optional(),
+              })
+              .strict()
+              .optional(),
+            conclusion: z.string().min(1).max(CONCLUSION_MAX).optional().describe('One paragraph, no headings.'),
+            conclusion_mode: z.enum(['append', 'replace']).optional().describe('append (default) adds a line to the existing conclusion.'),
+            notes: z.string().min(1).max(NOTES_MAX).optional().describe('Markdown for ## 笔记; headings must be ### or lower.'),
+            notes_mode: z.enum(['append', 'replace']).optional().describe('append (default) adds a paragraph at the end of the section.'),
+            date: DATE_SCHEMA.optional().describe('Reference date for an automatic read date (defaults to today).'),
+          })
+          .strict(),
+        annotations: WRITE_NON_IDEMPOTENT_ANNOTATIONS,
+      },
+      args => runTool(() => service.updateLibraryItem(args)),
     );
   }
 

@@ -1,5 +1,5 @@
 // The bundled single file mcp/dist/tideline-mcp.mjs over real stdio, started from an unrelated directory:
-// 21 tools (9 read, 12 write) with honest annotations, 3 resources, the main path of the tools, --read-only,
+// 24 tools (11 read, 13 write) with honest annotations, 3 resources, the main path of the tools, --read-only,
 // and a stdout that carries nothing but JSON-RPC.
 import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
@@ -8,12 +8,12 @@ import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {Client} from '@modelcontextprotocol/sdk/client/index.js';
 import {StdioClientTransport} from '@modelcontextprotocol/sdk/client/stdio.js';
-import {findTmpFiles, readVaultFile, SENTINELS, snapshotTree, suite} from './helpers.mjs';
+import {findTmpFiles, readVaultFile, SENTINELS, snapshotTree, suite, writeVaultFile} from './helpers.mjs';
 
 const {check, done} = suite('test-stdio');
 const bundlePath = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../dist/tideline-mcp.mjs');
 const D = '2026-10-29';
-const READ_TOOLS = ['get_today', 'list_events', 'list_tasks', 'get_task', 'list_projects', 'get_project', 'list_goals', 'list_ideas', 'get_review'];
+const READ_TOOLS = ['get_today', 'list_events', 'list_tasks', 'get_task', 'list_projects', 'get_project', 'list_goals', 'list_ideas', 'get_review', 'list_library', 'get_library_item'];
 // name → [idempotentHint, arguments for the --read-only refusal check]
 const WRITE_TOOLS = {
   set_today_focus: [true, {id: '主任务', focus: 1}],
@@ -28,6 +28,7 @@ const WRITE_TOOLS = {
   upsert_goal: [false, {title: 'x'}],
   upsert_idea: [false, {title: 'x'}],
   convert_idea: [false, {id: '想法一', target: 'task'}],
+  update_library_item: [false, {id: '普通文献', favorite: true}],
 };
 
 async function connected(args, fn) {
@@ -58,7 +59,7 @@ async function connected(args, fn) {
   }
 }
 
-await check('21 个工具、3 个资源：注解如实，参数不认识就拒绝，资源不带私密文字和本地路径', env => connected(['--vault', env.vaultDir, '--allow-ask-read-paths', '日记/'], async ({client}) => {
+await check('24 个工具、3 个资源：注解如实，参数不认识就拒绝，资源不带私密文字和本地路径', env => connected(['--vault', env.vaultDir, '--allow-ask-read-paths', '日记/'], async ({client}) => {
   const {tools} = await client.listTools();
   assert.deepEqual(tools.map(t => t.name).sort(), [...READ_TOOLS, ...Object.keys(WRITE_TOOLS)].sort());
   for (const t of tools) {
@@ -66,7 +67,7 @@ await check('21 个工具、3 个资源：注解如实，参数不认识就拒�
     const {readOnlyHint, idempotentHint, destructiveHint, openWorldHint} = t.annotations;
     assert.deepEqual([readOnlyHint, idempotentHint, destructiveHint, openWorldHint], [read, read || WRITE_TOOLS[t.name][0], false, false], t.name);
   }
-  for (const n of ['upsert_goal', 'upsert_idea', 'convert_idea', 'list_ideas', 'get_review']) {
+  for (const n of ['upsert_goal', 'upsert_idea', 'convert_idea', 'list_ideas', 'get_review', 'list_library', 'get_library_item', 'update_library_item']) {
     assert.equal(tools.find(t => t.name === n).inputSchema.additionalProperties, false, `${n} must reject unknown parameters`);
   }
   const uris = (await client.listResources()).resources.map(r => r.uri).sort();
@@ -78,7 +79,7 @@ await check('21 个工具、3 个资源：注解如实，参数不认识就拒�
   }
 }));
 
-await check('读写主路径：今日、日程、任务、项目、目标、想法、回顾，拒绝的作为工具错误返回，不留 .tmp', env => connected(['--vault', env.vaultDir, '--allow-ask-read-paths', '日记/', '--undo-dir', env.undoDir, '--zotero-folders', 'Zotero'], async ({call, ok}) => {
+await check('读写主路径：今日、日程、任务、项目、目标、想法、回顾、文献和书籍，拒绝的作为工具错误返回，不留 .tmp', env => connected(['--vault', env.vaultDir, '--allow-ask-read-paths', '日记/', '--undo-dir', env.undoDir, '--zotero-folders', 'Zotero'], async ({call, ok}) => {
   const today = await ok('get_today', {date: D});
   assert.deepEqual([today.diary_redacted_by_policy, today.focus.length, today.overdue.length, today.events.length, today.diary.effort['实验设计']], [false, 1, 1, 1, 1.5]);
   const focus = await ok('set_today_focus', {id: '逾期任务', focus: 2, schedule_today: true, date: D});
@@ -127,11 +128,18 @@ await check('读写主路径：今日、日程、任务、项目、目标、想�
   await ok('convert_idea', {id: '端到端想法', target: 'task'});
   assert.equal(readVaultFile(env.vaultDir, '任务/端到端想法.md'), '---\nstatus: open\npriority: medium\n---\n正文\n');
   assert.equal((await ok('get_review', {period: 'week', date: D})).readable_diary_days, 7);
+  writeVaultFile(env.vaultDir, '书籍/某书.md', `---\nstage: reading\n---\n结论。\n\n## 摘要\n${'长'.repeat(9000)}\n`);
+  assert.deepEqual((await ok('list_library', {kind: 'book'})).items.map(i => [i.title, i.conclusion]), [['某书', '结论。']]);
+  const piece = await ok('get_library_item', {id: '某书', section: '摘要'});
+  assert.deepEqual([piece.text.length, piece.truncated, piece.total_chars, piece.next_offset], [8000, true, 9000, 8000]);
+  assert.equal((await call('get_library_item', {id: '某书', limit: 8001})).isError, true);
+  assert.equal((await ok('update_library_item', {id: '某书', stage: 'done', notes: '读完了。', date: D})).after.read, D);
+  assert.equal((await call('update_library_item', {id: '某书', body: '不应写入'})).isError, true);
   assert.equal((await call('no_such_tool')).isError, true);
   assert.deepEqual(findTmpFiles(env.vaultDir), []);
 }));
 
-await check('--read-only：只有 9 个只读工具，12 个写工具逐个拒绝，仓库一个字节不变', env => connected(['--vault', env.vaultDir, '--read-only'], async ({client}) => {
+await check('--read-only：只有 11 个只读工具，13 个写工具逐个拒绝，仓库一个字节不变', env => connected(['--vault', env.vaultDir, '--read-only'], async ({client}) => {
   assert.deepEqual((await client.listTools()).tools.map(t => t.name).sort(), [...READ_TOOLS].sort());
   const before = snapshotTree(env.vaultDir);
   for (const [name, [, args]] of Object.entries(WRITE_TOOLS)) {
@@ -167,7 +175,8 @@ await check('标准输出只有 JSON-RPC：每个请求正好一个回答，没�
     tool(3, 'get_review', {period: 'week', date: D});
     tool(4, 'list_ideas', {});
     tool(5, 'upsert_goal', {title: 'x', markdown: 'no'});
-    await answered([2, 3, 4, 5]);
+    tool(6, 'get_library_item', {id: '普通文献'});
+    await answered([2, 3, 4, 5, 6]);
   } finally {
     child.stdin.end();
     const timer = setTimeout(() => child.kill(), 2000);
@@ -177,8 +186,8 @@ await check('标准输出只有 JSON-RPC：每个请求正好一个回答，没�
   assert.ok(!out || out.endsWith('\n'), 'stdout ended with a partial line');
   const all = messages();
   assert.ok(all.every(m => m.jsonrpc === '2.0'));
-  assert.deepEqual(all.map(m => m.id).filter(id => id !== undefined).sort(), [1, 2, 3, 4, 5]);
-  assert.deepEqual([3, 4, 5].map(id => !!all.find(m => m.id === id).result.isError), [false, false, true]);
+  assert.deepEqual(all.map(m => m.id).filter(id => id !== undefined).sort(), [1, 2, 3, 4, 5, 6]);
+  assert.deepEqual([3, 4, 5, 6].map(id => !!all.find(m => m.id === id).result.isError), [false, false, true, false]);
 });
 
 done();

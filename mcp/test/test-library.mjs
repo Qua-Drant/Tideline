@@ -195,6 +195,13 @@ await check('项目关联：文献两边一起改，书籍只改自己；没有�
   writeVaultFile(env.vaultDir, '书籍/另一本.md', '---\n# 顶部说明\nfavorite: true\n---\n');
   await svc.updateLibraryItem({id: '另一本', favorite: false});
   assert.equal(file('书籍/另一本.md'), '---\n# 顶部说明\n---\n');
+  // Every comment stays once when keys are changed, deleted and added in one call; the # line of a text block in a list goes with the list
+  const mixed = '---\n# 顶部说明\nkeywords:\n  - |\n    词\n    # 正文\n  # 列表尾\n# 阶段\nstage: want # 行内\n# 收藏\nfavorite: true\n---\n';
+  for (const [keywords, left] of [[['新'], 'keywords:\n  - 新\n  '], [[], '']]) {
+    writeVaultFile(env.vaultDir, '书籍/另一本.md', mixed);
+    await svc.updateLibraryItem({id: '另一本', keywords, favorite: false, progress: 5});
+    assert.equal(file('书籍/另一本.md'), `---\n# 顶部说明\n${left}# 列表尾\n# 阶段\nstage: want # 行内\n# 收藏\nprogress: 5\n---\n`);
+  }
   // Adding again restores the missing side only (a Zotero re-import may drop the property in the literature note)
   writeVaultFile(env.vaultDir, '项目/新项目.md', '---\nstatus: active\nliterature:\n  - "[[smith2024]]"\n---\n');
   assert.deepEqual((await svc.updateLibraryItem({id: 'smith2024', projects: {add: ['新项目']}})).affectedPaths, ['Zotero/smith2024.md']);

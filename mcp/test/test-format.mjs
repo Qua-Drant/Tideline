@@ -6,6 +6,7 @@ import path from 'node:path';
 import {parseCliArgs} from '../src/config.ts';
 import {VaultManager} from '../src/fs-vault.ts';
 import {TidelineService} from '../src/service.ts';
+import {updateFrontmatterAst} from '../src/yaml-io.ts';
 import {SENTINELS, expectCode, findTmpFiles, readVaultFile, runtime, sha256File, suite, writeVaultFile} from './helpers.mjs';
 
 const {check, done} = suite('test-format');
@@ -226,6 +227,34 @@ await check('日记字段不是对象返回 INVALID_YAML，日程保留单引号
   const longTitle = 'A'.repeat(79) + '   tail';
   const longTask = await svc.createTask({title: longTitle});
   assert.ok(!longTask.path.endsWith(' .md'), `Trailing space left before .md: ${JSON.stringify(longTask.path)}`);
+});
+
+/** [call, properties, the source that goes with the deleted key]: every other line stays, once. */
+const clearFocus = (s, id) => s.setTodayFocus({id, focus: null});
+const clearTags = (s, id) => s.updateTask({id, tags: []});
+const CLEARED = {
+  首键: [clearFocus, '# 顶部说明\n\n# 焦点: "1-3" [必做] & #1\nfocus: 1\nstatus: open\n', 'focus: 1\n'],
+  中间键: [clearFocus, 'people:\n  - 甲\n  # 列表尾\nlist: 研究\n# 焦点\nfocus: 1 # 行内\n# 状态\nstatus: open\n', 'focus: 1 # 行内\n'],
+  末键: [clearFocus, 'status: open\n\n# 焦点\nfocus: 1\n', 'focus: 1\n'],
+  唯一键: [clearFocus, '# 顶部说明\n\n# 焦点\nfocus: 1\n', 'focus: 1\n'],
+  '列表，尾注释留下': [clearTags, 'status: open\n# 标签\ntags:\n  - 甲\n# 清单\nlist: 研究\n', 'tags:\n  - 甲\n'],
+  '列表里的文字块，# 行是正文': [clearTags, '# 标签\ntags:\n  - |-\n    甲\n    # 正文\n# 备注\nnote: |\n  乙\n  # 正文\nstatus: open\n', 'tags:\n  - |-\n    甲\n    # 正文\n'],
+};
+await check('清空属性：上方、顶部和列表尾的注释各留一份，文字块里的 # 行不当成注释（LF / CRLF / 文末没有换行）', async env => {
+  const {service} = runtime(env);
+  const rel = '任务/带注释.md';
+  for (const [label, [clear, props, gone]] of Object.entries(CLEARED)) for (const [eol, body] of [['\n', '\n正文\n'], ['\r\n', '\n# 正文'], ['\r\n', '']]) {
+    const note = (p, rest) => `---\n${p}---${rest}`.replace(/\n/g, eol);
+    writeVaultFile(env.vaultDir, rel, note(props, body));
+    await clear(service, '带注释');
+    assert.equal(readVaultFile(env.vaultDir, rel), note(props.replace(gone, ''), body || '\n'), label);
+  }
+  // Deleting the last link of a list, and one entry of a nested mapping
+  writeVaultFile(env.vaultDir, '项目/带注释.md', '---\n# 目标\ngoals:\n  - "[[年度研究目标]]"\n  # 列表尾\n---\n');
+  await service.upsertGoal({id: '年度研究目标', projects: {remove: ['带注释']}});
+  assert.equal(readVaultFile(env.vaultDir, '项目/带注释.md'), '---\n# 目标\n# 列表尾\n---\n');
+  const nested = updateFrontmatterAst('---\neffort:\n  甲: 1\n  # 乙的说明\n  乙: 2\n  丙: 3\n---\n', fm => { delete fm.effort.乙; });
+  assert.equal(nested.text, '---\neffort:\n  甲: 1\n  # 乙的说明\n  丙: 3\n---\n');
 });
 
 await check('七类写入后注释、引号、CRLF、没有笔记的链接都在；--undo-dir 逐字节还原，写失败再试也一样', async env => {

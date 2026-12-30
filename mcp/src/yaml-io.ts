@@ -1,4 +1,4 @@
-import YAML, {isMap, isScalar, isSeq, Scalar, YAMLMap, YAMLSeq} from 'yaml';
+import YAML, {isCollection, isMap, isNode, isPair, isScalar, isSeq, Scalar, YAMLMap, YAMLSeq} from 'yaml';
 import type {Frontmatter} from '../../src/data/types.ts';
 import {TidelineMcpError} from './config.ts';
 
@@ -91,18 +91,60 @@ function assertCleanKeys(obj: unknown): void {
   }
 }
 
+/** Where the line after a value starts, behind its last scalar or flow list: a # line inside a text block or quotes is not a comment. */
+function lineAfter(yaml: string, value: unknown): number {
+  const last = isCollection(value) && !value.flow ? value.items.at(-1) : undefined;
+  if (last) return lineAfter(yaml, isPair(last) ? last.value ?? last.key : last);
+  const end = (isNode(value) && value.range?.[1]) || 0;
+  if (!end || yaml[end - 1] === '\n') return end;
+  return yaml.indexOf('\n', end) + 1 || yaml.length;
+}
+
+/**
+ * Deletes a key but keeps the comment lines above it, and those right below its value, which the yaml library may count as part of
+ * the value: they move above the next key, or to the end. `yaml` is the source `map` was parsed from.
+ */
+function deleteKey(doc: YAML.Document, map: YAMLMap, key: string, yaml: string): void {
+  const i = map.items.findIndex(p => isScalar(p.key) && p.key.value === key);
+  if (i < 0) return;
+  const [{key: gone, value}] = map.items.splice(i, 1);
+  // Lines as the library keeps them: without the #, '' for a blank line
+  const above = (k: unknown) => (isNode(k) ? [...(k.spaceBefore ? [''] : []), ...(k.commentBefore?.split('\n') ?? [])] : []);
+  const below = isNode(value) && value.range ? yaml.slice(lineAfter(yaml, value), value.range[2]).replace(/\n$/, '') : '';
+  const lines = [...above(gone), ...(below ? below.split('\n').map(l => l.trimStart().slice(1) || (l.trim() && ' ')) : [])];
+  if (!lines.some(Boolean)) return;
+  const next = map.items[i]?.key;
+  if (isNode(next)) {
+    lines.push(...above(next));
+    next.spaceBefore = !lines[0];
+    next.commentBefore = lines.join('\n').replace(/^\n+/, '');
+    return;
+  }
+  const holder = map === doc.contents ? doc : map;
+  const join = (...parts: (string | null | undefined)[]) => parts.filter(Boolean).join('\n').replace(/^\n+|\n+$/g, '');
+  if (map.items.length) holder.comment = join(lines.join('\n'), holder.comment);
+  else holder.commentBefore = join(holder.commentBefore, lines.join('\n'));
+}
+
+/** The YAML of a frontmatter that has no key left: its comments. */
+function commentsOnly(doc: YAML.Document): string {
+  (doc.contents as YAMLMap).items = [];
+  return doc.toString({lineWidth: 0}).replace(/\n*^\{\} *\n*/m, '\n\n').replace(/^\n+|\n+$/g, '');
+}
+
 function applyMapDiff(
   doc: YAML.Document,
   mapNode: YAMLMap,
   before: Record<string, unknown>,
   after: Record<string, unknown>,
+  yaml: string,
 ): boolean {
   let mutated = false;
 
   // Delete removed keys
   for (const k of Object.keys(before)) {
     if (!Object.prototype.hasOwnProperty.call(after, k) || after[k] === undefined) {
-      mapNode.delete(k);
+      deleteKey(doc, mapNode, k, yaml);
       mutated = true;
     }
   }
@@ -115,7 +157,7 @@ function applyMapDiff(
     const nextVal = after[k];
     if (nextVal === undefined) {
       if (mapNode.has(k)) {
-        mapNode.delete(k);
+        deleteKey(doc, mapNode, k, yaml);
         mutated = true;
       }
       continue;
@@ -129,7 +171,7 @@ function applyMapDiff(
     // Preserve nested map comments/order/quotes when both before and after are plain objects
     const existingNode = mapNode.get(k, true);
     if (hadKey && isPlainRecord(prevVal) && isPlainRecord(nextVal) && isMap(existingNode)) {
-      if (applyMapDiff(doc, existingNode, prevVal, nextVal)) {
+      if (applyMapDiff(doc, existingNode, prevVal, nextVal, yaml)) {
         mutated = true;
       }
       continue;
@@ -149,7 +191,7 @@ export interface FmUpdateResult {
 
 /**
  * Updates YAML frontmatter in-place using YAML.parseDocument() AST:
- * - Preserves comments, key order, quote styles, untouched keys, body verbatim, and CRLF/LF EOL.
+ * - Preserves comments (also those above a deleted key), key order, quote styles, untouched keys, body verbatim, and CRLF/LF EOL.
  * - Never writes UTF-8 BOM.
  * - Round-trip validates generated YAML in memory before returning.
  * - Returns changed=false when no semantic or byte change occurred.
@@ -190,20 +232,13 @@ export function updateFrontmatterAst(
   if (!doc.contents || !isMap(doc.contents)) {
     doc.contents = doc.createNode({}) as YAMLMap;
   }
-  const mutated = applyMapDiff(doc, doc.contents as YAMLMap, beforeObj, normalizedAfter);
+  const mutated = applyMapDiff(doc, doc.contents as YAMLMap, beforeObj, normalizedAfter, split.rawYaml);
   if (split.hasFm && !mutated) {
     return {text: cleanOriginal, changed: false};
   }
 
-  let yamlBody = '';
-  if (Object.keys(normalizedAfter).length > 0) {
-    yamlBody = doc.toString({lineWidth: 0});
-    if (yamlBody.trim() === '{}') {
-      yamlBody = '';
-    } else if (!yamlBody.endsWith('\n')) {
-      yamlBody += '\n';
-    }
-  }
+  let yamlBody = Object.keys(normalizedAfter).length > 0 ? doc.toString({lineWidth: 0}) : commentsOnly(doc);
+  if (yamlBody && !yamlBody.endsWith('\n')) yamlBody += '\n';
 
   // In-memory YAML roundtrip validation before writing to disk
   if (yamlBody) {
@@ -364,7 +399,7 @@ export function updateFrontmatterLinkListAst(
   if (!added.length && !removed.length) return unchanged();
 
   if (!kept.length) {
-    rootMap.delete(key);
+    deleteKey(doc, rootMap, key, split.rawYaml);
   } else if (seqNode) {
     seqNode.items = kept;
   } else {
@@ -373,9 +408,8 @@ export function updateFrontmatterLinkListAst(
     rootMap.set(key, seq);
   }
 
-  let yamlBody = doc.toString({lineWidth: 0});
-  if (yamlBody.trim() === '{}') yamlBody = '';
-  else if (yamlBody && !yamlBody.endsWith('\n')) yamlBody += '\n';
+  let yamlBody = rootMap.items.length ? doc.toString({lineWidth: 0}) : commentsOnly(doc);
+  if (yamlBody && !yamlBody.endsWith('\n')) yamlBody += '\n';
   if (yamlBody) {
     const checkDoc = YAML.parseDocument(yamlBody);
     if (checkDoc.errors.length > 0) {
@@ -392,24 +426,21 @@ function keySources(yaml: string): {keys: Map<string, {above: string; source: st
   const root = YAML.parseDocument(yaml).contents;
   if (!root) return {keys: new Map(), tail: yaml};
   if (!isMap(root)) return null;
-  // Where the comments above `at` start. `floor`: the end of a text block (| or >) before them, whose # lines are text
-  const aboveStart = (at: number, floor: number) => at - /(?:(?<![^\n])[ \t]*(?:#[^\n]*)?\n)*$/.exec(yaml.slice(floor, at))![0].length;
   const found: {key: string; at: number; above: number}[] = [];
-  let floor = 0;
+  let end = 0;
   for (const {key, value} of root.items) {
     const at = isScalar(key) ? key.range?.[0] : undefined;
     if (at === undefined || (at > 0 && yaml[at - 1] !== '\n')) return null;
-    found.push({key: String((key as Scalar).value), at, above: found.length ? aboveStart(at, floor) : 0});
-    floor = isScalar(value) && String(value.type).startsWith('BLOCK_') ? value.range![1] : 0;
+    found.push({key: String((key as Scalar).value), at, above: end});
+    end = lineAfter(yaml, value ?? key);
   }
-  const end = aboveStart(yaml.length, floor);
   return {keys: new Map(found.map((x, i) => [x.key, {above: yaml.slice(x.above, x.at), source: yaml.slice(x.at, found[i + 1]?.above ?? end)}])), tail: yaml.slice(end)};
 }
 
 /**
  * The AST writers above keep the meaning of untouched keys, but may lay them out anew ([a] becomes [ a ], lists are indented), and
- * drop the comments above a key they delete. This puts back the original source of every key whose value is unchanged and all
- * comment lines between keys. When that is not possible without changing a value, `after` is returned as it is.
+ * move comments or drop those right below a value they replace. This puts back the original source of every key whose value is
+ * unchanged and all comment lines between keys. When that is not possible without changing a value, `after` is returned as it is.
  */
 export function keepUntouchedKeys(before: string, after: string): string {
   const [a, b] = [splitRawFrontmatter(before), splitRawFrontmatter(after)];
@@ -417,13 +448,18 @@ export function keepUntouchedKeys(before: string, after: string): string {
   const [old, next] = [keySources(`${a.rawYaml}\n`), keySources(`${b.rawYaml}\n`)];
   if (!old?.keys.size || !next) return after;
   const [was, now] = [parseFrontmatterObject(before), parseFrontmatterObject(after)];
+  // Comments below a deleted key lose their indent: right after a text block they would be read as its text
+  let deleted = false;
+  const lines = (s: string) => (deleted ? s.replace(/^[ \t]+(?=#)/gm, '') : s);
   const kept = [...old.keys].map(([k, {above, source}]) => {
+    const comments = lines(above);
     const changed = next.keys.get(k);
-    if (!changed) return above.includes('#') ? above : '';
-    return above + (eqJson(was[k], now[k]) ? source : changed.source);
+    deleted = !changed;
+    if (!changed) return above.includes('#') ? comments : '';
+    return comments + (eqJson(was[k], now[k]) ? source : changed.source);
   });
   const added = [...next.keys].filter(([k]) => !old.keys.has(k)).map(([, x]) => x.source);
-  const text = `---\n${kept.join('')}${added.join('')}${old.tail}---\n`.replace(/\n/g, b.eol) + b.body;
+  const text = `---\n${kept.join('')}${added.join('')}${lines(old.tail)}---\n`.replace(/\n/g, b.eol) + b.body;
   try {
     return eqJson(parseFrontmatterObject(text), now) && splitRawFrontmatter(text).body === b.body ? text : after;
   } catch {

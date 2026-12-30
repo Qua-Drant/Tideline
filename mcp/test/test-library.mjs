@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import {DEFAULT_ASK_READ, DEFAULT_NO_WRITE, expectCode, lineDiff, makeService, readBytes, readVaultFile, restoreFromUndo, setPolicy, snapshotTree, suite, writeVaultFile} from './helpers.mjs';
+import {DEFAULT_ASK_READ, DEFAULT_NO_WRITE, expectCode, lineDiff, makeService, readBytes, readVaultFile, restoreFromUndo, runtime, setPolicy, sha256File, snapshotTree, suite, writeVaultFile} from './helpers.mjs';
 
 const {check, done} = suite('test-library');
 
@@ -267,6 +267,12 @@ await check('写到一半出错、别处同时改动或删掉：不丢别人的�
   await racing.updateLibraryItem(call);
   const text = readVaultFile(env.vaultDir, '文献/普通文献.md');
   assert.ok(text.includes('别处刚写的一行。') && text.split('新笔记。').length === 2);
+  // A project deleted right after the scan is not created again, and the literature note is left alone
+  const {vault, service} = runtime(env);
+  const scan = vault.refresh.bind(vault);
+  vault.refresh = async () => { await scan(); fs.rmSync(abs('项目/新项目.md'), {force: true}); };
+  await expectCode(service.updateLibraryItem({id: '文献二', projects: {add: ['新项目']}}), 'NOT_FOUND');
+  assert.ok(!fs.existsSync(abs('项目/新项目.md')) && sha256File(abs('文献/文献二.md')) === start['文献/文献二.md']);
   const deleting = makeService(env, [], {beforeCommitWrite: rel => fs.rmSync(abs(rel), {force: true})});
   await expectCode(deleting.updateLibraryItem({id: '文献二', favorite: true}), 'NOT_FOUND');
   assert.ok(!fs.existsSync(abs('文献/文献二.md')));

@@ -210,7 +210,7 @@ export function createPersist(writer: Writer, {keep, entries, ...news}: IdeaNews
       const now = snap({...entry, at: ''}); if (now !== f.saved && entries.put(f.key, entry) !== false) f.saved = now;
     }
   }
-  // 人物的 ## 记录只往后添，重写一遍就会多一行；新条目写成了也不该再写。所以人物和新条目写成一步就记进旧快照（别的笔记没写成时，下次不再写它），写到一半的先放回去（safe-write.ts）
+  // 写成一步就记进旧快照：别的笔记没写成时，下次不再写它，这期间改了回去也认得出、写得回来。人物的 ## 记录只往后添，重写一遍就会多一行，新条目写成了也不该再写，所以这两种另经 safe-write.ts 写，写到一半的先放回去
   const safe = createSafeWrite(writer);
   /** 笔记改名：没改成就退回原来的编号，下次再改，不会在新名字下另建一篇；改成了，旧快照也跟着换编号，下次不会把整份再写一遍 */
   async function move(d: Model, kind: EntityKind, x: Entity, from: string, to: string, title: unknown, previous: Capture){
@@ -309,9 +309,8 @@ export function createPersist(writer: Writer, {keep, entries, ...news}: IdeaNews
             continue;
           }
           const from = moved.get(x), b = before.get(from ?? path)!;
-          const f = fresh.get(path), own = kind === 'people' || !!f; // 人物，和写了一部分的新条目：写成一步记一步
-          // 别的笔记重写一遍结果相同，不用记。这次有改名的例外：链接已经写成新名字，名字又改了回来时，要认得出写回来
-          const wrote = (part: Partial<Snap>, at = previous) => { if (!own && !moved.size) return; const y = {...at[kind].get(x.id)!, ...part}; at[kind].set(x.id, y); if (y.fm === a.fm && y.body === a.body) landed(x.id); };
+          const f = fresh.get(path), own = kind === 'people' || !!f; // 人物，和写了一部分的新条目：经 safe-write.ts 写
+          const wrote = (part: Partial<Snap>, at = previous) => { const y = {...at[kind].get(x.id)!, ...part}; at[kind].set(x.id, y); if (y.fm === a.fm && y.body === a.body) landed(x.id); };
           const guard = async (run: () => Promise<void>) => { try { await run(); } catch (e) { if (f) { const now = await peek(writer, x.id); f.left = now === f.left || safe.holds(x.id, now) ? now : undefined; } throw e; } };
           if (from) jobs.push({path: from, run: () => move(d, kind, x, from, path, a.title, previous)});
           // 改名没成的编号退回去了（move），所以动笔时再看 x.id
@@ -338,10 +337,11 @@ export function createPersist(writer: Writer, {keep, entries, ...news}: IdeaNews
       for (const id of [...trash]) if (!trashed.has(id) && !hold?.has(id) && (present(id) || !(['tasks', 'goals', 'people'] as const).some(k => previous[k].has(id)))) trash.delete(id);
       for (const [path, {left}] of unmade) if (!jobs.some(j => j.path === path)) { if (left !== undefined && writer.exists?.(path)) jobs.push({path, run: () => sweep(path, left)}); else unmade.delete(path); }
       for (const path of safe.left()) if (!safe.taken(path) && !jobs.some(j => j.path === path)) jobs.push({path, run: () => safe.mend(path)});
-      if (now.config !== previous.config) jobs.push({path: FOLDERS.config, run: async () => { await writer.frontmatter(FOLDERS.config, fm => applyFm(fm, now.configObj, previous.configObj)); if (moved.size) { previous.config = now.config; previous.configObj = now.configObj; } }});
+      if (now.config !== previous.config) jobs.push({path: FOLDERS.config, run: async () => { await writer.frontmatter(FOLDERS.config, fm => applyFm(fm, now.configObj, previous.configObj)); previous.config = now.config; previous.configObj = now.configObj; }});
       if (now.quarter !== last.quarter) { const q = `${FOLDERS.quarters}/${d.clock.date.slice(0, 4)}-Q${Math.floor((Number(d.clock.date.slice(5, 7)) - 1) / 3) + 1}.md`, {text, ...fmA} = now.quarterObj, {text: textB, ...fmB} = last.quarterObj;
-        const done = (y: Capture['quarterObj']) => { if (moved.size) { previous.quarter = snap(y); previous.quarterObj = y; } };
-        jobs.push({path: q, run: async () => { await writer.frontmatter(q, fm => applyFm(fm, fmA, fmB)); done({...fmA, text: textB}); if (text !== textB) { await writer.body(q, s => setLead(s, text)); done(now.quarterObj); } }}); }
+        const done = (y: Capture['quarterObj']) => { previous.quarter = snap(y); previous.quarterObj = y; };
+        // 属性没变就不碰它；还没有这篇时照写，先把属性块建好
+        jobs.push({path: q, run: async () => { if (snap(fmA) !== snap(fmB) || !writer.exists?.(q)) { await writer.frontmatter(q, fm => applyFm(fm, fmA, fmB)); done({...fmA, text: textB}); } if (text !== textB) { await writer.body(q, s => setLead(s, text)); done(now.quarterObj); } }}); }
       if (!jobs.length) { last = keepHeld(now); return 0; }
       stash(d); // 在动笔之前
       last = keepHeld(now);

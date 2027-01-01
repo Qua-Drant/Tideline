@@ -31,7 +31,7 @@ You crossed off nine things today — where do they lead?
 **Tideline** turns your Obsidian vault into a visible sea: **the horizon is today**; above it sit this season's goals and ideas, and below it lie your tasks, projects, reviews, reading and a map of how your notes connect. Every small step hangs on a route — finish one, and the boat moves forward. Everything is stored as plain Markdown notes in your vault.
 
 - **Plain local Markdown**: Every entry is a standard `.md` file inside your vault and core workflows work offline; uninstall the plugin and your notes stay untouched.
-- **Eight pages on one nautical sheet**: Today's horizon, seasonal lighthouse planning, cargo tasks, project charts, daily/weekly/quarterly logs, deep-sea reading library and a note relationship tree.
+- **Eight pages on one nautical sheet**: Today's horizon, seasonal lighthouse planning, cargo tasks, project charts, daily/weekly/quarterly logs, deep-sea reading library and a note relationship tree. Hide the pages you don't use under *Settings → Device* (设置 › 设备).
 - **Paper by day, night sea after dark**: Pressure-sensitive hand-drawn ink lines with *Paper* and *Night Voyage* palettes, adjustable font sizes and optional page transitions.
 - **Restrained optional connections**: No account, no ads, no telemetry; iCal calendar subscriptions and the local [ACP](https://agentclientprotocol.com) command-line AI assistant are strictly optional, with AI **off by default**.
 

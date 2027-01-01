@@ -88,6 +88,8 @@ On first launch Tideline opens a short onboarding tour. Trying it in a fresh vau
 </ol>
 </details>
 
+**Using a phone alongside**: Tideline itself is desktop only, but you can write daily notes, tasks and ideas in Obsidian on your phone, and Tideline shows them once they sync to your computer. See [docs/手机配合使用.md](https://github.com/Qua-Drant/Tideline/blob/main/docs/%E6%89%8B%E6%9C%BA%E9%85%8D%E5%90%88%E4%BD%BF%E7%94%A8.md) (Chinese).
+
 ## Companion Theme
 
 The repository ships an optional Obsidian theme in [`theme/Tideline/`](https://github.com/Qua-Drant/Tideline/tree/main/theme/Tideline): a light *Paper* scheme and a dark *Night Voyage* scheme whose core colors match the plugin, so Obsidian's sidebars, tabs and editor share the same paper and ink as the Tideline view. The theme only sets Obsidian's own interface variables and leaves the plugin view alone; it uses system fonts only and loads nothing from the network.

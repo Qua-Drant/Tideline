@@ -88,6 +88,8 @@
 </ol>
 </details>
 
+**在手机上记**：潮线只有桌面端，但可以在手机上用 Obsidian 写日记、任务和想法，同步到电脑后潮线会自动显示，见 [手机配合使用](https://github.com/Qua-Drant/Tideline/blob/main/docs/%E6%89%8B%E6%9C%BA%E9%85%8D%E5%90%88%E4%BD%BF%E7%94%A8.md)。
+
 ## 配套主题
 
 仓库里附带一套可选的 Obsidian 主题 [`theme/Tideline/`](https://github.com/Qua-Drant/Tideline/tree/main/theme/Tideline)：亮色是「纸本」，暗色是「夜航」，核心色值与插件界面一致，让 Obsidian 的侧栏、标签页、编辑器和潮线视图用同一套纸与墨。主题只改 Obsidian 自己的界面变量，不改插件视图；只用系统字体，不联网、不加载外部资源。
